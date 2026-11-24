@@ -35,7 +35,9 @@ test("the schema-change texts say «realizzazione» and «use case», never «ca
   assert.equal(S.open, "Cambia schema di partenza…");
   assert.equal(S.same, "È già lo schema di partenza.");
   assert.match(S.rebuilt, /domande, regole, mappa ed entità/);
-  assert.match(S.kept, /codice, nome, persone, Progetto dell'agente, pacchetti, compiti, collegamento al repository e storico/);
+  // (Rilascio 10, ondata 5b) The agent's project is the «Costruzione»: the line names the page as the dashboard does.
+  assert.match(S.kept, /codice, nome, persone, Costruzione, pacchetti, compiti, collegamento al repository e storico/);
+  assert.doesNotMatch(S.kept, /Progetto dell'agente/);
 });
 
 test("the blocked line counts in Italian and every reason is plain", () => {

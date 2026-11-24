@@ -68,7 +68,7 @@ export const SCHEMA_CHANGE_TEXT = {
   dialogBody: "Le domande della realizzazione ripartono dallo schema che scegli.",
   choose: "Schema",
   rebuilt: "Si rifanno da capo: domande, regole, mappa ed entità.",
-  kept: "Restano come sono: codice, nome, persone, Progetto dell'agente, pacchetti, compiti, collegamento al repository e storico.",
+  kept: "Restano come sono: codice, nome, persone, Costruzione, pacchetti, compiti, collegamento al repository e storico.",
   same: "È già lo schema di partenza.",
   confirm: "Cambia schema",
   cancel: "Annulla",
