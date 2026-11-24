@@ -1,4 +1,6 @@
 import { appendSheet, jsonToSheet, newWorkbook, writeXlsx } from "../spreadsheet/write.ts";
+import { esc } from "../documents/pdf.ts";
+import { READINESS_TEXT } from "./dashboard-text.ts";
 import type {
   AiReadinessAnswer,
   AiReadinessDashboard,
@@ -70,10 +72,21 @@ export type AiReadinessExportPayload = {
   generatedAt: Date;
 };
 
+const F = READINESS_TEXT.files;
+
 function displayScore(score: number | null | undefined) {
   return typeof score === "number" && Number.isFinite(score)
     ? Math.round(score * 100) / 100
-    : "Insufficient data";
+    : F.insufficient;
+}
+
+function yesNo(value: boolean) {
+  return value ? F.yes : F.no;
+}
+
+/** Il punteggio di un team: sotto la soglia non si dice. */
+function unitScore(unit: AiReadinessDashboard["units"][number]) {
+  return unit.aggregationThresholdMet ? displayScore(unit.overallScore) : F.insufficient;
 }
 
 function answerValue(answer: AiReadinessAnswer) {
@@ -96,121 +109,126 @@ function evidenceArray(value: unknown): Array<Record<string, unknown>> {
     : [];
 }
 
+/**
+ * «Scarica i dati (Excel)». (24/11) Fogli, colonne e voci in italiano (`READINESS_TEXT.files.excel`); i fogli, le righe
+ * e i valori sono quelli di prima.
+ */
 export function buildAiReadinessExcelBuffer(payload: AiReadinessExportPayload) {
+  const { sheets: S, columns: C, summary: M, privacy: P } = F.excel;
   const workbook = newWorkbook();
   const pillarRows = payload.template.pillars.map((pillar) => ({
-    Pillar: pillar.title,
-    Score: displayScore(payload.dashboard.pillarScores[pillar.id]),
-    Weight: pillar.weight,
-    Description: pillar.description,
+    [C.area]: pillar.title,
+    [C.score]: displayScore(payload.dashboard.pillarScores[pillar.id]),
+    [C.weight]: pillar.weight,
+    [C.description]: pillar.description,
   }));
   const sectionRows = payload.template.sections.map((section) => ({
-    Pillar: payload.template.pillars.find((pillar) => pillar.id === section.pillarId)?.title ?? section.pillarId,
-    Section: section.title,
-    Score: displayScore(payload.dashboard.sectionScores[section.id]),
+    [C.area]: payload.template.pillars.find((pillar) => pillar.id === section.pillarId)?.title ?? section.pillarId,
+    [C.section]: section.title,
+    [C.score]: displayScore(payload.dashboard.sectionScores[section.id]),
   }));
   const aggregatedRows = payload.dashboard.units.map((unit) => ({
-    Unit: unit.unit,
-    Respondents: unit.respondentCount,
-    "Threshold met": unit.aggregationThresholdMet ? "yes" : "no",
-    Score: unit.aggregationThresholdMet ? displayScore(unit.overallScore) : "Insufficient data",
-    Bottleneck: unit.aggregationThresholdMet ? unit.bottleneckPillar ?? "" : "",
+    [C.team]: unit.unit,
+    [C.answers]: unit.respondentCount,
+    [C.thresholdMet]: yesNo(unit.aggregationThresholdMet),
+    [C.score]: unitScore(unit),
+    [C.weakest]: unit.aggregationThresholdMet ? unit.bottleneckPillar ?? "" : "",
   }));
   const rawRows = payload.responses.flatMap((response) => {
     const respondent = payload.respondents.find((item) => item.id === response.respondentId);
     return (response.answers as AiReadinessAnswer[]).map((answer) => {
       const question = payload.template.questions.find((item) => item.id === answer.questionId);
       return {
-        Respondent: payload.includeRawResponses
+        [C.person]: payload.includeRawResponses
           ? respondent?.email ?? response.pseudonymousId
           : response.pseudonymousId,
-        Unit: respondent?.organizationUnit ?? "",
-        Role: respondent?.role ?? "",
-        Pillar: question?.pillarId ?? answer.pillarId,
-        Section: question?.sectionId ?? answer.sectionId,
-        Question: question?.label ?? answer.questionId,
-        Answer: answerValue(answer),
-        SubmittedAt: response.submittedAt?.toISOString() ?? "",
+        [C.team]: respondent?.organizationUnit ?? "",
+        [C.role]: respondent?.role ?? "",
+        [C.area]: question?.pillarId ?? answer.pillarId,
+        [C.section]: question?.sectionId ?? answer.sectionId,
+        [C.question]: question?.label ?? answer.questionId,
+        [C.answer]: answerValue(answer),
+        [C.submittedAt]: response.submittedAt?.toISOString() ?? "",
       };
     });
   });
   const useCaseRows = payload.useCases.map((useCase) => ({
-    Title: useCase.title,
-    "Current process": useCase.currentProcess ?? "",
-    "Pain point": useCase.painPoint ?? "",
-    "Desired outcome": useCase.desiredOutcome ?? "",
-    Frequency: useCase.frequency ?? "",
-    Beneficiaries: useCase.estimatedBeneficiaries ?? "",
-    "Data needed": useCase.dataNeeded ?? "",
-    "Human in loop": useCase.humanInLoop ?? "",
-    Risk: useCase.riskLevel ?? "",
-    Impact: useCase.impactEstimate ?? "",
-    CreatedAt: useCase.createdAt.toISOString(),
+    [C.title]: useCase.title,
+    [C.currentProcess]: useCase.currentProcess ?? "",
+    [C.painPoint]: useCase.painPoint ?? "",
+    [C.desiredOutcome]: useCase.desiredOutcome ?? "",
+    [C.frequency]: useCase.frequency ?? "",
+    [C.beneficiaries]: useCase.estimatedBeneficiaries ?? "",
+    [C.dataNeeded]: useCase.dataNeeded ?? "",
+    [C.humanInLoop]: useCase.humanInLoop ?? "",
+    [C.priority]: useCase.riskLevel ?? "",
+    [C.benefit]: useCase.impactEstimate ?? "",
+    [C.createdAt]: useCase.createdAt.toISOString(),
   }));
   const insightRows = (payload.insights ?? []).map((insight) => ({
-    Type: insight.insightType,
-    Title: insight.title,
-    Body: insight.body,
-    Status: insight.validationStatus,
-    "Human validated": insight.humanValidated ? "yes" : "no",
-    GeneratedAt: insight.generatedAt.toISOString(),
+    [C.type]: insight.insightType,
+    [C.title]: insight.title,
+    [C.body]: insight.body,
+    [C.status]: insight.validationStatus,
+    [C.humanValidated]: yesNo(insight.humanValidated),
+    [C.generatedAt]: insight.generatedAt.toISOString(),
   }));
   const roadmapRows = (payload.insights ?? [])
     .filter((insight) => insight.insightType === "roadmap")
     .flatMap((insight) =>
       evidenceArray(insight.evidence?.waves).map((wave) => ({
-        Title: typeof wave.title === "string" ? wave.title : "",
-        Horizon: typeof wave.horizon === "string" ? wave.horizon : "",
-        Focus: typeof wave.focus === "string" ? wave.focus : "",
-        "Success metric":
+        [C.title]: typeof wave.title === "string" ? wave.title : "",
+        [C.horizon]: typeof wave.horizon === "string" ? wave.horizon : "",
+        [C.focus]: typeof wave.focus === "string" ? wave.focus : "",
+        [C.metric]:
           typeof wave.successMetric === "string" ? wave.successMetric : "",
-        Status: insight.validationStatus,
+        [C.status]: insight.validationStatus,
       }))
     );
-  const summaryRows = [
-    { Metric: "Assessment", Value: payload.assessment.name },
-    { Metric: "Status", Value: payload.assessment.status },
-    { Metric: "Respondents invited", Value: payload.dashboard.invitedCount },
-    { Metric: "Responses submitted", Value: payload.dashboard.responseCount },
-    { Metric: "Aggregation threshold", Value: payload.assessment.aggregationThreshold },
-    { Metric: "Overall readiness index", Value: displayScore(payload.dashboard.overallScore) },
-    { Metric: "Bottleneck pillar", Value: payload.dashboard.bottleneckPillar ?? "" },
-    { Metric: "Confidence", Value: payload.dashboard.confidence },
-    { Metric: "Anonymous mode", Value: payload.assessment.anonymousMode ? "yes" : "no" },
-    { Metric: "Generated at", Value: payload.generatedAt.toISOString() },
+  const summaryRows: Array<Record<string, string | number>> = [
+    { [C.item]: M.assessment, [C.value]: payload.assessment.name },
+    { [C.item]: M.status, [C.value]: payload.assessment.status },
+    { [C.item]: M.invited, [C.value]: payload.dashboard.invitedCount },
+    { [C.item]: M.submitted, [C.value]: payload.dashboard.responseCount },
+    { [C.item]: M.threshold, [C.value]: payload.assessment.aggregationThreshold },
+    { [C.item]: M.index, [C.value]: displayScore(payload.dashboard.overallScore) },
+    { [C.item]: M.weakest, [C.value]: payload.dashboard.bottleneckPillar ?? "" },
+    { [C.item]: M.confidence, [C.value]: payload.dashboard.confidence },
+    { [C.item]: M.anonymous, [C.value]: yesNo(payload.assessment.anonymousMode) },
+    { [C.item]: M.generatedAt, [C.value]: payload.generatedAt.toISOString() },
   ];
   const dictionaryRows = payload.template.questions.map((question) => ({
-    QuestionId: question.id,
-    Pillar: question.pillarId,
-    Section: question.sectionId,
-    Type: question.answerType,
-    Required: question.required ? "yes" : "no",
-    Weight: question.weight ?? "",
-    Label: question.label,
+    [C.questionId]: question.id,
+    [C.area]: question.pillarId,
+    [C.section]: question.sectionId,
+    [C.answerType]: question.answerType,
+    [C.required]: yesNo(!!question.required),
+    [C.weight]: question.weight ?? "",
+    [C.label]: question.label,
   }));
   const auditRows = [
-    { Field: "Controller", Value: privacyValue(payload.assessment.privacyConfig, "controllerName") },
-    { Field: "Processor", Value: privacyValue(payload.assessment.privacyConfig, "processorName") },
-    { Field: "Legal basis", Value: privacyValue(payload.assessment.privacyConfig, "legalBasis") },
-    { Field: "Retention days", Value: privacyValue(payload.assessment.privacyConfig, "dataRetentionDays") },
-    { Field: "Included personal data", Value: payload.includeRawResponses ? "yes" : "no" },
-    { Field: "Raw response sheet", Value: payload.includeRawResponses ? "included" : "pseudonymized only" },
+    { [C.item]: P.controller, [C.value]: privacyValue(payload.assessment.privacyConfig, "controllerName") },
+    { [C.item]: P.processor, [C.value]: privacyValue(payload.assessment.privacyConfig, "processorName") },
+    { [C.item]: P.legalBasis, [C.value]: privacyValue(payload.assessment.privacyConfig, "legalBasis") },
+    { [C.item]: P.retention, [C.value]: privacyValue(payload.assessment.privacyConfig, "dataRetentionDays") },
+    { [C.item]: P.personal, [C.value]: yesNo(payload.includeRawResponses) },
+    { [C.item]: P.rawSheet, [C.value]: payload.includeRawResponses ? P.rawIncluded : P.rawPseudonymized },
   ];
 
-  appendSheet(workbook, jsonToSheet(summaryRows), "Summary");
-  appendSheet(workbook, jsonToSheet(pillarRows), "Pillar Scores");
-  appendSheet(workbook, jsonToSheet(sectionRows), "Section Scores");
-  appendSheet(workbook, jsonToSheet(aggregatedRows), "Responses Aggregated");
+  appendSheet(workbook, jsonToSheet(summaryRows), S.summary);
+  appendSheet(workbook, jsonToSheet(pillarRows), S.areas);
+  appendSheet(workbook, jsonToSheet(sectionRows), S.sections);
+  appendSheet(workbook, jsonToSheet(aggregatedRows), S.teams);
   if (payload.includeRawResponses) {
-    appendSheet(workbook, jsonToSheet(rawRows), "Responses Raw");
+    appendSheet(workbook, jsonToSheet(rawRows), S.raw);
   }
-  appendSheet(workbook, jsonToSheet(useCaseRows), "Use Cases");
-  appendSheet(workbook, jsonToSheet(useCaseRows), "Use Case Scoring");
-  appendSheet(workbook, jsonToSheet(insightRows), "Intelligence Insights");
-  appendSheet(workbook, jsonToSheet(roadmapRows), "Roadmap Waves");
-  appendSheet(workbook, jsonToSheet(summaryRows.concat(aggregatedRows.map((row) => ({ Metric: `Unit ${row.Unit}`, Value: row.Score })))), "Dashboard Data");
-  appendSheet(workbook, jsonToSheet(dictionaryRows), "Data Dictionary");
-  appendSheet(workbook, jsonToSheet(auditRows), "Audit Export Info");
+  appendSheet(workbook, jsonToSheet(useCaseRows), S.useCases);
+  appendSheet(workbook, jsonToSheet(useCaseRows), S.useCaseScoring);
+  appendSheet(workbook, jsonToSheet(insightRows), S.insights);
+  appendSheet(workbook, jsonToSheet(roadmapRows), S.roadmap);
+  appendSheet(workbook, jsonToSheet(summaryRows.concat(payload.dashboard.units.map((unit) => ({ [C.item]: M.team(unit.unit), [C.value]: unitScore(unit) })))), S.dashboard);
+  appendSheet(workbook, jsonToSheet(dictionaryRows), S.dictionary);
+  appendSheet(workbook, jsonToSheet(auditRows), S.privacy);
 
   return writeXlsx(workbook);
 }
@@ -235,41 +253,47 @@ function splitPdfLines(text: string, max = 88) {
   return lines;
 }
 
+/**
+ * «Scarica il report (PDF)». (24/11) Le righe in italiano (`READINESS_TEXT.files.pdf`), con gli stessi dati di prima. Il
+ * font dichiara WinAnsiEncoding e il file si scrive in Latin-1 (`esc`, come i documenti delle domande): le lettere
+ * accentate, delle etichette e dei nomi, si leggono giuste.
+ */
 export function buildAiReadinessPdfBuffer(payload: AiReadinessExportPayload) {
+  const T = F.pdf;
   const lines = [
-    `AI Readiness OS - Executive Report`,
-    `Assessment: ${payload.assessment.name}`,
-    `Generated: ${payload.generatedAt.toISOString()}`,
-    `Respondents: ${payload.dashboard.responseCount}/${payload.dashboard.invitedCount}`,
-    `Privacy: aggregated results, threshold ${payload.assessment.aggregationThreshold}, raw personal data ${payload.includeRawResponses ? "included by permission" : "excluded"}.`,
-    `Overall readiness index: ${displayScore(payload.dashboard.overallScore)}`,
-    `Bottleneck pillar: ${payload.dashboard.bottleneckPillar ?? "n/a"}`,
+    T.title,
+    T.assessment(payload.assessment.name),
+    T.generated(payload.generatedAt.toISOString()),
+    T.answers(payload.dashboard.responseCount, payload.dashboard.invitedCount),
+    T.privacy(payload.assessment.aggregationThreshold, payload.includeRawResponses),
+    T.index(displayScore(payload.dashboard.overallScore)),
+    T.weakest(payload.dashboard.bottleneckPillar ?? T.none),
     "",
-    "Pillar scores:",
+    T.areas,
     ...payload.template.pillars.map(
       (pillar) => `${pillar.title}: ${displayScore(payload.dashboard.pillarScores[pillar.id])}`
     ),
     "",
-    "Unit heatmap:",
+    T.teams,
     ...payload.dashboard.units.map((unit) =>
       `${unit.unit}: ${
         unit.aggregationThresholdMet
           ? displayScore(unit.overallScore)
-          : `insufficient data (${unit.respondentCount}/${payload.assessment.aggregationThreshold})`
+          : T.teamBelow(unit.respondentCount, payload.assessment.aggregationThreshold)
       }`
     ),
     "",
-    "Use cases submitted:",
+    T.useCases,
     ...(payload.useCases.length
       ? payload.useCases.slice(0, 12).map((useCase) => `- ${useCase.title}`)
-      : ["No use cases submitted yet."]),
+      : [T.noUseCases]),
     "",
-    "Intelligence insights:",
+    T.insights,
     ...((payload.insights ?? []).length
       ? (payload.insights ?? [])
           .slice(0, 8)
           .map((insight) => `- ${insight.title} (${insight.validationStatus})`)
-      : ["No intelligence insights generated yet."]),
+      : [T.noInsights]),
   ].flatMap((line) => splitPdfLines(line));
 
   const content = [
@@ -279,7 +303,7 @@ export function buildAiReadinessPdfBuffer(payload: AiReadinessExportPayload) {
     "14 TL",
     ...lines.slice(0, 52).flatMap((line, index) => [
       index === 0 ? "/F1 16 Tf" : index === 1 ? "/F1 11 Tf" : "",
-      `(${escapePdfText(line)}) Tj`,
+      `(${esc(line)}) Tj`,
       "T*",
     ]),
     "ET",
@@ -291,22 +315,22 @@ export function buildAiReadinessPdfBuffer(payload: AiReadinessExportPayload) {
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    `<< /Length ${Buffer.byteLength(content, "utf8")} >>\nstream\n${content}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    `<< /Length ${Buffer.byteLength(content, "latin1")} >>\nstream\n${content}\nendstream`,
   ];
   let pdf = "%PDF-1.4\n";
   const offsets = [0];
   objects.forEach((object, index) => {
-    offsets.push(Buffer.byteLength(pdf, "utf8"));
+    offsets.push(Buffer.byteLength(pdf, "latin1"));
     pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
   });
-  const xrefOffset = Buffer.byteLength(pdf, "utf8");
+  const xrefOffset = Buffer.byteLength(pdf, "latin1");
   pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
   for (let i = 1; i <= objects.length; i++) {
     pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
   }
   pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
-  return Buffer.from(pdf, "utf8");
+  return Buffer.from(pdf, "latin1");
 }
 
 export function canIncludeRawResponses(assessment: ExportAssessment) {
