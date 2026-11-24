@@ -268,6 +268,14 @@ export const READINESS_TEXT = Object.freeze({
       internalXlsx: "Schede per i referenti (Excel)",
       useCasePdf: "Modulo degli use case (PDF)",
     }),
+    /** (24/11) I nomi dei file scaricati, prima del nome della rilevazione: le voci di «Scarica», mai «survey» né «assessment». */
+    fileNames: Object.freeze({
+      everyone: "questionario-per-tutti",
+      internal: "schede-referenti",
+      useCase: "modulo-use-case",
+    }),
+    /** La voce della copertina dell'Excel con il nome della rilevazione. */
+    coverName: "Rilevazione",
     hasAnswers: "Ci sono già risposte: una modifica ricalcola i punteggi sulle domande di adesso.",
     scale: "Scala da 1 a 5",
     choice: "Scelta singola",

@@ -68,3 +68,22 @@ test("Excel referenti: solo sezioni interne, riflette il template passato (live)
   assert.ok(flat.includes("Persone, ruoli e processi"));
   assert.ok(!flat.includes("Idee e casi concreti"));
 });
+
+test("(24/11) the question downloads speak Italian: «AI READINESS» in the header, «Rilevazione» on the cover, Italian file names", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { READINESS_TEXT } = await import("./dashboard-text.ts");
+  const pdf = buildQuestionDocPdf(basePayload("everyone")).toString("latin1");
+  assert.ok(pdf.includes("(ACME CORP  \xb7  AI READINESS) Tj"), "la testata con il nome della vista");
+  assert.ok(!pdf.includes("ASSESSMENT"));
+  const wb = XLSXStyle.read(buildQuestionDocXlsx(basePayload("internal")), { type: "buffer" });
+  const cover = XLSXStyle.utils.sheet_to_json(wb.Sheets["Copertina"], { header: 1 }) as string[][];
+  assert.ok(cover.some((row) => row[0] === "Rilevazione" && row[1] === "Assessment Cliente"), JSON.stringify(cover));
+  assert.ok(!cover.some((row) => row[0] === "Assessment"));
+  // I file come le voci di «Scarica» della pagina «Domande»: mai «survey» né «assessment» nel nome.
+  assert.deepEqual(READINESS_TEXT.questions.fileNames, { everyone: "questionario-per-tutti", internal: "schede-referenti", useCase: "modulo-use-case" });
+  const route = readFileSync(new URL("../../app/api/ai-readiness/assessments/[assessmentId]/questions-export/route.ts", import.meta.url), "utf8");
+  assert.match(route, /const FILE_NAMES = READINESS_TEXT\.questions\.fileNames;/);
+  assert.match(route, /filename="\$\{FILE_NAMES\.useCase\}-\$\{safeFilename\(bundle\.assessment\.name\)\}\.pdf"/);
+  assert.match(route, /const base = `\$\{track === "internal" \? FILE_NAMES\.internal : FILE_NAMES\.everyone\}-\$\{safeFilename\(bundle\.assessment\.name\)\}`;/);
+  assert.doesNotMatch(route, /survey-organizzazione|assessment-referenti/);
+});

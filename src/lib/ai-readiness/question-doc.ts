@@ -21,6 +21,7 @@ export type QuestionDocPayload = {
 
 import { INK, ACCENT, GRAY, LIGHT, HAIR, esc, PdfBuilder, PAGE_W, PAGE_H, MARGIN, CONTENT_W } from "../documents/pdf.ts";
 import { writeStyledXlsx, type StyledCell as Cell } from "../spreadsheet/write-styled.ts";
+import { READINESS_TEXT } from "./dashboard-text.ts";
 
 function typeLabel(t: string) {
   return t === "scale"
@@ -46,7 +47,7 @@ export function buildQuestionDocPdf(payload: QuestionDocPayload) {
   doc.rect(0, PAGE_W, headH, INK, PAGE_H);
   doc.rect(0, PAGE_W, 3.5, ACCENT, PAGE_H - headH + 3.5);
   doc.ops.push(
-    `BT /F2 8.5 Tf ${[0.62, 0.75, 0.72].join(" ")} rg ${MARGIN} ${PAGE_H - 40} Td (${esc(payload.displayName.toUpperCase())}  ·  AI READINESS ASSESSMENT) Tj ET`,
+    `BT /F2 8.5 Tf ${[0.62, 0.75, 0.72].join(" ")} rg ${MARGIN} ${PAGE_H - 40} Td (${esc(`${payload.displayName.toUpperCase()}  ·  ${READINESS_TEXT.pageTitle.toUpperCase()}`)}) Tj ET`,
     `BT /F2 21 Tf 1 1 1 rg ${MARGIN} ${PAGE_H - 66} Td (${esc(payload.trackTitle)}) Tj ET`,
     `BT /F1 9.5 Tf ${[0.78, 0.82, 0.86].join(" ")} rg ${MARGIN} ${PAGE_H - 84} Td (${esc(payload.trackSubtitle)}) Tj ET`,
     `BT /F1 8 Tf ${[0.62, 0.67, 0.73].join(" ")} rg ${MARGIN} ${PAGE_H - 102} Td (${esc(`${payload.assessmentName}   ·   ${scored} domande a punteggio${open ? ` + ${open} aperte` : ""}   ·   ${payload.anonymous ? "Raccolta anonima" : "Raccolta nominativa"}   ·   ${dateLabel}`)}) Tj ET`
@@ -336,7 +337,7 @@ export function buildQuestionDocXlsx(payload: QuestionDocPayload) {
     ],
     [{ v: payload.trackSubtitle, s: { font: { sz: 11, color: { rgb: XL_GRAY }, name: "Calibri" } } }],
     [],
-    [bodyCell("Assessment", { bold: true }), bodyCell(payload.assessmentName)],
+    [bodyCell(READINESS_TEXT.questions.coverName, { bold: true }), bodyCell(payload.assessmentName)],
     [bodyCell("Organizzazione", { bold: true }), bodyCell(payload.displayName)],
     [
       bodyCell("Domande", { bold: true }),

@@ -4,6 +4,7 @@ import { canReviewWorkspacePortfolio } from "@/lib/workspace-permissions";
 import { getAssessmentBundleById } from "@/lib/db/queries/ai-readiness";
 import { filterTemplateForTrack } from "@/lib/ai-readiness/template-scope";
 import { USE_CASE_FORM_BLOCKS } from "@/lib/ai-readiness/use-case-form";
+import { READINESS_TEXT } from "@/lib/ai-readiness/dashboard-text";
 import {
   buildQuestionDocPdf,
   buildQuestionDocXlsx,
@@ -19,6 +20,9 @@ function isPrefetchRequest(req: Request) {
     h.get("x-purpose") === "prefetch"
   );
 }
+
+/** (24/11) I nomi dei file come le voci di «Scarica»: «questionario-per-tutti-…», «schede-referenti-…». */
+const FILE_NAMES = READINESS_TEXT.questions.fileNames;
 
 function safeFilename(input: string) {
   return (
@@ -74,7 +78,7 @@ export async function GET(
     return new Response(new Uint8Array(buffer), {
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="modulo-use-case-${safeFilename(bundle.assessment.name)}.pdf"`,
+        "Content-Disposition": `attachment; filename="${FILE_NAMES.useCase}-${safeFilename(bundle.assessment.name)}.pdf"`,
         "Cache-Control": "no-store",
       },
     });
@@ -103,7 +107,7 @@ export async function GET(
 
   const buffer =
     format === "xlsx" ? buildQuestionDocXlsx(payload) : buildQuestionDocPdf(payload);
-  const base = `${track === "internal" ? "assessment-referenti" : "survey-organizzazione"}-${safeFilename(bundle.assessment.name)}`;
+  const base = `${track === "internal" ? FILE_NAMES.internal : FILE_NAMES.everyone}-${safeFilename(bundle.assessment.name)}`;
 
   return new Response(new Uint8Array(buffer), {
     headers: {
