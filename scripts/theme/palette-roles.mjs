@@ -61,9 +61,10 @@ const CLASS = new RegExp(`(?<![\\w-])((?:[\\w\\-\\[\\]&=*.>()"'@/:]+?:)*)(${UTIL
 
 /**
  * Classi di testo che nel codice colorano solo un'icona (un segno grafico: 3:1, non 4,5:1), con il
- * file in cui stanno. Il test controlla che lì siano davvero su un'icona.
+ * file in cui stanno. Il test controlla che lì siano davvero su un'icona. Oggi nessuna: l'unica stava
+ * nella vecchia chat di Discovery, tolta con il codice morto (rilascio 10, ondata 8).
  */
-export const ICON_ONLY = { "text-green-500/70": "src/components/agent/chat-interface.tsx" };
+export const ICON_ONLY = {};
 
 /** I file dell'app (non i test né i loro aiuti): .ts, .tsx, .mjs sotto src/. */
 export function sourceFiles(root = REPO) {

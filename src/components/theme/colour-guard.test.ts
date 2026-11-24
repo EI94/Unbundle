@@ -15,7 +15,6 @@ const current = census.census() as Record<string, Record<string, number>>;
 // (Rilascio 10) La barra laterale non ne ha più bisogno: l'e-mail e la freccia sotto il nome usano il grigio dei testi
 // secondari, che sulla barra basta nei due temi.
 const LIGHT_ALLOWED = [
-  "src/components/agent/chat-interface.tsx",
   // L'interruttore spento dei risultati di Learning: al 40% del grigio secondario sarebbe 2:1 sulla card chiara.
   "src/components/learning/results-toggle.tsx",
   // La casella nativa del catalogo del dossier: `[color-scheme:dark]` la disegnerebbe scura sul bianco.

@@ -125,14 +125,3 @@ test("nel tema chiaro gli stessi colori per le stesse cose (stessa tinta, entro 
     assert.ok(hueDistance(before.h, after.h) <= 12, `${name}: ${before.h.toFixed(0)}° → ${after.h.toFixed(0)}°`);
   }
 });
-
-test("i testi sbiaditi dei pannelli vecchi tornano pieni nel tema chiaro", () => {
-  const sites: Array<[string, string]> = [
-    ["src/components/agent/chat-interface.tsx", "text-muted-foreground/50 light:text-muted-foreground"],
-    ["src/components/agent/chat-interface.tsx", "text-muted-foreground/60 light:text-muted-foreground"],
-  ];
-  for (const [file, classes] of sites) assert.ok(readRepo(file).includes(classes), `${file}: ${classes}`);
-  for (const file of new Set(sites.map(([file]) => file))) {
-    assert.deepEqual(readRepo(file).match(/text-muted-foreground\/\d+(?!\d| light:text-muted-foreground)/g) ?? [], [], `${file}: testo sbiadito senza il tema chiaro`);
-  }
-});
