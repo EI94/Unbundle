@@ -1,6 +1,6 @@
 import { BadgeCheck, Clock, Coins, PackageCheck, Scale, ShieldAlert, Sparkles, TrendingUp, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { LEVERS, type Lever } from "@/lib/uc/vocab";
+import type { Lever } from "@/lib/uc/vocab";
 
 /** Le 8 leve di valore: etichetta in italiano semplice e icona. */
 export const LEVER_META: Readonly<Record<Lever, { label: string; icon: LucideIcon }>> = {
@@ -33,25 +33,5 @@ export function LeverIcon({ lever, active = true, className }: { lever: Lever; a
       {label}
       {!active && <span className="sr-only">: non toccata</span>}
     </span>
-  );
-}
-
-/**
- * Le leve del caso, nell'ordine fisso, ognuna con il suo nome. Lo zero non si
- * mostra: di partenza solo le leve attive; con `onlyActive={false}` anche le
- * altre, in grigio.
- */
-export function LeverIcons({ active, onlyActive = true, className }: { active: readonly string[]; onlyActive?: boolean; className?: string }) {
-  const on = new Set(active);
-  const levers = onlyActive ? LEVERS.filter((l) => on.has(l)) : LEVERS;
-  if (levers.length === 0) return null;
-  return (
-    <ul className={cn("flex flex-wrap items-center gap-1.5", className)} aria-label="Leve di valore">
-      {levers.map((lever) => (
-        <li key={lever}>
-          <LeverIcon lever={lever} active={on.has(lever)} />
-        </li>
-      ))}
-    </ul>
   );
 }

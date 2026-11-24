@@ -233,36 +233,6 @@ export function rowCount(rows: readonly Row[]): number {
   return rowNumber(rows[0]?.n) ?? 0;
 }
 
-// ── Assegnazione per ruolo ────────────────────────────────────────────
-
-export interface RoleGroup {
-  roleKey: string;
-  roleLabel: string;
-  /** Voci aperte del ruolo (anche già assegnate). */
-  itemCount: number;
-  /** Voci aperte del ruolo senza referente. */
-  unassignedCount: number;
-  /** Referenti con lo stesso ruolo del template, da proporre per primi. */
-  suggestedContactIds: string[];
-}
-
-/** Gruppi per ruolo titolare: solo conteggi; gli id si chiedono al momento di assegnare. */
-export function rowsToRoleGroups(rows: readonly Row[], roleLabels: Readonly<Record<string, string>>, contacts: readonly ContactOption[]): RoleGroup[] {
-  return rows
-    .map((r) => {
-      const roleKey = String(r.role_key);
-      return {
-        roleKey,
-        roleLabel: roleLabels[roleKey] ?? roleKey,
-        itemCount: rowNumber(r.items) ?? 0,
-        unassignedCount: rowNumber(r.unassigned) ?? 0,
-        suggestedContactIds: contacts.filter((c) => c.assignable && c.templateRoleKey === roleKey).map((c) => c.id),
-      };
-    })
-    .filter((g) => g.itemCount > 0)
-    .sort((a, b) => a.roleLabel.localeCompare(b.roleLabel, "it"));
-}
-
 // ── Domande (DESIGN §3.6.2, §3.6.7, §3.6.8; rilascio 10, §3.5) ────────
 
 /** I conteggi di un argomento con i filtri di base, uno per segmento. */

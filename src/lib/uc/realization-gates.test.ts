@@ -19,7 +19,6 @@ const C10_FILES = [
   "src/components/uc/shell/create-wizard.tsx",
   "src/components/uc/shell/case-card.tsx",
   "src/components/uc/realization/realization-summary.tsx",
-  "src/components/uc/realization/start-realization.tsx",
   "src/components/workspace/claude-mcp-card.tsx",
   "src/lib/actions/uc-realization.ts",
   "src/lib/actions/uc-notifications.ts",

@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
-import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/uc/ui/empty-state";
 import { ProgressToGate } from "@/components/uc/ui/progress-to-gate";
 import { StatusDot } from "@/components/uc/ui/status-dot";
@@ -70,22 +69,6 @@ export function DossierCardList({ cards, className }: { cards: readonly DossierC
         </li>
       ))}
     </ul>
-  );
-}
-
-/** Caricamento della colonna: due card `Skeleton`. */
-export function DossierCardSkeleton() {
-  return (
-    <div className="grid min-w-0 gap-3" aria-hidden>
-      {[0, 1].map((i) => (
-        <div key={i} className="space-y-3 rounded-xl bg-card p-5 ring-1 ring-foreground/10">
-          <Skeleton className="h-4 w-3/4" />
-          <Skeleton className="h-3 w-28" />
-          <Skeleton className="h-1.5 w-full" />
-          <Skeleton className="h-3 w-1/2" />
-        </div>
-      ))}
-    </div>
   );
 }
 

@@ -76,8 +76,3 @@ export function RealizationSummary({
     </div>
   );
 }
-
-/** La lettura del dossier non è riuscita: il capitolo mostra solo la fase e questa riga. */
-export function RealizationUnavailable({ className }: { className?: string }) {
-  return <p className={cn("text-sm text-muted-foreground", className)}>{REALIZATION_TEXT.unavailable}</p>;
-}

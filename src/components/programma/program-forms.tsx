@@ -27,7 +27,7 @@ import { parseAsks, parseEmployees, parseLsCosts, parseRevenue, parseValue, pars
 import { PILLAR_TEXT, PROGRAM_TEXT, longDate } from "@/lib/programma/text";
 import type { ProgramView, ViewKeyResult } from "@/lib/programma/view";
 import { INDEX_PILLARS, type IndexWeights } from "@/lib/programma/figures";
-import { formatEuro, formatInteger } from "@/lib/use-cases/format";
+import { formatInteger } from "@/lib/use-cases/format";
 import type { ServiceResult } from "@/lib/use-cases/types";
 import { cn } from "@/lib/utils";
 import { notifyDone } from "@/components/ui-10/toast";
@@ -647,6 +647,3 @@ export function KeyResultEditor({ workspaceId, kr, today, cards }: { workspaceId
     </div>
   );
 }
-
-/** «12.400 €» per le cifre dei moduli. */
-export const euro = formatEuro;

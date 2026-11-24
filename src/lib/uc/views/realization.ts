@@ -32,10 +32,7 @@ import { computeRoi } from "./roi-edit.ts";
  * a un'altra persona: il passo di chi guarda è «Il tuo prossimo passo».
  */
 export const REALIZATION_TEXT = {
-  notStartedTitle: "La realizzazione non è ancora partita.",
-  notStartedBody: "La realizzazione raccoglie i dati dal cliente e prepara lo sviluppo.",
   start: "Avvia la realizzazione",
-  onlyLateralSpace: "La realizzazione la avvia Lateral Space.",
   dossier: "Realizzazione",
   nextMilestone: "Prossima tappa",
   cost: "Costo di realizzazione",
@@ -45,7 +42,6 @@ export const REALIZATION_TEXT = {
   open: "Apri la realizzazione",
   membersOnly: "La realizzazione la vedono le sue persone e chi gestisce il workspace.",
   closed: "La realizzazione è chiusa.",
-  unavailable: "Il riepilogo della realizzazione non è disponibile ora.",
   myTurn: "Il tuo prossimo passo",
   emptyTitle: "Ancora nulla in realizzazione",
   emptyBody: "Una realizzazione si avvia dalla scheda di uno use case approvato.",

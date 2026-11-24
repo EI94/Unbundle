@@ -21,7 +21,6 @@ import { LEVERS, type Lever } from "../../../lib/uc/vocab.ts";
 import { FIGURE_SEPARATOR, formatEuro, formatInteger, oneoffRunText } from "../../../lib/use-cases/format.ts";
 import { componentResult, quarterOfMonth, valueTotals } from "../../../lib/use-cases/value-calc.ts";
 import {
-  LEVER_LABELS,
   VALUE_COMPONENTS_MAX,
   VALUE_MODEL_ERRORS,
   VALUE_MODEL_VERSION,
@@ -469,9 +468,4 @@ export function totalsLines(
     pending: totals.pendingEur > 0 ? `${VALUE_MODEL_EDITOR_TEXT.pending}: fino a ${formatEuro(totals.pendingEur)}` : null,
     costs: anyCost ? oneoffRunText(totals.oneoff, totals.run) : null,
   };
-}
-
-/** L'etichetta di un tipo di ritorno («Risparmio di tempo»). */
-export function leverLabel(lever: Lever): string {
-  return LEVER_LABELS[lever];
 }

@@ -18,7 +18,6 @@ import {
   clientPlainText,
   rowsToFacet,
   rowsToQuestionCounts,
-  rowsToRoleGroups,
   rowsToSelection,
 } from "./rows.ts";
 import { statusView } from "./status-groups.ts";
@@ -89,17 +88,8 @@ test("catalog rows: declared value in grey, value hidden for roles that should n
   assert.equal(rowToCatalogRow({ ...row, a_kind: null, a_source_kind: null }, { ...ctx, roles: ["ls_lead"] }).answer, null);
 });
 
-test("facets, role groups as counts, and the selection of all results by status", () => {
+test("facets and the selection of all results by status", () => {
   assert.deepEqual(rowsToFacet([{ v: "chiesta", n: 3 }, { v: "validata", n: "2" }, { v: null, n: 4 }]), { chiesta: 3, validata: 2 });
-  const groups = rowsToRoleGroups(
-    [
-      { role_key: "resp_servizio", items: 2, unassigned: "1" },
-      { role_key: "vuoto", items: 0, unassigned: 0 },
-    ],
-    { resp_servizio: "Servizio" },
-    [contact],
-  );
-  assert.deepEqual(groups, [{ roleKey: "resp_servizio", roleLabel: "Servizio", itemCount: 2, unassignedCount: 1, suggestedContactIds: [CONTACT] }]);
   const sel = rowsToSelection(
     [
       { id: "a", status: "da_chiedere" },

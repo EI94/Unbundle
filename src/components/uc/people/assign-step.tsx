@@ -1,14 +1,9 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
-import { Plus, Users } from "lucide-react";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
-import { useUcAction } from "@/components/uc/catalog/use-uc-action";
-import { assignRoleQuestionsAction } from "@/lib/actions/uc-people";
-import type { ContactOption, RoleGroup } from "@/lib/uc/views/rows";
 import { ChoiceSelect, type ChoiceGroup } from "./choice-select";
 import { formatCountIt } from "@/lib/uc/views/format";
 
@@ -104,72 +99,5 @@ export function AssignStep({
         )}
       </div>
     </div>
-  );
-}
-
-function RoleRow({ workspaceId, caseId, group, contacts }: { workspaceId: string; caseId: string; group: RoleGroup; contacts: ContactOption[] }) {
-  const options = contacts.filter((c) => c.assignable).map((c) => ({ id: c.id, name: c.name, roleLabel: c.roleLabel }));
-  const [contactId, setContactId] = useState(suggestedChoice({ suggestedContactIds: group.suggestedContactIds }, options));
-  const [includeAssigned, setIncludeAssigned] = useState(false);
-  const { pending, run } = useUcAction();
-  const target = includeAssigned ? group.itemCount : group.unassignedCount;
-  return (
-    <li className="flex min-w-0 flex-col gap-2 py-3 lg:flex-row lg:items-center">
-      <div className="min-w-0 flex-1">
-        <p className="font-medium break-words">{group.roleLabel}</p>
-        <p className="text-xs text-muted-foreground">
-          {formatCountIt(group.itemCount)} domande aperte · {formatCountIt(group.unassignedCount)} senza referente
-        </p>
-      </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <ChoiceSelect
-          className="sm:w-60"
-          ariaLabel={`Referente per ${group.roleLabel}`}
-          value={contactId}
-          onChange={setContactId}
-          placeholder="Indica il referente"
-          groups={contactGroupsFor(group.suggestedContactIds, options)}
-        />
-        <label className="flex min-h-11 items-center gap-2 text-xs text-muted-foreground md:min-h-0">
-          <Switch size="sm" checked={includeAssigned} onCheckedChange={(v) => setIncludeAssigned(v)} />
-          Anche quelle già assegnate
-        </label>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!contactId || target === 0 || pending}
-          onClick={() => run(() => assignRoleQuestionsAction(workspaceId, caseId, { roleKey: group.roleKey, contactId, includeAssigned }))}
-        >
-          Affida {formatCountIt(target)}
-        </Button>
-      </div>
-    </li>
-  );
-}
-
-/**
- * «Assegna per ruolo» com'era nel catalogo: resta per chi lo monta ancora
- * (Domande), finché il pannello «Invia le domande» di Persone non lo
- * sostituisce del tutto. Le domande di un ruolo si scelgono sul server.
- */
-export function RoleAssign({ workspaceId, caseId, groups, contacts }: { workspaceId: string; caseId: string; groups: RoleGroup[]; contacts: ContactOption[] }) {
-  if (groups.length === 0) return null;
-  return (
-    <Card size="sm" className="mb-4">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Users className="size-4" aria-hidden />
-          Assegna per ruolo
-        </CardTitle>
-        <CardDescription>Le domande aperte di ogni ruolo vanno al referente che scegli. Poi le invii da Persone.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <ul className="divide-y divide-border">
-          {groups.map((g) => (
-            <RoleRow key={g.roleKey} workspaceId={workspaceId} caseId={caseId} group={g} contacts={contacts} />
-          ))}
-        </ul>
-      </CardContent>
-    </Card>
   );
 }
