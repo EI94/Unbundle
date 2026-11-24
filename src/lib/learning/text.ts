@@ -27,6 +27,13 @@ export const LEARNING_TEXT = Object.freeze({
     results: "Per vedere i risultati del corso serve un permesso: chiedilo a chi gestisce il corso.",
     manage: "Per gestire il corso serve un permesso: chiedilo a chi gestisce il corso.",
     review: "Le risposte con i nomi le legge chi ha il permesso del corso: chiedilo a chi lo gestisce.",
+    /**
+     * Le pagine di chi segue il corso: un account che non lo segue (chi lo tiene, chi amministra il workspace,
+     * un'iscrizione tolta, un corso sospeso), la prova di un'altra persona, un esercizio che il corso non ha.
+     */
+    ideas: "Questa pagina è per chi segue il corso: se dovresti seguirlo, chiedi a chi lo tiene.",
+    exercise: "Questo esercizio non è aperto per questo account: gli esercizi si aprono dalla pagina del corso, per chi lo segue.",
+    attempt: "Questa prova non è disponibile per questo account: chi segue il corso rivede le sue prove dalla pagina del corso.",
   }),
   /** Il ritorno al corso, dalle pagine dentro un corso (esercizio, prova, idea, risultati, Gestisci). */
   backToCourse: "Torna al corso",
@@ -156,6 +163,9 @@ export const LEARNING_TEXT = Object.freeze({
    * «Riprova» e «Altre opzioni». Le regole che lo salvano, lo controllano e lo inviano non cambiano.
    */
   exercise: Object.freeze({
+    /** Il titolo della pagina quando l'esercizio o la prova non si leggono: di norma l'H1 è il titolo dell'esercizio. */
+    title: "Esercizio",
+    attemptTitle: "Prova",
     /** La barra fissa: il numero e il pulsante pieno. */
     progress: (done: number, total: number) => `${done} di ${total}`,
     progressLabel: "Parti completate",

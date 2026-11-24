@@ -19,13 +19,14 @@ const { registerHooks } = nodeModule as unknown as {
   registerHooks(hooks: { resolve?(specifier: string, context: { parentURL?: string }, nextResolve: (specifier: string, context: object) => ResolveResult): ResolveResult }): void;
 };
 
-type Fake = { activity: unknown; live: Array<{ from: number }> };
-const fake: Fake = { activity: null, live: [] };
+type Fake = { activity: unknown; attempt: unknown; error: unknown; live: Array<{ from: number }> };
+const fake: Fake = { activity: null, attempt: null, error: null, live: [] };
 (globalThis as { __exerciseFake?: Fake }).__exerciseFake = fake;
 
 await installAppModules({
   "@/lib/learning/server": `export class LearningError extends Error { constructor(code, message) { super(message); this.code = code; } }
-  export async function getLearningActivity() { return globalThis.__exerciseFake.activity; }`,
+  export async function getLearningActivity() { const f = globalThis.__exerciseFake; if (f.error) throw f.error; return f.activity; }
+  export async function getLearningAttempt() { const f = globalThis.__exerciseFake; if (f.error) throw f.error; return f.attempt; }`,
   "@/lib/learning/client": `export async function startLearningAttempt() {} export async function saveLearningDraft() {} export async function submitLearningAttempt() {}
   export async function submitLearningDecisions() {} export async function startLearningRetake() {}`,
 });
@@ -46,6 +47,8 @@ registerHooks({
 const ROOT = new URL("../../../", import.meta.url);
 const { ActivityPlayer } = await import("../../components/learning/activity-player.tsx");
 const activityPage = (await import(pathToFileURL(new URL("src/app/(dashboard)/dashboard/[workspaceId]/learning/[programId]/activities/[activityId]/page.tsx", ROOT).pathname).href)) as { default: (props: unknown) => Promise<unknown> };
+const attemptPage = (await import(pathToFileURL(new URL("src/app/(dashboard)/dashboard/[workspaceId]/learning/[programId]/attempts/[attemptId]/page.tsx", ROOT).pathname).href)) as { default: (props: unknown) => Promise<unknown> };
+const { LearningError } = (await import("@/lib/learning/server")) as unknown as { LearningError: new (code: string, message: string) => Error };
 const react = await import("react");
 const { renderToStaticMarkup } = (await import("react-dom/server")) as unknown as { renderToStaticMarkup: (element: unknown) => string };
 const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
@@ -149,4 +152,50 @@ test("saving and sending keep their rules: autosave, the check before sending, o
   assert.match(source, /<span>\{problemSentence\(problem, message\)\}<\/span>/);
   assert.match(source, /<Button variant="outline" className="min-h-11 sm:min-h-9" onClick=\{retry\}/);
   assert.match(source, /downloadLearningDraft\("le-mie-risposte\.txt", readableDraft\(active, current\.current, modeTitle\)\)/);
+});
+
+// (24/11) Le pagine di chi segue il corso, aperte da un account che non può: prima la lettura lanciava `forbidden` (o
+// `closed`, per un esercizio che il corso non ha) durante il render e la pagina cadeva su «Questa pagina non si è
+// caricata» con «Riprova». Ora la spiegazione, nella cornice della Formazione; gli errori veri restano a learning/error.tsx.
+const CALM = [
+  new LearningError("forbidden", "Contenuto non disponibile per questo account."),
+  new LearningError("forbidden", "Avvia il recupero dal feedback della tua verifica."),
+  new LearningError("closed", "Questa attività non è ancora disponibile."),
+];
+const REAL = () => [new LearningError("technical", "Errore tecnico."), new LearningError("unavailable", "Spenta."), new Error("rete")];
+
+async function calmPage(open: () => Promise<unknown>, title: string, message: string) {
+  try {
+    for (const error of CALM) {
+      Object.assign(fake, { error, live: [] });
+      const html = renderToStaticMarkup(await open());
+      const text = textOf(html);
+      assert.match(html, new RegExp(`<h1 [^>]*>${title}</h1>`));
+      assert.match(html, /data-slot="empty-state"/);
+      assert.ok(text.includes(message), text);
+      assert.match(html, new RegExp(`<a [^>]*href="/dashboard/${WS}/learning"[^>]*>.*${LEARNING_TEXT.backToLearning}</a>`), "il ritorno alla Formazione");
+      assert.doesNotMatch(text, /Riprova|non si è caricata|non disponibile per questo account\.|Avvia il recupero|Questa attività/, "la spiegazione, non il messaggio del server");
+      assert.equal(filledButtons(html).length, 0);
+      assert.equal(fake.live.length, 0, "niente controllo da solo su una pagina senza dati");
+    }
+    for (const error of REAL()) {
+      fake.error = error;
+      await assert.rejects(open(), (thrown) => thrown === error);
+    }
+  } finally {
+    fake.error = null;
+  }
+}
+
+test("an exercise this account cannot open (not following the course, a retake not started, an unknown exercise): the explanation, never «Riprova»", async () => {
+  await calmPage(() => activityPage.default({ params: Promise.resolve({ workspaceId: WS, programId: PROGRAM, activityId: "m1-check" }) }), X.title, LEARNING_TEXT.forbidden.exercise);
+});
+
+test("a prova this account cannot open (another person's, not following the course): the explanation, never «Riprova»; one's own still opens", async () => {
+  const open = () => attemptPage.default({ params: Promise.resolve({ workspaceId: WS, programId: PROGRAM, attemptId: "00000000-0000-4000-8000-0000000000b1" }) });
+  await calmPage(open, X.attemptTitle, LEARNING_TEXT.forbidden.attempt);
+  fake.attempt = attempt();
+  const html = renderToStaticMarkup(await open());
+  assert.match(html, /<h1 [^>]*>La verifica<\/h1>/);
+  assert.match(html, /data-testid="learning-submit"/);
 });
