@@ -355,7 +355,7 @@ FROM uc_cases c
 WHERE c.workspace_id = ${ws} AND c.status <> 'chiuso' AND c.portfolio_use_case_id = ANY(${cast([...input.useCaseIds], "uuid[]")})
   AND EXISTS (${agentKeyManagersSql(ws, raw("c.portfolio_use_case_id"), input.lsDomains, cast(input.userId, "uuid"))})`),
     toStatement(ucSql`SELECT k.use_case_id, ${KEY_COLUMNS} FROM (
-  SELECT k.*, row_number() OVER (PARTITION BY k.use_case_id ORDER BY k.created_at DESC, k.id DESC) AS n FROM use_case_agent_keys k
+  SELECT k.use_case_id, ${KEY_COLUMNS}, row_number() OVER (PARTITION BY k.use_case_id ORDER BY k.created_at DESC, k.id DESC) AS n FROM use_case_agent_keys k
   WHERE k.workspace_id = ${ws} AND k.use_case_id = ANY(${cast([...input.useCaseIds], "uuid[]")})
 ) k WHERE k.n <= 3`),
   ]);
