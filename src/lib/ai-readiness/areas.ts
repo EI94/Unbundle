@@ -181,8 +181,13 @@ export const AREA_ERRORS = Object.freeze({
   freeText: "Scrivi l'area o il team.",
   assessment: "Rilevazione non trovata.",
   person: "Persona non trovata.",
-  /** (Decisione del titolare) «Cambia area» dopo la risposta, quando renderebbe riconoscibile un punteggio. */
-  reveals: "Spostare questa persona ora renderebbe riconoscibile il suo punteggio: si può fare quando una delle due aree è sotto soglia.",
+  /** (Decisione del titolare: si blocca quando rivela) «Cambia area» per chi ha già risposto. */
+  reveals: "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Si può spostare chi non ha ancora risposto.",
+  /** Lo stesso per un gruppo spostato insieme (abbinare un'area libera, eliminare un'area verso un'altra). */
+  revealsGroup: (people: number) =>
+    people === 1
+      ? "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo."
+      : `Ora non si può: il punteggio di un'area cambierebbe solo per queste ${people.toLocaleString("it-IT")} persone e si capirebbe il loro.`,
   retry: "Le risposte sono cambiate nel frattempo: riprova.",
 });
 
@@ -234,7 +239,7 @@ export function areaThresholdWarning(i: { expected: number | null; areas: number
  * Le grafie salvate che la lettura mette in un'area (`key`, normalizzata): «Qualità», «QUALITÀ», «qualità ». Rinominare,
  * abbinare o eliminare verso un'area sposta proprio queste persone, con lo stesso confronto con cui le si conta.
  */
-export function areaSpellings(people: readonly AreaPerson[], key: string): string[] {
+export function areaSpellings(people: readonly { unit: string | null }[], key: string): string[] {
   return [...new Set(people.map((person) => person.unit).filter((unit): unit is string => typeof unit === "string" && normalizeAreaName(unit) === key))];
 }
 
@@ -462,16 +467,19 @@ export function answeredByGroup(people: readonly { unit: string | null; answered
 }
 
 /**
- * Prima della risposta lo spostamento va sempre. Dopo, va solo se l'area di partenza o quella di arrivo non può
- * mostrare un punteggio né prima né dopo (sotto la soglia, «Trasversale», «Da abbinare», un team che non si vede);
- * altrimenti confrontando le due aree si leggerebbe il punteggio della persona. La partenza conta anche lei prima (dopo
- * una risposta in meno), l'arrivo una in più dopo.
+ * (Decisione del titolare: «si blocca quando rivela») `moved` persone che hanno già risposto passano dal gruppo `from` al
+ * gruppo `to` della lettura (`readingGroup`; null: «Trasversale», «Da abbinare», un team che non si vede, mai un
+ * punteggio). Rivela quando un gruppo mostra un punteggio sia prima sia dopo lo spostamento: la differenza è il
+ * punteggio di chi si è spostato. La partenza lo mostra prima e dopo se ha almeno la soglia anche senza di loro
+ * (risposte − moved ≥ soglia); l'arrivo se ha già la soglia adesso. Non rivela: nessuno che abbia risposto (moved = 0),
+ * almeno la soglia insieme (la differenza è una media di almeno la soglia di persone), la partenza che scende sotto la
+ * soglia, l'arrivo sotto la soglia prima, anche se dopo la raggiunge.
  */
-export function moveRevealsScore(i: { answered: boolean; from: string | null; to: string | null; counts: ReadonlyMap<string, number>; threshold: number }): boolean {
-  if (!i.answered || i.from === null || i.to === null || i.from === i.to) return false;
-  const fromShows = (i.counts.get(i.from) ?? 0) >= i.threshold;
-  const toShows = (i.counts.get(i.to) ?? 0) + 1 >= i.threshold;
-  return fromShows && toShows;
+export function moveRevealsScore(i: { moved: number; from: string | null; to: string | null; counts: ReadonlyMap<string, number>; threshold: number }): boolean {
+  if (i.moved <= 0 || i.moved >= i.threshold || i.from === i.to) return false;
+  const fromShowsBoth = i.from !== null && (i.counts.get(i.from) ?? 0) - i.moved >= i.threshold;
+  const toShowsBoth = i.to !== null && (i.counts.get(i.to) ?? 0) >= i.threshold;
+  return fromShowsBoth || toShowsBoth;
 }
 
 export interface MovePerson {
@@ -491,7 +499,7 @@ export function respondentMoveCheck(i: {
   const person = i.people.find((p) => p.id === i.respondentId);
   if (!person) return { ok: false, reason: "missing" };
   const reveals = moveRevealsScore({
-    answered: person.answered,
+    moved: person.answered ? 1 : 0,
     from: readingGroup(person.unit, i.config),
     to: readingGroup(i.toUnit, i.config),
     counts: answeredByGroup(i.people, i.config),
@@ -501,19 +509,51 @@ export function respondentMoveCheck(i: {
 }
 
 /**
- * Per il menu di «Cambia area» (aree accese): le aree dell'elenco in cui ogni persona non si può spostare ora, come
- * valori `area:<id>`. Le cifre si contano una volta per tutta la pagina.
+ * Un gruppo spostato insieme (abbinare un'area libera a un'area, eliminare un'area verso un'altra, rinominare con le aree
+ * spente): le persone con l'area `fromKey` (normalizzata) prendono `toName`. Le partenze si leggono con le aree di adesso
+ * (`before`), l'arrivo con quelle dopo il cambio (`after`): una rinomina con le aree accese resta la stessa area e non
+ * sposta nessuno. La stessa regola, con moved = le persone che hanno risposto e cambiano gruppo.
+ */
+export function groupMoveCheck(i: {
+  people: readonly MovePerson[];
+  fromKey: string;
+  toName: string;
+  before: ReadinessAreasConfig;
+  after: ReadinessAreasConfig;
+  threshold: number;
+}): { ok: true } | { ok: false; reason: "reveals"; people: number } {
+  const to = readingGroup(i.toName, i.after);
+  const leaving = new Map<string | null, number>();
+  let moved = 0;
+  for (const person of i.people) {
+    if (!person.answered || !i.fromKey || normalizeAreaName(person.unit) !== i.fromKey) continue;
+    const from = readingGroup(person.unit, i.before);
+    if (from === to) continue;
+    moved++;
+    leaving.set(from, (leaving.get(from) ?? 0) + 1);
+  }
+  const counts = answeredByGroup(i.people, i.before);
+  // Ogni gruppo di partenza perde i suoi (con le aree spente più team, uno per grafia); l'arrivo li riceve tutti.
+  const reveals =
+    moved > 0 &&
+    moved < i.threshold &&
+    ([...leaving].some(([from, n]) => from !== null && (counts.get(from) ?? 0) - n >= i.threshold) || (to !== null && (counts.get(to) ?? 0) >= i.threshold));
+  return reveals ? { ok: false, reason: "reveals", people: moved } : { ok: true };
+}
+
+/**
+ * Per il menu di «Cambia area» (aree accese): le scelte in cui ogni persona che ha risposto non si può spostare ora,
+ * «Trasversale (nessuna area)» compresa, come valori del menu. Le cifre si contano una volta per tutta la pagina.
  */
 export function blockedMoveChoices(people: readonly MovePerson[], config: ReadinessAreasConfig, threshold: number): Map<string, string[]> {
   const blocked = new Map<string, string[]>();
   if (!areasActive(config)) return blocked;
   const counts = answeredByGroup(people, config);
+  const targets: Array<{ value: string; group: string | null }> = [{ value: AREA_TRANSVERSAL, group: null }, ...config.list.map((area) => ({ value: areaChoice(area.id), group: areaChoice(area.id) }))];
   for (const person of people) {
     if (!person.answered) continue;
     const from = readingGroup(person.unit, config);
-    const choices = config.list
-      .filter((area) => moveRevealsScore({ answered: true, from, to: areaChoice(area.id), counts, threshold }))
-      .map((area) => areaChoice(area.id));
+    const choices = targets.filter((t) => moveRevealsScore({ moved: 1, from, to: t.group, counts, threshold })).map((t) => t.value);
     if (choices.length) blocked.set(person.id, choices);
   }
   return blocked;

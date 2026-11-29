@@ -12,6 +12,8 @@ import {
   blockedMoveChoices,
   readingGroup,
   respondentMoveCheck,
+  groupMoveCheck,
+  moveRevealsScore,
   areaThresholdWarning,
   areasActive,
   areasConfigOf,
@@ -369,34 +371,76 @@ test("the area of an existing invite (RF-5): off, the written text; on, an area 
   assert.deepEqual(planRespondentArea(cfg(FOUR), "Logistica"), { ok: false, error: AREA_ERRORS.pick });
 });
 
-test("(owner's rule) «Cambia area» after the answer: refused when it would reveal a score; below threshold, «Trasversale», «Da abbinare» and before the answer allowed", () => {
-  const on = cfg(["Vendite", "Finanza", "Logistica"]);
-  const many = (prefix: string, unit: string, n: number, answered = true) => Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, unit, answered }));
-  // Soglia 5: Vendite 6 risposte (p e altre 5), Finanza 5, Logistica 3; q in Vendite non ha risposto.
-  const people = [{ id: "p", unit: "Vendite", answered: true }, ...many("v", "vendite ", 5), { id: "q", unit: "Vendite", answered: false }, ...many("f", "Finanza", 5), ...many("l", "Logistica", 3)];
+test("(owner's rule: block when it reveals) «Cambia area» after the answer: refused when an area would show a score both before and after", () => {
+  const on = cfg(["Vendite", "Finanza", "Logistica", "Acquisti", "Grande"]);
+  const many = (prefix: string, unit: string | null, n: number, answered = true) => Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, unit, answered }));
+  // Soglia 5: Vendite 6 risposte (p e altre 5), Finanza 5, Logistica 4, Acquisti 3, Grande 10; Ufficio è da abbinare (2);
+  // q in Vendite non ha risposto.
+  const people = [
+    { id: "p", unit: "Vendite", answered: true },
+    ...many("v", "vendite ", 5),
+    { id: "q", unit: "Vendite", answered: false },
+    ...many("f", "Finanza", 5),
+    ...many("l", "Logistica", 4),
+    ...many("a", "Acquisti", 3),
+    ...many("g", "Grande", 10),
+    ...many("u", "Ufficio", 2),
+  ];
   const check = (id: string, toUnit: string | null, config = on, threshold = 5) => respondentMoveCheck({ people, respondentId: id, toUnit, config, threshold });
-  assert.deepEqual(check("p", "Finanza"), { ok: false, reason: "reveals" }, "il caso della revisione: Vendite 6 → 5 e Finanza 5 → 6 mostrano il punteggio prima e dopo");
-  assert.deepEqual(check("p", "Logistica"), { ok: true }, "Logistica 3 → 4: sotto soglia anche dopo");
-  assert.deepEqual(check("l0", "Vendite"), { ok: true }, "da un'area sotto soglia");
-  assert.deepEqual(check("p", null), { ok: true }, "«Trasversale»");
-  assert.deepEqual(check("p", "Ufficio senza area"), { ok: true }, "«Da abbinare»");
+  assert.deepEqual(check("p", "Finanza"), { ok: false, reason: "reveals" }, "il caso della revisione: Vendite 6 → 5 e Finanza 5 → 6");
+  assert.deepEqual(check("g0", null), { ok: false, reason: "reveals" }, "Grande 10 → 9 verso «Trasversale»: la differenza è il suo punteggio");
+  assert.deepEqual(check("p", "Acquisti"), { ok: false, reason: "reveals" }, "Vendite 6 → 5 si vede prima e dopo, anche se Acquisti resta sotto soglia");
+  assert.deepEqual(check("u0", "Finanza"), { ok: false, reason: "reveals" }, "«Da abbinare» verso un'area che ha già la soglia");
+  assert.deepEqual(check("u0", "Acquisti"), { ok: true }, "«Da abbinare» verso un'area sotto soglia");
+  assert.deepEqual(check("u0", "Logistica"), { ok: true }, "anche quando la raggiunge (4 → 5)");
+  assert.deepEqual(check("f0", "Acquisti"), { ok: true }, "la partenza scende sotto la soglia (5 → 4) e l'arrivo era sotto");
+  assert.deepEqual(check("f0", null), { ok: true }, "5 → 4 verso «Trasversale»");
+  assert.deepEqual(check("l0", "Acquisti"), { ok: true }, "nessuna delle due si vede prima e dopo (4 → 3, 3 → 4)");
   assert.deepEqual(check("q", "Finanza"), { ok: true }, "prima della risposta, sempre");
   assert.deepEqual(check("p", "VENDITE"), { ok: true }, "la stessa area: niente cambia");
   assert.deepEqual(check("nessuno", "Finanza"), { ok: false, reason: "missing" });
-  // Sei persone e soglia 3: A 3 → 2 (si vede prima), B 3 → 4 (si vede prima e dopo): confrontandole, rifiutato.
+  // Le sei persone della revisione con soglia 3: A 3 → 2, B 3 → 4; B si vede prima e dopo: rifiutato.
   const six = [...many("a", "Vendite", 3), ...many("b", "Finanza", 3)];
   assert.deepEqual(respondentMoveCheck({ people: six, respondentId: "a0", toUnit: "Finanza", config: on, threshold: 3 }), { ok: false, reason: "reveals" });
-  // Spente: i team di prima si vedono anch'essi sopra la soglia; un team nuovo no.
-  const off = cfg(["Vendite", "Finanza", "Logistica"], { enabled: false });
+  // Prima era rifiutato anche 5 → 4 con 4 → 5: nessuna delle due si vede prima e dopo, adesso va.
+  const fives = [...many("x", "Vendite", 5), ...many("y", "Finanza", 4)];
+  assert.deepEqual(respondentMoveCheck({ people: fives, respondentId: "x0", toUnit: "Finanza", config: on, threshold: 5 }), { ok: true });
+  // La formula: moved = 0 va; almeno la soglia va; 1 ≤ moved < soglia verso un gruppo che si vede no.
+  const counts = new Map([["area:x", 10], ["area:y", 6]]);
+  assert.equal(moveRevealsScore({ moved: 0, from: "area:x", to: "area:y", counts, threshold: 5 }), false);
+  assert.equal(moveRevealsScore({ moved: 5, from: "area:x", to: "area:y", counts, threshold: 5 }), false);
+  assert.equal(moveRevealsScore({ moved: 2, from: null, to: "area:y", counts, threshold: 5 }), true);
+  assert.equal(moveRevealsScore({ moved: 2, from: "area:x", to: null, counts, threshold: 5 }), true);
+  assert.equal(moveRevealsScore({ moved: 2, from: null, to: null, counts, threshold: 5 }), false);
+  // Spente: i team di prima si vedono anch'essi sopra la soglia.
+  const off = cfg(["Vendite", "Finanza"], { enabled: false });
   assert.equal(readingGroup(" Finanza ", off), "team:Finanza");
   assert.equal(readingGroup(null, off), "team:Non specificata");
   assert.equal(readingGroup("Ufficio senza area", on), null);
-  assert.deepEqual(respondentMoveCheck({ people: [...many("x", "Sales", 6), ...many("y", "Finance", 5)], respondentId: "x0", toUnit: "Finance", config: off, threshold: 5 }), { ok: false, reason: "reveals" });
-  assert.deepEqual(respondentMoveCheck({ people: [...many("x", "Sales", 6), ...many("y", "Finance", 5)], respondentId: "x0", toUnit: "Team nuovo", config: off, threshold: 5 }), { ok: true });
-  // Il menu: per chi ha risposto, le aree in cui ora non si può; niente per chi non ha risposto o parte sotto soglia.
+  assert.deepEqual(respondentMoveCheck({ people: [...many("x", "Sales", 6), ...many("y", "Finance", 3)], respondentId: "x0", toUnit: "Team nuovo", config: off, threshold: 5 }), { ok: false, reason: "reveals" }, "spente: il team Sales 6 → 5");
+  assert.deepEqual(respondentMoveCheck({ people: [...many("x", "Sales", 5), ...many("y", "Finance", 3)], respondentId: "x0", toUnit: "Team nuovo", config: off, threshold: 5 }), { ok: true });
+  // Il menu: per chi ha risposto anche «Trasversale» può essere spenta; niente per chi non ha risposto.
   const blocked = blockedMoveChoices(people, on, 5);
-  assert.deepEqual(blocked.get("p"), ["area:area0001"]);
+  assert.deepEqual(blocked.get("p"), ["trasversale", "area:area0001", "area:area0002", "area:area0003", "area:area0004"], "da Vendite 6 → 5: niente, tranne restare");
+  assert.deepEqual(blocked.get("u0"), ["area:area0000", "area:area0001", "area:area0004"], "da «Da abbinare»: solo le aree che hanno già la soglia");
+  assert.deepEqual(blocked.get("f0"), ["area:area0000", "area:area0004"], "da Finanza 5 → 4: «Trasversale» e le aree sotto soglia sì; Vendite e Grande, che si vedono prima e dopo, no");
   assert.equal(blocked.has("q"), false);
-  assert.equal(blocked.has("l0"), false);
   assert.equal(blockedMoveChoices(people, off, 5).size, 0, "spente si scrive: decide il server");
+  assert.equal(AREA_ERRORS.reveals, "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Si può spostare chi non ha ancora risposto.");
+  assert.equal(AREA_ERRORS.revealsGroup(3), "Ora non si può: il punteggio di un'area cambierebbe solo per queste 3 persone e si capirebbe il loro.");
+});
+
+test("(owner's rule) groups moved together: moved ≥ threshold goes; 1 ≤ moved < threshold into an area that shows is refused; a rename with the areas on moves nobody", () => {
+  const on = cfg(["Vendite", "Finanza", "Logistica"]);
+  const many = (prefix: string, unit: string | null, n: number, answered = true) => Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, unit, answered }));
+  const people = [...many("v", "Vendite", 6), ...many("f", "Finanza", 2), ...many("u", "Ufficio", 3), ...many("u", "UFFICIO", 1, false), ...many("b", "Big", 5)];
+  const group = (fromKey: string, toName: string, after = on) => groupMoveCheck({ people, fromKey, toName, before: on, after, threshold: 5 });
+  assert.deepEqual(group("ufficio", "Vendite"), { ok: false, reason: "reveals", people: 3 }, "abbinare 3 persone a Vendite (6): no");
+  assert.deepEqual(group("ufficio", "Logistica"), { ok: true }, "a un'area sotto soglia sì");
+  assert.deepEqual(group("big", "Vendite"), { ok: true }, "5 persone insieme: la differenza è una media di almeno la soglia");
+  assert.deepEqual(group("finanza", "Vendite", cfg(["Vendite", "Logistica"])), { ok: false, reason: "reveals", people: 2 }, "eliminare Finanza (2) verso Vendite: no");
+  assert.deepEqual(group("finanza", "Logistica", cfg(["Vendite", "Logistica"])), { ok: true }, "verso un'area sotto soglia: sì");
+  const renamed = { ...on, list: on.list.map((a) => (a.id === "area0000" ? { ...a, name: "Commerciale" } : a)) };
+  assert.deepEqual(group("vendite", "Commerciale", renamed), { ok: true }, "rinominare con le aree accese: la stessa area");
+  assert.deepEqual(group("nessuno", "Vendite"), { ok: true }, "nessuno da spostare");
 });

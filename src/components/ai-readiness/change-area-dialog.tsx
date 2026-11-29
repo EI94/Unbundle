@@ -15,8 +15,9 @@ const SELECT = "h-11 w-full min-w-0 rounded-lg border border-input bg-background
 
 /**
  * Il campo di «Cambia area»: spente, l'area si scrive; accese, un'area dell'elenco o «Trasversale (nessuna area)».
- * (Decisione del titolare) Per chi ha già risposto, le aree in cui spostarlo renderebbe riconoscibile il suo punteggio
- * restano nel menu ma spente, con il motivo sotto; il server ricontrolla comunque, con le risposte di quel momento.
+ * (Decisione del titolare: si blocca quando rivela) Per chi ha già risposto, le scelte che renderebbero riconoscibile il
+ * suo punteggio («Trasversale» compresa) restano nel menu ma spente, «(non ora)», con il motivo sotto; il server
+ * ricontrolla comunque, con le risposte di quel momento.
  */
 export function ChangeAreaField({
   fieldId,
@@ -28,7 +29,7 @@ export function ChangeAreaField({
 }: {
   fieldId: string;
   areas: readonly ReadinessArea[] | null;
-  /** Le scelte (`area:<id>`) che ora renderebbero riconoscibile il punteggio della persona. */
+  /** Le scelte (`area:<id>`, `trasversale`) che ora renderebbero riconoscibile il punteggio della persona. */
   blocked: readonly string[];
   value: string;
   error: string | null;
@@ -49,7 +50,9 @@ export function ChangeAreaField({
           className={SELECT}
         >
           {value === "" ? <option value="">{V.unitChoose}</option> : null}
-          <option value={AREA_TRANSVERSAL}>{V.unitTransversal}</option>
+          <option value={AREA_TRANSVERSAL} disabled={blocked.includes(AREA_TRANSVERSAL)}>
+            {blocked.includes(AREA_TRANSVERSAL) ? C.changeAreaBlockedOption(V.unitTransversal) : V.unitTransversal}
+          </option>
           {areas.map((area) => {
             const off = blocked.includes(areaChoice(area.id));
             return (
