@@ -210,11 +210,17 @@ test("invites: «Scheda per i referenti» without area is «Trasversale» (CA-8)
   assert.deepEqual((await dashboard()).areaSummary, { transversal: 2, unmatched: 0 });
 
   const sales = (await config()).list.find((a) => a.name === "Sales")!;
-  const moved = rules.planRespondentArea(await config(), rules.areaChoice(sales.id));
+  const ops = (await config()).list.find((a) => a.name === "Operations & Administration")!;
+  // (Decisione del titolare) Verso Sales, che si vede prima e dopo (6 → 7): no, e niente cambia.
+  const toSales = rules.planRespondentArea(await config(), rules.areaChoice(sales.id));
+  assert.ok(toSales.ok);
+  if (!toSales.ok) return;
+  assert.deepEqual(await db.moveRespondentArea({ assessmentId: A, respondentId: finance, unit: toSales.unit }), { ok: false, reason: "reveals" });
+  const moved = rules.planRespondentArea(await config(), rules.areaChoice(ops.id));
   assert.ok(moved.ok);
   if (!moved.ok) return;
-  assert.deepEqual(await db.moveRespondentArea({ assessmentId: A, respondentId: finance, unit: moved.unit }), { ok: true }, "da un'area sotto soglia: va");
-  assert.deepEqual((await units()).slice(0, 2), [["Sales", 7, true, true], ["Corporate Finance", 1, false, false]], "CA-9");
+  assert.deepEqual(await db.moveRespondentArea({ assessmentId: A, respondentId: finance, unit: moved.unit }), { ok: true }, "nessuna delle due si vede prima e dopo: va");
+  assert.deepEqual((await units()).slice(0, 3), [["Sales", 6, true, true], ["Corporate Finance", 1, false, false], ["Operations & Administration", 1, false, false]], "CA-9");
 
   // Spente: il testo libero, dalla stessa riga.
   await apply((c) => rules.planOptions(c, { enabled: false, allowOther: false }));
@@ -226,8 +232,9 @@ test("invites: «Scheda per i referenti» without area is «Trasversale» (CA-8)
   await apply((c) => rules.planOptions(c, { enabled: true, allowOther: false }));
   assert.deepEqual((await summary()).unmatched.map((g) => g.label), ["Marketing"], "riaccese: da abbinare");
   assert.deepEqual(await db.moveRespondentArea({ assessmentId: B, respondentId: finance, unit: "Sales" }), { ok: false, reason: "missing" }, "mai una persona di un'altra rilevazione");
-  const back = rules.planRespondentArea(await config(), rules.areaChoice(sales.id));
-  if (back.ok) assert.deepEqual(await db.moveRespondentArea({ assessmentId: A, respondentId: finance, unit: back.unit }), { ok: true }, "da «Da abbinare»: va");
+  const finance2 = (await config()).list.find((a) => a.name === "Corporate Finance")!;
+  const back = rules.planRespondentArea(await config(), rules.areaChoice(finance2.id));
+  if (back.ok) assert.deepEqual(await db.moveRespondentArea({ assessmentId: A, respondentId: finance, unit: back.unit }), { ok: true }, "da «Da abbinare» verso un'area sotto soglia: va");
 });
 
 test("renaming applies to every linked answer and invite, whatever the case (RF-7); an erased person never moves", opts, async () => {
@@ -238,9 +245,9 @@ test("renaming applies to every linked answer and invite, whatever the case (RF-
   assert.equal(opened.value, `area:${sales.id}`);
   const written = await apply((c) => rules.planRename(c, sales.id, "Vendite"));
   assert.deepEqual(await start(opened.value, true), { ok: true, unit: "Vendite" }, "dopo una rinomina, mai bloccata né da abbinare");
-  assert.equal(written.ok && written.moved, 7, "«Sales», «sales», «SALES » e l'invito spostato");
+  assert.equal(written.ok && written.moved, 6, "«Sales», «sales», «SALES »");
   assert.equal((await units())[0][0], "Vendite");
-  assert.equal((await units())[0][1], 7);
+  assert.equal((await units())[0][1], 6);
   const left = await q(`SELECT organization_unit FROM ai_readiness_respondents WHERE assessment_id = $1 AND lower(btrim(organization_unit)) = 'sales'`, [A]);
   assert.deepEqual(left.map((r) => r.organization_unit), ["Sales"], "solo chi ha cancellato i suoi dati resta com'era");
   assert.equal((await q(`SELECT organization_unit FROM ai_readiness_respondents WHERE id = $1`, [erased]))[0].organization_unit, "Sales");
@@ -257,13 +264,13 @@ test("deleting (CA-10): with answers, first the destination; to «Da abbinare» 
   let written = await apply((c) => rules.planDelete(c, s, id("Corporate Finance"), rules.AREA_UNMATCHED));
   assert.equal(written.ok && written.moved, 0);
   assert.ok(!(await units()).some((u) => u[0] === "Corporate Finance"));
-  assert.deepEqual((await summary()).unmatched.map((g) => [g.label, g.responses]), [["Corporate Finance", 1]]);
+  assert.deepEqual((await summary()).unmatched.map((g) => [g.label, g.responses]), [["Corporate Finance", 2]]);
 
   // «Vendite» va in «Deal Flow»: le persone passano, il risultato si aggiorna da solo.
   s = await summary();
   written = await apply((c) => rules.planDelete(c, s, id("Vendite"), id("Deal Flow")));
-  assert.equal(written.ok && written.moved, 7);
-  assert.deepEqual((await units()).find((u) => u[0] === "Deal Flow"), ["Deal Flow", 7, true, true]);
+  assert.equal(written.ok && written.moved, 6, "6 persone insieme: almeno la soglia, va");
+  assert.deepEqual((await units()).find((u) => u[0] === "Deal Flow"), ["Deal Flow", 6, true, true]);
 
   // «Legal», senza persone: subito.
   s = await summary();
@@ -329,53 +336,81 @@ test("accented capitals move with their area: the database moves the spellings t
   assert.equal((await summary()).unmatched.find((g) => g.key === "èlite"), undefined);
 });
 
-test("(owner's rule) «Cambia area» after the answer: refused when it would reveal a score, allowed otherwise; nothing changes when refused", opts, async () => {
-  // Una rilevazione a parte, soglia 5, aree accese: Vendite 6 risposte (P, R e altre 4), Finanza 5, Logistica 3, Acquisti 3
-  // risposte e una bozza; Q in Vendite non ha ancora risposto.
+test("(owner's rule: block when it reveals) «Cambia area» after the answer, and groups moved together", opts, async () => {
+  // Una rilevazione a parte, soglia 5, aree accese: Vendite 6 risposte (P, R e altre 4; Q non ha risposto), Finanza 5,
+  // Logistica 3, Acquisti 3 e una bozza, Grande 10, Mini 1; da abbinare: Ufficio 3, Piccolo 2, Folla 5.
   const template = await air.ensureAiReadinessSystemTemplate();
-  const names = ["Vendite", "Finanza", "Logistica", "Acquisti"];
+  const names = ["Vendite", "Finanza", "Logistica", "Acquisti", "Grande", "Mini"];
   const config = { enabled: true, allowOther: false, list: names.map((name, i) => ({ id: `regola${i}${suffix}`, name })), transversal: [] };
   const D = (await air.createAiReadinessAssessment({ organizationId: ids.org, workspaceId: ids.ws, templateId: template.id, name: "Rilevazione della regola", status: "open", aggregationThreshold: 5, scoringConfig: { areas: config } })).id;
   const at = (unit: string | null, o: { submitted?: boolean; draft?: boolean } = {}) => person(unit, { ...o, assessment: D });
+  const some = async (unit: string, n: number) => Promise.all(Array.from({ length: n }, () => at(unit)));
   const P = await at("Vendite");
-  const R = await at("vendite");
-  for (let i = 0; i < 4; i++) await at("Vendite");
+  await at("vendite");
+  await some("Vendite", 4);
   const Q = await at("Vendite", { submitted: false });
-  for (let i = 0; i < 5; i++) await at("Finanza");
-  for (let i = 0; i < 3; i++) await at("Logistica");
-  for (let i = 0; i < 3; i++) await at("Acquisti");
+  const F = await some("Finanza", 5);
+  await some("Logistica", 3);
+  await some("Acquisti", 3);
   const draft = await at("Acquisti", { draft: true });
+  const G = await some("Grande", 10);
+  await at("Mini");
+  const U = await some("Ufficio", 3);
+  await some("Piccolo", 2);
+  await some("Folla", 5);
   const unitOf = async (id: string) => (await q(`SELECT organization_unit FROM ai_readiness_respondents WHERE id = $1`, [id]))[0].organization_unit;
   const allUnits = async () => (await q(`SELECT id, organization_unit FROM ai_readiness_respondents WHERE assessment_id = $1 ORDER BY id`, [D])).map((r) => `${r.id}:${r.organization_unit}`).join(",");
   const move = (respondentId: string, unit: string | null) => db.moveRespondentArea({ assessmentId: D, respondentId, unit });
 
-  // Il caso della revisione: Vendite 6 → 5 e Finanza 5 → 6 mostrano il punteggio prima e dopo. Rifiutato, niente cambia.
+  // Il caso della revisione: Vendite 6 → 5 e Finanza 5 → 6 si vedono prima e dopo. Rifiutato, niente cambia.
   const before = await allUnits();
   assert.deepEqual(await move(P, "Finanza"), { ok: false, reason: "reveals" });
   assert.equal(await allUnits(), before, "niente cambia");
-  assert.equal(rules.AREA_ERRORS.reveals, "Spostare questa persona ora renderebbe riconoscibile il suo punteggio: si può fare quando una delle due aree è sotto soglia.");
-  // In un'area sotto la soglia anche dopo (Logistica 3 → 4): va.
-  assert.deepEqual(await move(P, "Logistica"), { ok: true });
-  assert.equal(await unitOf(P), "Logistica");
-  // «Trasversale» (nessuna area) e «Da abbinare» (un testo fuori elenco) non mostrano mai un punteggio: va.
-  assert.deepEqual(await move(R, null), { ok: true });
-  const F = (await q(`SELECT r.id FROM ai_readiness_respondents r WHERE r.assessment_id = $1 AND r.organization_unit = 'Finanza' LIMIT 1`, [D]))[0].id as string;
-  assert.deepEqual(await move(F, "Ufficio senza area"), { ok: true });
+  // Grande 10 → 9 verso «Trasversale»: la differenza è il punteggio di chi esce. Rifiutato.
+  assert.deepEqual(await move(G[0], null), { ok: false, reason: "reveals" });
+  assert.deepEqual(await move(P, "Logistica"), { ok: false, reason: "reveals" }, "Vendite resta sopra la soglia anche dopo");
+  // «Da abbinare» verso un'area che ha già la soglia: no; sotto la soglia: sì, anche quando la raggiunge (3 → 4 → 5).
+  assert.deepEqual(await move(U[0], "Finanza"), { ok: false, reason: "reveals" });
+  assert.deepEqual(await move(U[0], "Logistica"), { ok: true });
+  assert.deepEqual(await move(U[1], "Logistica"), { ok: true }, "Logistica 4 → 5");
+  // La partenza che scende sotto la soglia (Finanza 5 → 4) verso un'area sotto soglia (Acquisti 3 → 4): sì.
+  assert.deepEqual(await move(F[0], "Acquisti"), { ok: true });
   // Prima della risposta: sempre.
-  assert.deepEqual(await move(Q, "Finanza"), { ok: true });
+  assert.deepEqual(await move(Q, "Grande"), { ok: true });
+  assert.equal(rules.AREA_ERRORS.reveals, "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Si può spostare chi non ha ancora risposto.");
 
-  // Una risposta che arriva mentre si decide non passa: Logistica arriva a 6 (mostra), Acquisti ha 3 risposte e una bozza.
-  for (let i = 0; i < 2; i++) await at("Logistica");
-  const M = (await q(`SELECT r.id FROM ai_readiness_respondents r WHERE r.assessment_id = $1 AND r.organization_unit = 'Logistica' AND r.id <> $2 LIMIT 1`, [D, P]))[0].id as string;
+  // Una risposta che arriva mentre si decide non passa: Acquisti ha 4 risposte e una bozza.
   const state = (await db.readMoveState(D))!;
-  assert.deepEqual(rules.respondentMoveCheck({ people: state.people, respondentId: M, toUnit: "Acquisti", config: state.config, threshold: state.threshold }), { ok: true }, "con 3 risposte, Acquisti dopo ne ha 4: andrebbe");
+  assert.deepEqual(rules.respondentMoveCheck({ people: state.people, respondentId: U[2], toUnit: "Acquisti", config: state.config, threshold: state.threshold }), { ok: true }, "Acquisti 4: sotto la soglia prima, andrebbe");
   await q(`UPDATE ai_readiness_responses SET status = 'submitted', derived_scores = $2::jsonb, submitted_at = now() AT TIME ZONE 'UTC' WHERE respondent_id = $1`, [draft, scored]);
-  assert.equal(await db.writeRespondentMove({ assessmentId: D, respondentId: M, unit: "Acquisti", fingerprint: state.fingerprint }), false, "la scrittura ricontrolla: è cambiato");
-  assert.equal(await unitOf(M), "Logistica", "niente scritto");
-  assert.deepEqual(await move(M, "Acquisti"), { ok: false, reason: "reveals" }, "con le risposte di adesso, Acquisti dopo ne ha 5");
-  // Lo stesso con un'area cambiata nel frattempo (un'altra persona spostata dopo la lettura): la scrittura non passa.
+  assert.equal(await db.writeRespondentMove({ assessmentId: D, respondentId: U[2], unit: "Acquisti", fingerprint: state.fingerprint }), false, "la scrittura ricontrolla: è cambiato");
+  assert.equal(await unitOf(U[2]), "Ufficio", "niente scritto");
+  assert.deepEqual(await move(U[2], "Acquisti"), { ok: false, reason: "reveals" }, "con le risposte di adesso Acquisti ha già 5");
   const again = (await db.readMoveState(D))!;
-  await q(`UPDATE ai_readiness_respondents SET organization_unit = 'Finanza' WHERE id = $1`, [R]);
-  assert.equal(await db.writeRespondentMove({ assessmentId: D, respondentId: Q, unit: "Logistica", fingerprint: again.fingerprint }), false);
+  await q(`UPDATE ai_readiness_respondents SET organization_unit = 'Logistica' WHERE id = $1`, [U[2]]);
+  assert.equal(await db.writeRespondentMove({ assessmentId: D, respondentId: Q, unit: "Mini", fingerprint: again.fingerprint }), false, "un'altra persona spostata dopo la lettura: niente scritto");
+
+  // I gruppi spostati insieme: la stessa regola, con il numero di chi ha risposto.
+  const applyD = async (decide: (c: import("../../ai-readiness/areas.ts").ReadinessAreasConfig, s: import("../../ai-readiness/areas.ts").AreasSummary) => import("../../ai-readiness/areas.ts").AreaPlan) => {
+    const snapshot = (await db.readAreas(D))!;
+    const plan = decide(snapshot.config, rules.summarizeAreas(await db.listAreaPeople(D), snapshot.config));
+    assert.ok(plan.ok, JSON.stringify(plan));
+    if (!plan.ok) throw new Error("piano rifiutato");
+    return db.applyAreaPlan({ assessmentId: D, before: snapshot, plan });
+  };
+  const area = async (name: string) => (await db.readAreas(D))!.config.list.find((a) => a.name === name)!;
+  const vendite = await area("Vendite");
+  const stored = JSON.stringify((await db.readAreas(D))!.raw);
+  const units = await allUnits();
+  assert.deepEqual(await applyD((c, s) => rules.planResolve(c, s, "piccolo", rules.areaChoice(vendite.id))), { ok: false, reason: "reveals", people: 2 }, "abbinare 2 persone a Vendite (6): no");
+  assert.equal(JSON.stringify((await db.readAreas(D))!.raw), stored, "l'elenco non cambia");
+  assert.equal(await allUnits(), units, "le persone non cambiano");
+  assert.equal(rules.AREA_ERRORS.revealsGroup(2), "Ora non si può: il punteggio di un'area cambierebbe solo per queste 2 persone e si capirebbe il loro.");
+  const crowd = await applyD((c, s) => rules.planResolve(c, s, "folla", rules.areaChoice(vendite.id)));
+  assert.ok(crowd.ok && crowd.moved === 5, "5 persone insieme: almeno la soglia, va");
+  const mini = await area("Mini");
+  const grande = await area("Grande");
+  assert.deepEqual(await applyD((c, s) => rules.planDelete(c, s, mini.id, grande.id)), { ok: false, reason: "reveals", people: 1 }, "eliminare Mini (1) verso Grande (10): no");
+  assert.ok((await applyD((c, s) => rules.planDelete(c, s, mini.id, rules.AREA_UNMATCHED))).ok, "verso «Da abbinare»: sì");
   await q(`DELETE FROM ai_readiness_assessments WHERE id = $1`, [D]);
 });

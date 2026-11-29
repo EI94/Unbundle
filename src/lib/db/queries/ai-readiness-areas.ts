@@ -7,6 +7,7 @@ import {
   areasActive,
   areasConfigOf,
   areasConfigValue,
+  groupMoveCheck,
   openStartArea,
   respondentMoveCheck,
   type AreaPerson,
@@ -62,23 +63,26 @@ export async function readAreas(assessmentId: string): Promise<AreasSnapshot | n
 /**
  * Scrive l'elenco nuovo, solo se quello salvato è ancora `before.raw`; con `move`, nella stessa istruzione, porta a
  * `toName` le persone con una delle grafie `spellings` (quelle che il confronto dell'app ha trovato: `areaSpellings`).
- * Il database confronta solo testi uguali, mai maiuscole e minuscole a modo suo. `ok: false`: l'elenco è cambiato nel
- * frattempo, niente scritto.
+ * Il database confronta solo testi uguali, mai maiuscole e minuscole a modo suo. Con `fingerprint` (uno spostamento di
+ * persone deciso sulle risposte di adesso) la scrittura passa in una transazione che prima tiene ferme la rilevazione e
+ * le sue risposte, poi ricontrolla l'impronta (`moveFingerprint`). `ok: false`: qualcosa è cambiato, niente scritto.
  */
 export async function writeAreas(i: {
   assessmentId: string;
   before: AreasSnapshot;
   after: ReadinessAreasConfig;
   move?: { spellings: readonly string[]; toName: string } | null;
+  fingerprint?: string | null;
 }): Promise<{ ok: true; moved: number } | { ok: false }> {
   const before = JSON.stringify(i.before.raw ?? null);
   const after = JSON.stringify(areasConfigValue(i.after));
   const move = i.move ?? null;
   const spellings = JSON.stringify(move ? [...move.spellings] : []);
-  const { rows } = await db.execute(sql`WITH cfg AS (
+  const guard = i.fingerprint ? sql` AND ${moveFingerprint(i.assessmentId)} = ${i.fingerprint}` : sql``;
+  const statement = db.execute(sql`WITH cfg AS (
   UPDATE ai_readiness_assessments
   SET scoring_config = jsonb_set(coalesce(scoring_config, '{}'::jsonb), '{areas}', ${after}::jsonb, true), updated_at = (now() AT TIME ZONE 'UTC')
-  WHERE id = ${i.assessmentId}::uuid AND coalesce(scoring_config -> 'areas', 'null'::jsonb) = ${before}::jsonb
+  WHERE id = ${i.assessmentId}::uuid AND coalesce(scoring_config -> 'areas', 'null'::jsonb) = ${before}::jsonb${guard}
   RETURNING id
 ), moved AS (
   UPDATE ai_readiness_respondents r SET organization_unit = ${move?.toName ?? null}, updated_at = (now() AT TIME ZONE 'UTC')
@@ -88,18 +92,48 @@ export async function writeAreas(i: {
   RETURNING r.id
 )
 SELECT (SELECT count(*) FROM cfg)::int AS updated, (SELECT count(*) FROM moved)::int AS moved`);
-  const row = rows[0] as Record<string, unknown> | undefined;
+  const result = i.fingerprint ? (await db.batch([...lockAnswers(i.assessmentId), statement]))[3] : await statement;
+  const row = ((result as { rows?: unknown[] }).rows ?? [])[0] as Record<string, unknown> | undefined;
   if (Number(row?.updated ?? 0) !== 1) return { ok: false };
   return { ok: true, moved: Number(row?.moved ?? 0) };
 }
 
+/** Le tre istruzioni che aprono una scrittura decisa sulle risposte: un limite all'attesa, la rilevazione, le risposte. */
+function lockAnswers(assessmentId: string) {
+  return [
+    db.execute(sql`SELECT set_config('lock_timeout', '5s', true)`),
+    db.execute(sql`SELECT id FROM ai_readiness_assessments WHERE id = ${assessmentId}::uuid FOR UPDATE`),
+    db.execute(sql`SELECT id FROM ai_readiness_responses WHERE assessment_id = ${assessmentId}::uuid ORDER BY id FOR UPDATE`),
+  ] as const;
+}
+
 /**
  * Scrive un cambio deciso dalle regole (`plan…` di `areas.ts`): l'elenco e, se il cambio sposta persone, quelle con le
- * grafie che la lettura mette nell'area di partenza, lette adesso. Lo usano le azioni e i test.
+ * grafie che la lettura mette nell'area di partenza. (Decisione del titolare: si blocca quando rivela) Uno spostamento
+ * di persone che hanno già risposto passa dalla regola dei gruppi (`groupMoveCheck`) con le risposte e la soglia di
+ * adesso, ricontrollate nella scrittura. Lo usano le azioni e i test.
  */
-export async function applyAreaPlan(i: { assessmentId: string; before: AreasSnapshot; plan: Extract<AreaPlan, { ok: true }> }): Promise<{ ok: true; moved: number } | { ok: false }> {
-  const move = i.plan.move ? { spellings: areaSpellings(await listAreaPeople(i.assessmentId), i.plan.move.fromKey), toName: i.plan.move.toName } : null;
-  return writeAreas({ assessmentId: i.assessmentId, before: i.before, after: i.plan.after, move });
+export async function applyAreaPlan(i: {
+  assessmentId: string;
+  before: AreasSnapshot;
+  plan: Extract<AreaPlan, { ok: true }>;
+}): Promise<{ ok: true; moved: number } | { ok: false; reason: "changed" } | { ok: false; reason: "reveals"; people: number }> {
+  if (!i.plan.move) {
+    const written = await writeAreas({ assessmentId: i.assessmentId, before: i.before, after: i.plan.after, move: null });
+    return written.ok ? written : { ok: false, reason: "changed" };
+  }
+  const state = await readMoveState(i.assessmentId);
+  if (!state) return { ok: false, reason: "changed" };
+  const check = groupMoveCheck({ people: state.people, fromKey: i.plan.move.fromKey, toName: i.plan.move.toName, before: state.config, after: i.plan.after, threshold: state.threshold });
+  if (!check.ok) return check;
+  const written = await writeAreas({
+    assessmentId: i.assessmentId,
+    before: i.before,
+    after: i.plan.after,
+    move: { spellings: areaSpellings(state.people, i.plan.move.fromKey), toName: i.plan.move.toName },
+    fingerprint: state.fingerprint,
+  });
+  return written.ok ? written : { ok: false, reason: "changed" };
 }
 
 /**
@@ -152,9 +186,7 @@ export async function writeRespondentMove(i: { assessmentId: string; respondentI
   if (!UUID.test(i.assessmentId) || !UUID.test(i.respondentId)) return false;
   await ensureDbSchema();
   const results = await db.batch([
-    db.execute(sql`SELECT set_config('lock_timeout', '5s', true)`),
-    db.execute(sql`SELECT id FROM ai_readiness_assessments WHERE id = ${i.assessmentId}::uuid FOR UPDATE`),
-    db.execute(sql`SELECT id FROM ai_readiness_responses WHERE assessment_id = ${i.assessmentId}::uuid ORDER BY id FOR UPDATE`),
+    ...lockAnswers(i.assessmentId),
     db.execute(sql`UPDATE ai_readiness_respondents SET organization_unit = ${i.unit}, updated_at = (now() AT TIME ZONE 'UTC')
 WHERE id = ${i.respondentId}::uuid AND assessment_id = ${i.assessmentId}::uuid AND invite_status <> ${ERASED}
   AND ${moveFingerprint(i.assessmentId)} = ${i.fingerprint}

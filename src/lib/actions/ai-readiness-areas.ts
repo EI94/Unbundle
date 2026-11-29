@@ -65,7 +65,11 @@ async function recompute(assessmentId: string) {
 async function apply(workspaceId: string, assessmentId: string, m: Extract<Managed, { ok: true }>, plan: AreaPlan): Promise<State> {
   if (!plan.ok) return fail(plan.error, plan.field ? { [plan.field]: plan.error } : {});
   const written = await applyAreaPlan({ assessmentId, before: m.snapshot, plan });
-  if (!written.ok) return fail(AREA_ERRORS.changed);
+  if (!written.ok) {
+    // (Decisione del titolare) Un gruppo che ha risposto non si sposta quando il punteggio di un'area cambierebbe solo per lui.
+    const message = written.reason === "reveals" ? AREA_ERRORS.revealsGroup(written.people) : AREA_ERRORS.changed;
+    return fail(message, { [plan.op === "match" ? "resolve" : plan.op.startsWith("delete") ? "destination" : "areas"]: message });
+  }
   await recompute(assessmentId);
   await createAiReadinessAuditEvent({
     organizationId: m.organizationId,
