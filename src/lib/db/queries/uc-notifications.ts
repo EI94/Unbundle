@@ -67,7 +67,7 @@ export const UC_NOTIFICATION_TEMPLATES = [
 ] as const;
 export type UcNotificationTemplate = (typeof UC_NOTIFICATION_TEMPLATES)[number];
 
-const SECRET_PREFIX = /^(ucr_|ub_mcp_|ub_ci_|air_)/;
+const SECRET_PREFIX = /^(ucr_|ub_mcp_|ub_ci_|ub_run_|air_)/;
 const keyString = z
   .string()
   .regex(/^[A-Za-z0-9_.:-]{1,160}$/)

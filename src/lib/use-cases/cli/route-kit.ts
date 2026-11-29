@@ -32,6 +32,7 @@ import { ucLsDomains } from "@/lib/db/queries/uc-access";
 import { authenticateCli, cliStoreReady, type CliPrincipal } from "@/lib/db/queries/use-case-cli-auth";
 import { dispatchDue } from "@/lib/db/queries/uc-notifications-dispatch";
 import { revokeExposedCiKeys } from "@/lib/db/queries/use-case-ci-keys";
+import { revokeExposedAgentKeys } from "@/lib/db/queries/use-case-agent-keys";
 import { markIntegrationTokenExposed } from "@/lib/db/queries/workspace-integrations";
 import { getAppUcExecutor, type UcExecutor } from "@/lib/db/uc-executor";
 import { logSafeError } from "@/lib/log/safe-error";
@@ -39,6 +40,7 @@ import { isEmailVerifiedValue, isLateralSpaceEmail } from "@/lib/uc/lateral-spac
 import { cast, toStatement, ucSql } from "@/lib/uc/sql/statement";
 import { getCollaboratorAccess, type WorkspaceAccess } from "@/lib/workspace-access";
 import { ciKeyCandidates } from "@/lib/use-cases/ci/keys";
+import { agentKeyCandidates } from "@/lib/use-cases/esercizio/keys";
 import { CLI_DEVICE_CODE_PREFIX, CLI_TOKEN_PREFIX, hashSecret } from "./codes";
 
 export const CLI_ROUTE_LIMITS = Object.freeze({
@@ -98,6 +100,8 @@ export async function screenCliRequest(request: Request, method: "GET" | "POST",
  * la risposta resta il rifiuto della rotta. La usano le rotte della CLI e quelle della CI.
  */
 export async function revokeCiKeysInUrl(candidates: readonly string[]): Promise<void> {
+  // (8.3a) Anche le chiavi dell'agente trovate nell'indirizzo si revocano subito (`esposta`): tutte le difese passano da qui.
+  await revokeAgentKeysInUrl(candidates);
   const keys = ciKeyCandidates(candidates);
   if (keys.length === 0) return;
   try {
@@ -114,6 +118,19 @@ export async function revokeCiKeysInUrl(candidates: readonly string[]): Promise<
     }
   } catch (error) {
     logSafeError("ci", "revoca chiave esposta", error);
+  }
+}
+
+/**
+ * (8.3a) Le chiavi dell'agente (`ub_run_…`) trovate in un indirizzo: revocate subito (`esposta`, `revokeExposedAgentKeys`).
+ * Gli altri token si ignorano. Un guasto va nel log con il solo codice (area `agente`, mai la chiave).
+ */
+export async function revokeAgentKeysInUrl(candidates: readonly string[]): Promise<void> {
+  if (agentKeyCandidates(candidates).length === 0) return;
+  try {
+    await revokeExposedAgentKeys(await getAppUcExecutor(), candidates);
+  } catch (error) {
+    logSafeError("agente", "revoca chiave esposta", error);
   }
 }
 

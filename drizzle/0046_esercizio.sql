@@ -46,7 +46,6 @@ CREATE TABLE IF NOT EXISTS use_case_agent_keys (
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL,
   last_used_at timestamptz,
-  reminded_at timestamptz,
   revoked_at timestamptz,
   revoked_reason varchar(12) CONSTRAINT use_case_agent_keys_reason_check CHECK (revoked_reason IS NULL OR revoked_reason IN ('a_mano', 'ruotata', 'esposta')),
   revoked_by_user_id uuid REFERENCES users(id) ON DELETE SET NULL,

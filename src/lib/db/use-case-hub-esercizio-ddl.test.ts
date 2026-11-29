@@ -117,7 +117,6 @@ test("le tabelle: nessuna colonna sulla persona tranne chi ha agito nello storic
     "created_at",
     "expires_at",
     "last_used_at",
-    "reminded_at",
     "revoked_at",
     "revoked_reason",
     "revoked_by_user_id",
