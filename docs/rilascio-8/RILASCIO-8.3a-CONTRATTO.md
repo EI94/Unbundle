@@ -283,8 +283,9 @@ Con `Idempotency-Key`. Le stesse regole della pagina, dagli stessi moduli puri.
 | `impostazioni` | §4.2 | chi costruisce |
 
 - `versione` è la versione dello stato letta con il GET: «ferma» non la vuole e vince sempre; «riaccendi» con una versione
-  vecchia si rifiuta (409 `conflitto`). Due «ok» insieme: ne vince uno.
-- Chi costruisce da fuori Lateral Space non chiede, non approva e non riaccende.
+  vecchia si rifiuta (409 `conflitto`). Due «ok» insieme: ne vince uno. «Ferma» su un agente già fermo risponde 409
+  `gia_fermo` e la versione sale comunque: un «riaccendi» partito prima non passa.
+- Chi costruisce da fuori Lateral Space non chiede, non approva e non riaccende (403 `esterno`).
 - I rifiuti: `permesso_negato` (403), `conflitto` (409), `allarme_critico` (409, «C'è un allarme critico aperto: prima si
   chiude, poi si sale.»), `un_gradino_alla_volta` (409), `gradino_non_valido` (400), `prima_il_collaudo` (409), `cowork` (409).
 - Con un Unbundle di prima (404) la CLI dice che la funzione non c'è ancora.
