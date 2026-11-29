@@ -366,15 +366,23 @@ WHERE c.workspace_id = ${ws} AND c.status <> 'chiuso' AND c.portfolio_use_case_i
 
 // ─── Il cron ─────────────────────────────────────────────────────────
 
-/** Il passo delle chiavi nel cron dell'esercizio: le chiavi finite (revocate o scadute) da più di 12 mesi si cancellano. */
+/**
+ * Il passo delle chiavi nel cron dell'esercizio: le chiavi finite (revocate o scadute) da più di 12 mesi si cancellano, a
+ * blocchi di 500, al più 10 giri (il resto il giorno dopo).
+ */
 export async function runAgentKeysSweep(executor: UcExecutor): Promise<{ deleted: number }> {
   if (!(await esercizioStoreReady(executor))) return { deleted: 0 };
-  const [deleted] = await executor.batch([
-    toStatement(ucSql`DELETE FROM use_case_agent_keys k
-WHERE least(k.revoked_at, k.expires_at) < now() - make_interval(months => ${cast(AGENT_KEY_RETENTION_MONTHS, "int")})
+  let total = 0;
+  for (let round = 0; round < 10; round++) {
+    const [deleted] = await executor.batch([
+      toStatement(ucSql`DELETE FROM use_case_agent_keys k WHERE k.id IN (
+  SELECT x.id FROM use_case_agent_keys x WHERE least(x.revoked_at, x.expires_at) < now() - make_interval(months => ${cast(AGENT_KEY_RETENTION_MONTHS, "int")}) LIMIT 500)
 RETURNING k.id`),
-  ]);
-  return { deleted: deleted.length };
+    ]);
+    total += deleted.length;
+    if (deleted.length < 500) break;
+  }
+  return { deleted: total };
 }
 
 /** Quanti giorni prima della fine «Da fare per te» dice di ruotare (per le prove e la pagina). */
