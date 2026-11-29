@@ -125,6 +125,11 @@ Il modello 1.N aggiunge (tutti facoltativi, una sintesi senza è quella di prima
   che non è della chiave) vale come «non risponde». L'URL dell'interruttore di oggi (`AGENT_FACTORY_INTERRUTTORE_URL`) resta:
   vince il più prudente dei due.
 - Unbundle segna l'ultima lettura (al massimo una scrittura al minuto) e dice in pagina quando l'agente non legge lo stato.
+- **Finché l'agente non ha mai letto lo stato** (il modello 1.6.0 non lo legge), «Ferma» e i gradini restano registrati ma
+  l'agente non li vede: la pagina, le finestre, lo storico, la campanella e le e-mail lo dicono («registrato; l'agente non lo
+  legge ancora»), senza promettere tempi, e dicono come fermarlo oggi: l'interruttore del contratto 10
+  (`AGENT_FACTORY_INTERRUTTORE_URL` che risponde `{"acceso": false}`, in 30 secondi) o `AGENT_FACTORY_SPENTO=1` nelle
+  variabili del progetto Vercel dell'agente, con un deploy nuovo. La prima lettura toglie l'avviso.
 
 ### 3.3 `POST /api/agente/esiti` · l'esito della persona su un'esecuzione
 
@@ -172,7 +177,8 @@ chiave (nessun argomento `caso`):
 | `esito` | `{ esecuzione, esito }` | come `POST /api/agente/esiti` |
 | `report_run` | i campi della sintesi senza `caso` | come `POST /api/agente/esecuzioni` |
 
-Cowork lavora solo ai gradini 0-2 (lo lancia sempre una persona) e non manda il battito.
+Cowork lavora solo ai gradini 0-2 (lo lancia sempre una persona) e non manda il battito. Una richiesta JSON-RPC alla volta:
+un batch risponde 400 `batch` (il limite della chiave conta le richieste).
 
 ## 4. Le impostazioni da `agent.yaml`
 
@@ -193,21 +199,26 @@ registrati sul repository della chiave (404 altrimenti), aperto.
   "tracce": "https://cloud.langfuse.com/project/abc/traces/" }
 ```
 
-- `commit` le 40 cifre di main. `gradini.soglie` per gradino: `senzaCorrezioni` (0-1), `settimane` (1-12), `minimo` (1-100.000),
+- `commit` le 40 cifre di main. `gradini.soglie` per gradino: `senzaCorrezioni` (0-1), `settimane` (1-8, le settimane che
+  Unbundle legge), `minimo` (1-100.000),
   `giudici` (0-1, solo per il gradino 4). Le soglie che mancano sono quelle del catalogo (§5.2), poi della ricetta.
 - `allarmi`: le soglie di §5.3 per chiave (`errori`, `erroriRientro`, `silenzioMinuti`, `pocoLavoroOre`, `costoStima`,
   `costoMedia`, `lentezza`, `riserva`, `riservaRientro`, `giudiceCalo`), tutte facoltative.
 - `giudici`: al massimo 20. `domanda` la scrive il team (al massimo 200 caratteri): è la domanda della rubrica, mai testo del
   cliente.
 - `misure.benefici`: le chiavi dei benefici «ore» dello use case da misurare (8.3b); al massimo 20.
-- `tracce`: dove si aprono le tracce del caso, solo `https://`; il link di un giudizio è `tracce` più l'id della traccia.
+- `tracce`: dove si aprono le tracce del caso, solo `https://` verso il nome dello strumento (mai un indirizzo IP, `localhost`
+  o un nome locale); il link di un giudizio è `tracce` più l'id della traccia, e la pagina scrive l'host accanto a «Apri la
+  traccia». La specifica non dà un elenco di strumenti: la revisione della PR su main lo protegge.
 - `profilo`: `codice`, `langgraph`, `agent_sdk`, `cowork` o `n8n`. Con `cowork` Unbundle non chiede né approva gradini oltre il 2.
 - Risposta: `{ "ricevute": true }`, con `ripetuta: true` per lo stesso invio.
 
-### 4.2 `POST /api/cli/esercizio`, `azione: "impostazioni"` (una persona)
+### 4.2 `POST /api/cli/esercizio`, `azione: "impostazioni"` (una persona): no
 
-Lo stesso corpo, più `"ramo": "main"`. Chi costruisce il caso, solo da main pulito (lo controlla la CLI; Unbundle vuole il
-commit intero e `ramo` uguale a `main`). Con `Idempotency-Key` come ogni scrittura della CLI.
+(Revisione di sicurezza) Le impostazioni arrivano **solo** dalla CI di main, con la chiave della CI (§4.1): un `«main»`
+dichiarato da una persona non si può verificare, e le impostazioni allentano soglie, giudici critici, profilo, limiti e
+tracce. La CLI risponde 403 `solo_ci` con il testo «Le impostazioni dell'agente arrivano solo dalla CI di main, con la chiave
+della CI: unisci la modifica di agent.yaml su main.»
 
 ## 5. Che cosa calcola Unbundle
 
@@ -227,13 +238,18 @@ commit intero e `ramo` uguale a `main`). Con `Idempotency-Key` come ogni scrittu
 | `4_da_solo` | giudici sul lavoro fatto da solo | 97 % | 4 settimane | nessun allarme critico in 4 settimane |
 
 «Per N settimane»: ognuna delle ultime N settimane (finestre di 7 giorni) sopra la soglia. Le soglie si adattano con la
-ricetta e con `gradini.soglie` di `agent.yaml`.
+ricetta e con `gradini.soglie` di `agent.yaml`. Contano solo gli esiti del gradino di adesso (da `step_since`, se il gradino è
+mai cambiato). «Adesso X %» si dice solo da 20 esiti (o giudizi) in su, nella pagina, nella CLI e nell'e-mail all'AI Board.
+«Nessun allarme critico in N settimane» conta dalla chiusura dell'ultimo critico; uno aperto conta adesso. «Pronto», il
+pulsante «Chiedi» e la campanella solo con l'agente acceso, nessuna richiesta aperta e il dossier dal collaudo in poi.
 
 ### 5.3 Gli allarmi
 
 Quelli di `RILASCIO-8.3-SPEC.md` §2.3, con le soglie predefinite. Un allarme aperto per caso e tipo (per i giudici, per
 giudice). Si controllano a ogni sintesi, a ogni battito e a ogni lettura dello stato (al massimo una volta al minuto per caso)
-e ogni giorno dal cron di Unbundle (`/api/cron/esercizio`). Ai gradini 3-4 un allarme critico riporta l'agente al gradino 2.
+e ogni giorno dal cron di Unbundle (`/api/cron/esercizio`). Ai gradini 3-4 un allarme critico aperto riporta l'agente al
+gradino 2: a ogni controllo, sullo stato e sugli allarmi di adesso (anche un allarme diventato critico, o un ok arrivato insieme
+al controllo). «Accordo sotto la soglia» usa la soglia del gradino di adesso, anche quella di `gradini.soglie`.
 
 ### 5.4 I giudici e la taratura
 
@@ -255,7 +271,8 @@ Le difese di `/api/cli/*` (8.0b), il token della persona, il caso con il predica
 
 Tutto quello che mostra «Esercizio», a chi legge il progetto: `stato`, `numeri`, `allarmi`, `gradini` (quello di adesso, il
 prossimo con la sua misura, la richiesta aperta), `giudici`, `prova`, `storico` (le ultime 20 righe, mai chi), `chiave`
-(lo stato della chiave dell'agente, mai la chiave), e `testo`: il blocco da stampare, come nella specifica:
+(lo stato della chiave dell'agente, mai la chiave), e `testo`: il blocco da stampare, come nella specifica. Come la pagina,
+`prova` e `chiave` solo a chi costruisce (Lateral Space compreso): ai ruoli del cliente `null`.
 
 ```
 XX-0049 · acceso · gradino 2 di 4 (una persona approva) · nessun allarme
@@ -279,15 +296,17 @@ Con `Idempotency-Key`. Le stesse regole della pagina, dagli stessi moduli puri.
 | `modifica_gradino` | `nota`, `versione` | l'AI Board |
 | `scendi` | `gradino` (più basso), `perche` | chi costruisce, il responsabile, l'AI Board |
 | `chiudi_allarme` | `allarme` (l'id), `perche` | chi costruisce |
-| `giudica` | `giudizio` (l'id), `ragione` (`true` o `false`) | chi costruisce |
-| `impostazioni` | §4.2 | chi costruisce |
+| `giudica` | `giudizio` (l'id), `ragione` (`true` o `false`) | chi costruisce; nel registro dell'idempotenza mai chi (D9) |
+| `impostazioni` | — | nessuno: 403 `solo_ci` (§4.2) |
 
 - `versione` è la versione dello stato letta con il GET: «ferma» non la vuole e vince sempre; «riaccendi» con una versione
   vecchia si rifiuta (409 `conflitto`). Due «ok» insieme: ne vince uno. «Ferma» su un agente già fermo risponde 409
   `gia_fermo` e la versione sale comunque: un «riaccendi» partito prima non passa.
 - Chi costruisce da fuori Lateral Space non chiede, non approva e non riaccende (403 `esterno`).
 - I rifiuti: `permesso_negato` (403), `conflitto` (409), `allarme_critico` (409, «C'è un allarme critico aperto: prima si
-  chiude, poi si sale.»), `un_gradino_alla_volta` (409), `gradino_non_valido` (400), `prima_il_collaudo` (409), `cowork` (409).
+  chiude, poi si sale.»), `un_gradino_alla_volta` (409), `gradino_non_valido` (400), `prima_il_collaudo` (409), `cowork` (409),
+  `nota_con_link` (400: niente indirizzi web né e-mail nelle note, anche senza `https://`).
+- Finché l'agente non legge lo stato, «ferma», «riaccendi» e i gradini restano registrati (§3.2).
 - Con un Unbundle di prima (404) la CLI dice che la funzione non c'è ancora.
 
 ### 6.3 `POST /api/cli/setup`, `azione: "dettagli"`, con la ricetta
@@ -314,7 +333,8 @@ Il dossier non cambia (nessuna modifica al DDL uc). Un gate della fabbrica si ap
 transazione, con l'attore «sistema» (`checkCaseTransition`). G1 resta quello del catalogo, con proposta e firme.
 
 - **G2** (da «In sviluppo» a «Prova sul passato»): lo approva il responsabile del caso quando le evals di main, al livello
-  completo, rispettano le soglie. I fatti: commit, qualità, soglie.
+  completo, **dalla CI e con i modelli veri** (`source = 'ci'`, `NOT fake_models`), rispettano le soglie. I fatti: commit,
+  qualità, soglie. Le evals di una persona dalla CLI o con i modelli finti non aprono G2.
 - **G3** (da «In prova» a «In rodaggio», D7): l'ok dell'AI Board al primo gradino in più (dal gradino 0) vale come firma del
   cliente sul G3. Se nel team non c'è l'AI Board, il responsabile registra l'ok con la nota «chi l'ha dato e quando». I fatti:
   il gradino, le misure fotografate. Il rodaggio dura almeno 14 giorni (regola di oggi); poi il responsabile porta il caso
@@ -344,3 +364,22 @@ modello, mai prima: la 8.3a lascia la 1.6.0.
 
 Con il modello di oggi (1.6.0, e le 1.7.0 e 1.8.0 ancora da unire) Unbundle funziona com'è: le sintesi senza i campi nuovi si
 ricevono, e senza esiti, giudizi e battito «Esercizio» mostra quello che c'è.
+
+**(Nota per A8, nessun codice qui) Il gradino di partenza dei casi già al lavoro.** Un caso che oggi, con la 1.6.0, lavora al
+gradino 1 o 2 di `agent.yaml` non ha ancora uno stato in Unbundle: alla prima lettura con la 1.N risponderebbe `0_ombra`, e
+l'agente tornerebbe in ombra. Prima di passare un caso così alla 1.N, il responsabile (o l'operatore) scrive il gradino di
+partenza, con una riga dello storico che lo dice:
+
+```sql
+BEGIN;
+INSERT INTO use_case_agent_state (use_case_id, workspace_id, step, step_since)
+SELECT u.id, u.workspace_id, '<gradino di oggi>', now() FROM use_cases u WHERE u.workspace_id = '<workspace>' AND u.code = 'XX-0049'
+ON CONFLICT (use_case_id) DO NOTHING;
+INSERT INTO use_case_agent_events (workspace_id, use_case_id, kind, from_step, to_step, side, note, unread_by_agent)
+SELECT u.workspace_id, u.id, 'approvato', '0_ombra', '<gradino di oggi>', 'team', 'Gradino di partenza dal modello 1.6.0', true
+FROM use_cases u WHERE u.workspace_id = '<workspace>' AND u.code = 'XX-0049';
+COMMIT;
+```
+
+Poi il deploy della 1.N. Con la riga dello storico le misure per salire contano dal gradino di partenza (`step_since`). A8
+può farne un comando dell'operatore (`use-case-admin esercizio-gradino --caso XX-0049 --gradino 2_approva_una_persona`).
