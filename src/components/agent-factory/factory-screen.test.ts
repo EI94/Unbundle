@@ -45,7 +45,7 @@ await installAppModules({
   "@/lib/actions/workspace-collaboration": ["createWorkspaceInvitationAction"].map(stubAction).join("\n"),
 });
 await enableTsxImports();
-const { FactoryScreen } = await import("./factory-screen.tsx");
+const { FactoryScreen, QueuePanelBody } = await import("./factory-screen.tsx");
 const { BuildersPanelBody, AddBuilder, builderPersonGroups, inviteNewBuilder, NEW_PERSON } = await import("./builders-panel.tsx");
 const { sheetHistoryMove } = await import("../ui-10/side-sheet.tsx");
 
@@ -103,7 +103,7 @@ const TODOS: FactoryTodo[] = [
   todo({ kind: "proposte", text: "2 proposte di compito da decidere.", count: 2 }),
 ];
 
-function overview(o: Partial<FactoryOverview> = {}): Pick<FactoryOverview, "cases" | "families" | "todos" | "queue"> {
+function overview(o: Partial<FactoryOverview> = {}): Pick<FactoryOverview, "cases" | "families" | "todos" | "queue"> & Partial<Pick<FactoryOverview, "judgeQueue" | "exerciseMore">> {
   const cases = o.cases ?? [XX7, XX19, XX12, XX3];
   return {
     cases,
@@ -114,6 +114,8 @@ function overview(o: Partial<FactoryOverview> = {}): Pick<FactoryOverview, "case
     ],
     todos: o.todos ?? TODOS,
     queue: o.queue ?? [{ repo: B, text: "Ha il modello 1.5.0, c'è il 1.6.0: «unbundle aggiorna» apre la pull request." }],
+    judgeQueue: o.judgeQueue ?? [],
+    exerciseMore: o.exerciseMore ?? 0,
   };
 }
 
@@ -446,4 +448,22 @@ test("(8.0d) «Solo questo use case»: mai un link fuori dal perimetro (né «Il
   assert.ok(!empty.includes(`href="/dashboard/${WS}/use-cases"`), "niente «Vai agli use case»");
   assert.ok(empty.includes(FACTORY_TEXT.empty.caseOnly));
   assert.ok(screen(model({ manager: false, over: { cases: [], families: [], todos: [] } })).includes(`href="/dashboard/${WS}/use-cases"`));
+});
+
+test("(8.3a, revisione) i giudici da tarare: un gruppo a parte dai repository, una riga per giudice; oltre i casi letti, «e altri N»", () => {
+  const judgeQueue = [
+    { key: `giudice:${XX7.useCaseId}:fonte_prezzo`, code: "XX-0007", text: "Il giudice «Il prezzo ha la sua fonte?» è d'accordo con le persone 7 volte su 10: rivedi la rubrica." },
+    { key: `giudice:${XX7.useCaseId}:tono`, code: "XX-0007", text: "Il giudice «Il tono è giusto?» è d'accordo con le persone 6 volte su 10: rivedi la rubrica." },
+  ];
+  const m = model({ over: { judgeQueue, exerciseMore: 4 } });
+  assert.deepEqual(m.judges.map((j) => j.key), judgeQueue.map((j) => j.key), "una per giudice, chiavi uniche");
+  assert.deepEqual(model({ manager: false, over: { judgeQueue } }).judges, [], "la coda solo al manager");
+  const queue = render(createElement(QueuePanelBody, { queue: m.queue, judges: m.judges }));
+  assert.ok(queue.indexOf("Repository da aggiornare") >= 0 && queue.indexOf("Repository da aggiornare") < queue.indexOf("Giudici da tarare"), "due gruppi, ognuno con il suo titolo");
+  assert.ok(queue.includes("Il giudice «Il tono è giusto?»"));
+  const html = screen(m);
+  // Solo giudici, nessun repository indietro: il pannello c'è lo stesso.
+  assert.ok(factoryPanelKeys(model({ over: { queue: [], judgeQueue } })).includes(FACTORY_PANELS.queue));
+  assert.ok(html.includes("L'esercizio si vede per i 30 casi più urgenti: e altri 4."));
+  assert.ok(!screen(model()).includes("casi più urgenti"), "senza casi in più, niente riga");
 });

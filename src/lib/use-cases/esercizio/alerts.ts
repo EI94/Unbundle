@@ -89,11 +89,14 @@ const open = (kind: AlertKind, severity: AlertSeverity, facts: AlertFacts, judge
 const close = (kind: AlertKind, judge: string | null = null): AlertDecision => ({ kind, judge, action: "chiudi" });
 const round = (n: number, digits = 4) => Math.round(n * 10 ** digits) / 10 ** digits;
 
-/** La soglia di «senza correzioni» del gradino di adesso: quella con cui ci si è entrati (gradini 1-2). */
-export function currentStepFloor(step: Step): number | null {
+/**
+ * La soglia di «senza correzioni» del gradino di adesso: quella con cui ci si è entrati (gradini 1-2), del catalogo o di
+ * `agent.yaml` (`gradini.soglie`).
+ */
+export function currentStepFloor(step: Step, overrides: Partial<Record<Step, { ratio?: number }>> = {}): number | null {
   const n = stepNumber(step);
   if (n < 1 || n > 2) return null;
-  return CATALOGUE_STEP_THRESHOLDS[step as "1_propone" | "2_approva_una_persona"].ratio;
+  return overrides[step]?.ratio ?? CATALOGUE_STEP_THRESHOLDS[step as "1_propone" | "2_approva_una_persona"].ratio;
 }
 
 /** Le decisioni di tutte le regole, per un caso. `stepFloor`: la soglia del gradino di adesso, se `agent.yaml` la cambia. */

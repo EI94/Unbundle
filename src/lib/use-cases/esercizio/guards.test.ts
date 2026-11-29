@@ -215,3 +215,37 @@ test("nei log dei moduli dell'agente solo codici: mai la console, mai la chiave 
   // Nessun file di codice scrive il prefisso della chiave in un log.
   for (const path of codeFiles()) assert.ok(!/console\.\w+\([^)]*ub_run_/.test(read(path)), path);
 });
+
+test("(revisione) ogni indirizzo di /api: il proxy revoca la chiave dell'agente o della CI e rifiuta, anche tagliata o codificata", async () => {
+  const { leakedKeysInUrl, SELF_REVOKING_PREFIXES } = await import("../../connector/url-key-guard.ts");
+  const { newCiKey } = await import("../ci/keys.ts");
+  assert.deepEqual([...SELF_REVOKING_PREFIXES], ["ub_run_", "ub_ci_"]);
+  const key = newAgentKey();
+  const ci = newCiKey();
+  assert.deepEqual(leakedKeysInUrl(`https://app.test/api/mcp/casi/cases?x=${key}`), [key]);
+  assert.deepEqual(leakedKeysInUrl(`https://app.test/api/rispondi/${encodeURIComponent(ci)}`), [ci]);
+  // Seguita da altri caratteri ammessi: c'è anche il candidato tagliato alla lunghezza della chiave (50 caratteri).
+  const glued = leakedKeysInUrl(`https://app.test/api/learning?k=${key}abcXYZ`);
+  assert.ok(glued.includes(key) && key.length === 50, glued.join(","));
+  assert.deepEqual(leakedKeysInUrl(`https://app.test/api/learning?k=${key.replace(/_/g, "%5F")}`), [key]);
+  for (const url of ["https://app.test/api/rispondi/ucr_abcdefghijklmnop", "https://app.test/api/cli/login?code=ub_dev_abcdefghijklmnopqrstuv", "https://app.test/api/learning?page=2"]) {
+    assert.deepEqual(leakedKeysInUrl(url), [], url);
+  }
+  const proxy = read("src/proxy.ts");
+  assert.match(proxy, /matcher: \[[^\]]*"\/api\/:path\*"/, "il proxy guarda ogni /api");
+  assert.match(proxy, /if \(pathname\.startsWith\("\/api\/"\)\) return apiUrlGuard\(req\);/, "prima di ogni altra regola");
+  assert.match(proxy, /await revokeCiKeysInUrl\(leaked\);/);
+  assert.match(proxy, /status: 400/);
+});
+
+test("(revisione) le impostazioni solo dalla CI; il giudizio senza chi nel registro; l'MCP dell'agente senza batch", () => {
+  const route = read("src/app/api/cli/esercizio/route.ts");
+  assert.match(route, /if \(action === "impostazioni"\) return cliError\(403, "solo_ci", EXERCISE_REFUSALS\.solo_ci\);/);
+  assert.ok(!/saveAgentSettings|parseAgentSettings/.test(route), "la CLI non scrive più le impostazioni");
+  assert.match(route, /principalKey: `esercizio-giudica:\$\{t\.useCaseId\.toLowerCase\(\)\}`/, "nel registro il caso, mai la persona");
+  const settingsWriters = codeFiles().filter((path) => /saveAgentSettings\(/.test(read(path)) && !path.endsWith("use-case-esercizio.ts"));
+  assert.deepEqual(settingsWriters, ["src/app/api/ci/impostazioni/route.ts"], "una sola porta: la CI");
+  const mcp = read("src/lib/use-cases/esercizio/mcp.ts");
+  assert.match(mcp, /if \(Array\.isArray\(body\.value\)\) \{/);
+  assert.ok(mcp.indexOf("Array.isArray(body.value)") < mcp.indexOf("serveStatelessMcp("), "prima di servire");
+});

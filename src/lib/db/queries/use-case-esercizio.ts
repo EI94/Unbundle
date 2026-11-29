@@ -24,7 +24,7 @@ import { fail, ok, type Result } from "../../uc/types.ts";
 import type { CaseStatus } from "../../uc/vocab.ts";
 import type { FactoryRole } from "../../use-cases/factory/builders.ts";
 import { EMPTY_COUNTS, readinessSnapshot, type RunCounts, type WeekFacts } from "../../use-cases/esercizio/measures.ts";
-import type { AgentSettings, JudgeSetting, ProjectRecipe, StepThresholdOverride } from "../../use-cases/esercizio/inputs.ts";
+import { traceHostOk, type AgentSettings, type JudgeSetting, type ProjectRecipe, type StepThresholdOverride } from "../../use-cases/esercizio/inputs.ts";
 import {
   checkAlertClose,
   checkJudgeReview,
@@ -43,7 +43,7 @@ import {
 } from "../../use-cases/esercizio/rules.ts";
 import { EXERCISE_REFUSALS, type ExerciseRefusal } from "../../use-cases/esercizio/text.ts";
 import { exerciseView, type ExerciseFacts, type ExerciseView } from "../../use-cases/esercizio/view.ts";
-import { ALERT_KINDS, EVENT_KINDS, FIRST_STEP, PROFILES, SIDES, isStep, type AlertKind, type EventKind, type Profile, type Side, type Step } from "../../use-cases/esercizio/vocab.ts";
+import { ALERT_KINDS, EVENT_KINDS, EXERCISE_LIMITS, FIRST_STEP, PROFILES, SIDES, WEEKS_LOOKED, isStep, type AlertKind, type EventKind, type Profile, type Side, type Step } from "../../use-cases/esercizio/vocab.ts";
 import { TRACE_REF_RE } from "../use-case-hub-esercizio-ddl.ts";
 import { loadBuilderScope, NO_EXTERNAL_BUILDERS, type BuilderScope } from "./use-case-builders.ts";
 import { EXERCISE_AUDIENCE, exerciseEmailSql, exerciseNoticeSql, type ExerciseTarget } from "./use-case-esercizio-notify.ts";
@@ -120,7 +120,7 @@ export function traceUrl(base: string | null, traceRef: string | null): string |
   if (!base || !traceRef || !/^https:\/\//.test(base) || !TRACE_REF_RE.test(traceRef)) return null;
   try {
     const url = new URL(`${base}${base.endsWith("/") ? "" : "/"}${encodeURIComponent(traceRef)}`);
-    return url.protocol === "https:" ? url.toString() : null;
+    return url.protocol === "https:" && traceHostOk(url.hostname) && !url.username && !url.password ? url.toString() : null;
   } catch {
     return null;
   }
@@ -128,7 +128,15 @@ export function traceUrl(base: string | null, traceRef: string | null): string |
 
 // ─── I fatti ─────────────────────────────────────────────────────────
 
-const WEEKS = 8;
+/** Le settimane di misure per salire: le stesse di `agent.yaml` (`settimane` al massimo così). */
+const WEEKS = WEEKS_LOOKED;
+
+/**
+ * Da quando vale il gradino di adesso: `step_since`, se il gradino è mai cambiato (un ok, una discesa, il ritorno da solo);
+ * altrimenti da sempre (il gradino di partenza).
+ */
+const STEP_BEGAN = (ws: SqlFragment, uc: SqlFragment) => ucSql`coalesce((SELECT sb.step_since FROM use_case_agent_state sb WHERE sb.use_case_id = ${uc} AND sb.workspace_id = ${ws}
+  AND EXISTS (SELECT 1 FROM use_case_agent_events eb WHERE eb.workspace_id = ${ws} AND eb.use_case_id = ${uc} AND eb.kind IN ('approvato', 'sceso', 'sceso_da_solo'))), '-infinity'::timestamptz)`;
 
 /** I fatti dell'esercizio di un caso, in una lettura sola (lo stato, le misure, gli allarmi, i giudici, la prova, lo storico). */
 export async function loadExerciseFacts(executor: UcExecutor, target: ExerciseTarget, now: Date = new Date()): Promise<ExerciseFacts> {
@@ -156,24 +164,27 @@ WHERE u.id = ${uc} AND u.workspace_id = ${ws}`),
   (SELECT count(*)::int FROM use_case_judgments j WHERE j.workspace_id = ${ws} AND j.use_case_id = ${uc} AND j.created_at > ${at} - interval '7 days') AS judged,
   (SELECT count(*)::int FROM use_case_judgments j WHERE j.workspace_id = ${ws} AND j.use_case_id = ${uc} AND j.created_at > ${at} - interval '7 days' AND j.passed) AS judged_passed
 FROM use_case_agent_runs r WHERE ${runsOf} AND r.occurred_at > ${at} - interval '7 days'`),
+    // Per salire contano solo gli esiti del gradino di adesso: dal suo inizio (`step_since`), se il gradino è mai cambiato.
     toStatement(ucSql`SELECT w.n,
   count(r.id) FILTER (WHERE r.human_outcome IS NOT NULL)::int AS outcomes,
   count(r.id) FILTER (WHERE r.human_outcome IN ('accettata', 'uguale'))::int AS clean
 FROM generate_series(0, ${cast(WEEKS - 1, "int")}) AS w(n)
 LEFT JOIN use_case_agent_runs r ON ${runsOf}
   AND r.occurred_at > ${at} - make_interval(days => 7 * (w.n + 1)) AND r.occurred_at <= ${at} - make_interval(days => 7 * w.n)
+  AND r.occurred_at >= ${STEP_BEGAN(ws, uc)}
 GROUP BY w.n ORDER BY w.n`),
     toStatement(ucSql`SELECT w.n, count(j.id)::int AS judged, count(j.id) FILTER (WHERE j.passed)::int AS passed
 FROM generate_series(0, ${cast(WEEKS - 1, "int")}) AS w(n)
 LEFT JOIN use_case_judgments j ON j.workspace_id = ${ws} AND j.use_case_id = ${uc}
   AND j.created_at > ${at} - make_interval(days => 7 * (w.n + 1)) AND j.created_at <= ${at} - make_interval(days => 7 * w.n)
   AND EXISTS (SELECT 1 FROM use_case_agent_runs r WHERE r.workspace_id = j.workspace_id AND r.use_case_id = j.use_case_id AND r.run_ref = j.run_ref
-    AND r.outcome = 'fatto' AND r.step IN ('3_da_solo_con_soglia', '4_da_solo'))
+    AND r.outcome = 'fatto' AND r.step IN ('3_da_solo_con_soglia', '4_da_solo') AND r.occurred_at >= ${STEP_BEGAN(ws, uc)})
 GROUP BY w.n ORDER BY w.n`),
     toStatement(ucSql`SELECT id, kind, severity, judge, opened_at, last_seen_at, occurrences, facts FROM use_case_alerts
 WHERE workspace_id = ${ws} AND use_case_id = ${uc} AND status = 'aperto'
 ORDER BY CASE severity WHEN 'critico' THEN 0 ELSE 1 END, opened_at DESC LIMIT 20`),
-    toStatement(ucSql`SELECT max(opened_at) AS at FROM use_case_alerts WHERE workspace_id = ${ws} AND use_case_id = ${uc} AND severity = 'critico'`),
+    // L'ultimo allarme critico conta da quando si è chiuso; uno ancora aperto conta adesso.
+    toStatement(ucSql`SELECT max(greatest(opened_at, coalesce(closed_at, ${at}))) AS at FROM use_case_alerts WHERE workspace_id = ${ws} AND use_case_id = ${uc} AND severity = 'critico'`),
     toStatement(ucSql`SELECT j.judge,
   count(*) FILTER (WHERE j.created_at > ${at} - interval '30 days')::int AS judged30,
   count(*) FILTER (WHERE j.created_at > ${at} - interval '30 days' AND j.passed)::int AS passed30,
@@ -207,7 +218,7 @@ SELECT t.trial_role, t.trial_model, t.last_at, r.arm, ${RUN_COUNTS},
   (SELECT max(z.occurred_at) FROM use_case_agent_runs z WHERE z.workspace_id = ${ws} AND z.use_case_id = ${uc}) AS any_last
 FROM t JOIN use_case_agent_runs r ON ${runsOf} AND r.trial_role = t.trial_role AND r.trial_model = t.trial_model
 GROUP BY t.trial_role, t.trial_model, t.last_at, r.arm`),
-    toStatement(ucSql`SELECT id, kind, from_step, to_step, side, note, created_at FROM use_case_agent_events
+    toStatement(ucSql`SELECT id, kind, from_step, to_step, side, note, measures, unread_by_agent, created_at FROM use_case_agent_events
 WHERE workspace_id = ${ws} AND use_case_id = ${uc} ORDER BY created_at DESC LIMIT 20`),
   ]);
   const h = head[0] ?? {};
@@ -306,7 +317,17 @@ WHERE workspace_id = ${ws} AND use_case_id = ${uc} ORDER BY created_at DESC LIMI
         : null,
     history: history
       .filter((e) => (EVENT_KINDS as readonly unknown[]).includes(e.kind))
-      .map((e) => ({ id: String(e.id), kind: e.kind as EventKind, fromStep: stepOr(e.from_step, null), toStep: stepOr(e.to_step, null), side: sideOr(e.side) ?? "team", note: text(e.note), at: rowDate(e.created_at) ?? now })),
+      .map((e) => ({
+        id: String(e.id),
+        kind: e.kind as EventKind,
+        fromStep: stepOr(e.from_step, null),
+        toStep: stepOr(e.to_step, null),
+        side: sideOr(e.side) ?? "team",
+        note: text(e.note),
+        at: rowDate(e.created_at) ?? now,
+        unread: e.unread_by_agent === true,
+        measures: e.measures && typeof e.measures === "object" && !Array.isArray(e.measures) ? (e.measures as Record<string, unknown>) : null,
+      })),
   };
 }
 
@@ -367,10 +388,18 @@ function eventSql(
   target: ExerciseTarget,
   e: { id: string; kind: EventKind; side: Side; fromStep?: Step | null; toStep?: Step | null; note?: string | null; measures?: Record<string, unknown> | null; alertId?: string | null; actorUserId: string | null },
 ): UcStatement {
-  return toStatement(ucSql`INSERT INTO use_case_agent_events (id, workspace_id, use_case_id, kind, from_step, to_step, side, note, measures, alert_id, actor_user_id)
+  return toStatement(ucSql`INSERT INTO use_case_agent_events (id, workspace_id, use_case_id, kind, from_step, to_step, side, note, measures, alert_id, actor_user_id, unread_by_agent)
 VALUES (${cast(e.id, "uuid")}, ${cast(target.workspaceId, "uuid")}, ${cast(target.useCaseId, "uuid")}, ${cast(e.kind, "text")}, ${cast(e.fromStep ?? null, "text")},
   ${cast(e.toStep ?? null, "text")}, ${cast(e.side, "text")}, ${cast(e.note ?? null, "text")}, ${e.measures ? jsonb(e.measures) : raw("NULL::jsonb")}, ${cast(e.alertId ?? null, "uuid")},
-  ${cast(e.side === "unbundle" ? null : e.actorUserId, "uuid")})`);
+  ${cast(e.side === "unbundle" ? null : e.actorUserId, "uuid")}, ${neverReadSql(target)})`);
+}
+
+/**
+ * Vero se l'agente del caso non ha mai letto lo stato (il modello 1.6.0 non lo legge): un cambio resta registrato, ma
+ * l'agente non lo vede. Senza la riga dello stato, mai letto.
+ */
+export function neverReadSql(target: ExerciseTarget): SqlFragment {
+  return ucSql`coalesce((SELECT nr.last_read_at IS NULL FROM use_case_agent_state nr WHERE nr.use_case_id = ${cast(target.useCaseId, "uuid")} AND nr.workspace_id = ${cast(target.workspaceId, "uuid")}), true)`;
 }
 
 const STATE = (target: ExerciseTarget) => ucSql`use_case_id = ${cast(target.useCaseId, "uuid")} AND workspace_id = ${cast(target.workspaceId, "uuid")}`;
@@ -404,8 +433,8 @@ export function stopStatements(
   return [
     stateLockSql(target),
     ensureStateSql(target),
-    toStatement(ucSql`INSERT INTO use_case_agent_events (id, workspace_id, use_case_id, kind, side, note, actor_user_id) SELECT ${event}, workspace_id, use_case_id, 'fermato', ${cast(s.side, "text")}, ${cast(s.note, "text")}, ${cast(actor, "uuid")}
-FROM use_case_agent_state WHERE ${STATE(target)} AND active RETURNING id`),
+    toStatement(ucSql`INSERT INTO use_case_agent_events (id, workspace_id, use_case_id, kind, side, note, actor_user_id, unread_by_agent) SELECT ${event}, workspace_id, use_case_id, 'fermato', ${cast(s.side, "text")}, ${cast(s.note, "text")}, ${cast(actor, "uuid")}, last_read_at IS NULL
+FROM use_case_agent_state WHERE ${STATE(target)} AND active RETURNING id, unread_by_agent`),
     toStatement(ucSql`UPDATE use_case_agent_state SET active = false,
   stopped_at = CASE WHEN active THEN now() ELSE stopped_at END,
   stopped_side = CASE WHEN active THEN ${cast(s.side, "text")} ELSE stopped_side END,
@@ -453,7 +482,7 @@ export async function stopAgent(executor: UcExecutor, target: ExerciseTarget, ac
   );
   if (!r.ok) return r;
   if (r.value[2].length === 0) return refuse("gia_fermo");
-  return ok({ dossierId: facts.dossierId });
+  return ok({ dossierId: facts.dossierId, agentReads: r.value[2][0]?.unread_by_agent !== true });
 }
 
 /** «Riaccendi l'agente»: il responsabile; se l'ha fermato il cliente, con l'ok dell'AI Board nella nota. Riparte dal gradino di prima. */
@@ -487,7 +516,7 @@ WHERE ${STATE(target)} AND NOT active AND version = ${cast(input.version, "int")
     exerciseEmailSql(target, "agente_acceso", EXERCISE_AUDIENCE.team, scope, actor.userId, { eventId: cast(eventId, "uuid") }, cast(eventId, "text")),
   ]);
   if (!r.ok) return r;
-  return ok({ dossierId: facts.dossierId });
+  return ok({ dossierId: facts.dossierId, agentReads: facts.lastReadAt !== null });
 }
 
 /** «Chiedi il gradino N»: il responsabile; l'AI Board vede le misure fotografate adesso e decide. */
@@ -575,7 +604,7 @@ RETURNING use_case_id`,
     ...g3,
   ]);
   if (!r.ok) return r;
-  return ok({ dossierId: facts.dossierId, rodaggio: g3.length > 0 });
+  return ok({ dossierId: facts.dossierId, rodaggio: g3.length > 0, agentReads: facts.lastReadAt !== null });
 }
 
 /** «Chiedi una modifica» sul gradino chiesto: l'AI Board, con la nota. La richiesta si chiude, l'agente resta dov'è. */
@@ -628,7 +657,7 @@ WHERE ${STATE(target)} AND step = ${cast(facts.step, "text")} RETURNING use_case
     exerciseEmailSql(target, "gradino_cambiato", EXERCISE_AUDIENCE.team, scope, actor.userId, { eventId: cast(eventId, "uuid") }, cast(eventId, "text")),
   ]);
   if (!r.ok) return r;
-  return ok({ dossierId: facts.dossierId });
+  return ok({ dossierId: facts.dossierId, agentReads: facts.lastReadAt !== null });
 }
 
 /** «Chiudi l'allarme»: chi costruisce, con la nota, che resta nello storico. */
@@ -682,7 +711,7 @@ export async function switchJudges(executor: UcExecutor, target: ExerciseTarget,
   const set = v.on
     ? ucSql`judges_on = true, judges_cap_usd = ${cast(v.capUsd, "numeric")}, judges_cap_note = ${cast(v.note, "text")}${v.sample === null ? raw("") : ucSql`, judges_sample = ${cast(v.sample, "numeric")}`}`
     : raw("judges_on = false");
-  const note = v.on ? `Accesi, tetto ${v.capUsd} USD al mese${v.sample === null ? "" : `, campione ${v.sample}`}. Ok del titolare: ${v.note}` : "Spenti.";
+  const note = (v.on ? `Accesi, tetto ${v.capUsd} USD al mese${v.sample === null ? "" : `, campione ${v.sample}`}. Ok del titolare: ${v.note}` : "Spenti.").slice(0, EXERCISE_LIMITS.note);
   const r = await run(executor, [
     stateLockSql(target),
     ensureStateSql(target),

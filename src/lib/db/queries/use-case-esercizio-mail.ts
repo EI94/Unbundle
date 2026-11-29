@@ -33,7 +33,7 @@ export async function exerciseMailFacts(
   const [rows] = await executor.batch([
     toStatement(ucSql`SELECT c.portfolio_use_case_id AS use_case_id,
   ${exerciseAudienceMemberSql(i.template, scope, cast(i.recipientUserId, "uuid"))} AS in_audience,
-  e.kind AS event_kind, e.from_step, e.to_step, e.side, e.note, e.created_at AS event_at, e.measures,
+  e.kind AS event_kind, e.from_step, e.to_step, e.side, e.note, e.created_at AS event_at, e.measures, e.unread_by_agent,
   a.kind AS alert_kind, a.severity, a.status AS alert_status, a.facts AS alert_facts, a.judge,
   s.requested_step, st.limits
 FROM uc_cases c
@@ -61,6 +61,7 @@ WHERE c.id = ${cast(i.caseId, "uuid")} AND c.workspace_id = ${cast(i.workspaceId
           note: r.note === null || r.note === undefined ? null : String(r.note),
           at: rowDate(r.event_at) ?? new Date(),
           measures: r.measures ? obj(r.measures) : null,
+          unread: r.unread_by_agent === true,
         }
       : null,
     alert:

@@ -28,6 +28,7 @@ import { NextStep } from "@/components/ui-10/next-step";
 import { Row, RowList, TextAction } from "@/components/ui-10/row";
 import { SideSheet, useSheetParam } from "@/components/ui-10/side-sheet";
 import { Button } from "@/components/ui/button";
+import { EXERCISE_LINE_MAX } from "@/lib/use-cases/esercizio/vocab";
 import { cn } from "@/lib/utils";
 import { BuildersPanelBody, type FactoryBuildersData } from "./builders-panel";
 import { CiRow } from "./ci-row";
@@ -220,7 +221,7 @@ export function FactoryScreen({ model, initialPanel, builders, ciRows }: Factory
   const more = rest.length - shown.length;
   const menu: ActionMenuItem[] = [
     ...(model.manager && builders ? [{ label: T.menu.builders, onSelect: () => open(FACTORY_PANELS.builders) }] : []),
-    ...(model.manager && model.queue.length ? [{ label: T.menu.queue, onSelect: () => open(FACTORY_PANELS.queue) }] : []),
+    ...(model.manager && (model.queue.length || model.judges.length) ? [{ label: T.menu.queue, onSelect: () => open(FACTORY_PANELS.queue) }] : []),
   ];
   const openCase = panel ? model.cases.find((c) => c.key === panel) ?? null : null;
   const title = openCase ? openCase.fullTitle : panel === FACTORY_PANELS.builders ? T.builders.title : panel === FACTORY_PANELS.queue ? T.queue.title : panel === FACTORY_PANELS.todos ? T.todo.allTitle : "";
@@ -339,6 +340,11 @@ export function FactoryScreen({ model, initialPanel, builders, ciRows }: Factory
                 <CiRow workspaceId={model.workspaceId} row={ciRows[f.key]} />
               </section>
             ))}
+            {model.exerciseMore > 0 ? (
+              <p data-slot="factory-exercise-more" className="text-sm text-muted-foreground">
+                {T.exerciseMore(EXERCISE_LINE_MAX, model.exerciseMore)}
+              </p>
+            ) : null}
           </>
         )}
       </div>
@@ -364,20 +370,48 @@ export function FactoryScreen({ model, initialPanel, builders, ciRows }: Factory
           </RowList>
         ) : null}
         {panel === FACTORY_PANELS.builders && builders ? <BuildersPanelBody workspaceId={model.workspaceId} data={builders} /> : null}
-        {panel === FACTORY_PANELS.queue ? (
-          <div className="space-y-3" data-slot="factory-queue">
-            <p className="text-sm text-muted-foreground">{T.queue.lead}</p>
-            <ul className="divide-y rounded-lg border">
-              {model.queue.map((q) => (
-                <li key={q.repo} className="space-y-0.5 px-3 py-2.5 text-sm">
-                  <p className="font-medium break-words">{q.repo}</p>
-                  <p className="text-muted-foreground">{q.text}</p>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
+        {panel === FACTORY_PANELS.queue ? <QueuePanelBody queue={model.queue} judges={model.judges} /> : null}
       </SideSheet>
     </PageContainer>
+  );
+}
+
+/** «Repository e giudici» (solo il manager): i repository da aggiornare e (8.3a) i giudici da tarare, in due gruppi. */
+export function QueuePanelBody({ queue, judges }: { queue: FactoryScreenModel["queue"]; judges: FactoryScreenModel["judges"] }) {
+  return (
+    <div className="space-y-6" data-slot="factory-queue">
+      {queue.length ? (
+        <section aria-labelledby="coda-repository" className="space-y-3">
+          <h3 id="coda-repository" className="text-sm font-semibold">
+            {T.queue.reposTitle}
+          </h3>
+          <p className="text-sm text-muted-foreground">{T.queue.lead}</p>
+          <ul className="divide-y rounded-lg border">
+            {queue.map((q) => (
+              <li key={`repo:${q.repo}`} className="space-y-0.5 px-3 py-2.5 text-sm">
+                <p className="font-medium break-words">{q.repo}</p>
+                <p className="text-muted-foreground">{q.text}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {judges.length ? (
+        <section aria-labelledby="coda-giudici" data-slot="factory-queue-judges" className="space-y-3">
+          <h3 id="coda-giudici" className="text-sm font-semibold">
+            {T.queue.judgesTitle}
+          </h3>
+          <p className="text-sm text-muted-foreground">{T.queue.judgesLead}</p>
+          <ul className="divide-y rounded-lg border">
+            {judges.map((j) => (
+              <li key={j.key} className="space-y-0.5 px-3 py-2.5 text-sm">
+                <p className="font-medium break-words tabular-nums">{j.code}</p>
+                <p className="text-muted-foreground break-words">{j.text}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </div>
   );
 }

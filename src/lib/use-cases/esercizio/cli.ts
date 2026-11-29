@@ -14,9 +14,13 @@ import { stepNumber } from "./vocab.ts";
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const round = (n: number | null) => (n === null ? null : Math.round(n * 1000) / 1000);
 
-export function exerciseCliPayload(code: string, read: { facts: ExerciseFacts; view: ExerciseView; abilities: ExerciseAbilities }, keys: readonly AgentKeyRow[], now: Date) {
+/**
+ * `keys`: le chiavi dell'agente, solo per chi costruisce (Lateral Space compreso); null ai ruoli del cliente, che non vedono
+ * né la chiave né la prova al 10 %, come nella pagina.
+ */
+export function exerciseCliPayload(code: string, read: { facts: ExerciseFacts; view: ExerciseView; abilities: ExerciseAbilities }, keys: readonly AgentKeyRow[] | null, now: Date) {
   const { facts: f, view: v, abilities: a } = read;
-  const key = agentKeyState(keys, now);
+  const key = keys ? agentKeyState(keys, now) : null;
   return {
     caso: code,
     stato: {
@@ -46,7 +50,8 @@ export function exerciseCliPayload(code: string, read: { facts: ExerciseFacts; v
       soglia: v.readiness.threshold ? { misura: round(v.readiness.threshold.ratio), settimane: v.readiness.threshold.weeks, minimo: v.readiness.threshold.minimum } : null,
       adesso: round(v.readiness.now),
       settimaneSopra: v.readiness.weeksAbove,
-      pronto: v.readiness.ready,
+      // Si può chiedere adesso: misure pronte, agente acceso, nessuna richiesta aperta, dal collaudo in poi.
+      pronto: v.readyToAsk,
     },
     giudici: {
       attivi: f.judges.on,
@@ -56,11 +61,9 @@ export function exerciseCliPayload(code: string, read: { facts: ExerciseFacts; v
       elenco: v.judges.map((j) => ({ chiave: j.key, domanda: j.question, critico: j.critical, stato: j.state, passa: round(j.passRate), su: j.judged })),
       daRivedere: a.reviewJudgments ? v.review.map((r) => ({ id: r.id, giudice: r.judge, esecuzione: r.runRef, passa: r.passed, criterio: r.criterion, traccia: r.traceUrl })) : [],
     },
-    prova: v.trial
-      ? { ruolo: v.trial.role, modello: v.trial.model, esito: v.trial.verdict.kind, esecuzioni: v.trial.runs }
-      : null,
+    prova: keys && v.trial ? { ruolo: v.trial.role, modello: v.trial.model, esito: v.trial.verdict.kind, esecuzioni: v.trial.runs } : null,
     storico: v.history.map((h) => ({ cosa: h.kind, da: h.fromStep, a: h.toStep, lato: h.side, nota: h.note, quando: h.at.toISOString() })),
-    chiave: { stato: key.kind, ...("key" in key ? { prefisso: key.key.prefix, scade: iso(key.key.expiresAt), ultimoUso: iso(key.key.lastUsedAt) } : {}) },
+    chiave: key ? { stato: key.kind, ...("key" in key ? { prefisso: key.key.prefix, scade: iso(key.key.expiresAt), ultimoUso: iso(key.key.lastUsedAt) } : {}) } : null,
     puoi: {
       fermare: a.stop,
       riaccendere: a.restart,

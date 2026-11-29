@@ -6,7 +6,7 @@ import { exerciseCliPayload } from "./cli.ts";
 import { EMPTY_COUNTS } from "./measures.ts";
 import { exerciseAbilities, type ExerciseCaseFacts } from "./rules.ts";
 import { AGENT_KEY_TEXT, ALERT_TEXT, EXERCISE_CARD_TEXT, EXERCISE_FACTORY_TEXT, EXERCISE_REFUSALS, EXERCISE_TEXT, STEP_TEXT, exerciseBriefLine } from "./text.ts";
-import { alertLine, alertTodoText, alertValueText, exercisePrimary, exerciseView, type ExerciseFacts, type OpenAlert } from "./view.ts";
+import { AGENT_CHANGING_EVENTS, alertLine, alertTodoText, alertValueText, exerciseCliText, exercisePrimary, exerciseView, requestMeasuresLine, type ExerciseFacts, type OpenAlert } from "./view.ts";
 import type { AgentKeyRow } from "./keys.ts";
 import { ALERT_KINDS, type Step } from "./vocab.ts";
 
@@ -178,7 +178,7 @@ test("la CLI: le righe del §4.2 «Testi: CLI»; mai la chiave, mai una persona;
   const judgeRows = [{ key: "fonte", judged30: 140, passed30: 137, judged7: 30, passed7: 30, judged28: 120, passed28: 118, comparisons: Array(20).fill(true), failsSinceClosed: 0, reviewedThisWeek: 0 }];
   const weeks = [1, 2, 3].map(() => ({ outcomes: 60, clean: 58, autoJudged: 0, autoPassed: 0 }));
   const review = [{ id: "r1", judge: "fonte", runRef: "run_3f2b0000", passed: false, criterion: "senza_fonte", traceUrl: "https://tracce.example.test/t/1" }];
-  const f = facts({ settings, judgeRows, weeks: [{ outcomes: 60, clean: 58, autoJudged: 0, autoPassed: 0 }, ...weeks, { outcomes: 60, clean: 50, autoJudged: 0, autoPassed: 0 }], review, history: [{ id: "e1", kind: "fermato", fromStep: null, toStep: null, side: "cliente", note: "Prezzi vecchi", at: NOW }] });
+  const f = facts({ settings, judgeRows, weeks: [{ outcomes: 60, clean: 58, autoJudged: 0, autoPassed: 0 }, ...weeks, { outcomes: 60, clean: 50, autoJudged: 0, autoPassed: 0 }], review, history: [{ id: "e1", kind: "fermato", fromStep: null, toStep: null, side: "cliente", note: "Prezzi vecchi", at: NOW, unread: false, measures: null }] });
   const view = exerciseView(f, FMT);
   const key: AgentKeyRow = { id: "k1", prefix: "ub_run_ab12", createdAt: new Date("2027-01-01T00:00:00.000Z"), expiresAt: new Date("2027-06-30T00:00:00.000Z"), lastUsedAt: NOW, revokedAt: null, revokedReason: null, replacesKeyId: null };
   const forBuilder = exerciseCliPayload("XX-0049", { facts: f, view, abilities: exerciseAbilities(["ls_sviluppatore"], CASE) }, [key], NOW);
@@ -231,4 +231,54 @@ test("i testi: «use case» nella dashboard, niente parole ritirate; ai ruoli de
   // La riga del brief della CLI.
   assert.equal(exerciseBriefLine({ active: true, step: "2_approva_una_persona", openAlerts: ["errori", "poco_lavoro", "errori"] }), "In esercizio: gradino 2 · 3 allarmi aperti (errori, poco lavoro).");
   assert.equal(exerciseBriefLine({ active: false, step: "2_approva_una_persona", openAlerts: [] }), "In esercizio: fermo.");
+});
+
+test("(revisione) l'agente non ha mai letto lo stato: la vista lo dice, la CLI pure; «registrato» solo per i cambi che toccano l'agente", () => {
+  const never = exerciseView(facts({ lastReadAt: null }), FMT);
+  assert.equal(never.notReadYet, true);
+  assert.equal(exerciseView(facts(), FMT).notReadYet, false);
+  assert.ok(exerciseCliText("XX-0049", never).split("\n").includes(EXERCISE_TEXT.notReadYet));
+  assert.ok(!exerciseCliText("XX-0049", exerciseView(facts(), FMT)).includes(EXERCISE_TEXT.notReadYet));
+  for (const kind of ["fermato", "riacceso", "approvato", "sceso", "sceso_da_solo", "giudici"] as const) assert.ok(AGENT_CHANGING_EVENTS.has(kind), kind);
+  for (const kind of ["chiesto", "modifica", "allarme_chiuso"] as const) assert.ok(!AGENT_CHANGING_EVENTS.has(kind), kind);
+  // Nessuna promessa di tempi nei testi del «non ancora letto».
+  for (const text of [EXERCISE_TEXT.notReadYet, EXERCISE_TEXT.dialogs.stopBodyUnread, EXERCISE_TEXT.dialogs.restartBodyUnread, EXERCISE_TEXT.dialogs.approveUnread, EXERCISE_TEXT.dialogs.downBodyUnread]) {
+    assert.ok(!/entro un minuto|subito|30 secondi/.test(text), text);
+  }
+  assert.ok(EXERCISE_TEXT.stopToday.includes("AGENT_FACTORY_SPENTO=1") && EXERCISE_TEXT.stopToday.includes("AGENT_FACTORY_INTERRUTTORE_URL"));
+  assert.deepEqual(findForbidden(EXERCISE_TEXT.stopTodayClient, "cliente"), [], "ai ruoli del cliente niente gergo");
+});
+
+test("(revisione) «Chiedi», «Pronto» e la riga della fabbrica solo con l'agente acceso, nessuna richiesta aperta, dal collaudo in poi", () => {
+  const weeks = [1, 2, 3, 4].map(() => ({ outcomes: 60, clean: 59, autoJudged: 0, autoPassed: 0 }));
+  const judgeRows = [{ key: "fonte", judged30: 10, passed30: 10, judged7: 5, passed7: 5, judged28: 10, passed28: 10, comparisons: Array(20).fill(true), failsSinceClosed: 0, reviewedThisWeek: 0 }];
+  assert.equal(exerciseView(facts({ weeks, judgeRows }), FMT).readyToAsk, true);
+  assert.equal(exerciseView(facts({ weeks, judgeRows, dossierStatus: "backtest" }), FMT).readyToAsk, false, "prima del collaudo no");
+  assert.equal(exerciseView(facts({ weeks, judgeRows, requestedStep: "3_da_solo_con_soglia", requestedAt: NOW }), FMT).readyToAsk, false, "una richiesta aperta");
+  assert.equal(exerciseView(facts({ weeks, judgeRows, active: false, stoppedAt: NOW, stoppedSide: "team" }), FMT).readyToAsk, false, "fermo");
+  const lead = exerciseAbilities(["ls_lead"], CASE);
+  assert.equal(exercisePrimary(exerciseView(facts({ weeks, judgeRows, dossierStatus: "backtest" }), FMT), lead, true, null), null);
+});
+
+test("(revisione) il tetto dei giudici raggiunto si dice; all'AI Board le misure della richiesta, quelle mandate dall'agente", () => {
+  assert.equal(exerciseView(facts({ judges: { on: true, sample: 0.05, capUsd: 1, capNote: "ok", monthSpendUsd: 1.2 } }), FMT).judgesCapped, true);
+  assert.equal(exerciseView(facts({ judges: { on: true, sample: 0.05, capUsd: 10, capNote: "ok", monthSpendUsd: 1.2 } }), FMT).judgesCapped, false);
+  const asked = { id: "e9", kind: "chiesto" as const, fromStep: "2_approva_una_persona" as Step, toStep: "3_da_solo_con_soglia" as Step, side: "team" as const, note: "Misure", at: new Date("2027-03-10T09:00:00.000Z"), unread: false, measures: { adesso: 0.96, soglia: 0.95, settimane: 4, totale: 240 } };
+  const v = exerciseView(facts({ requestedStep: "3_da_solo_con_soglia", requestedAt: asked.at, history: [asked] }), FMT);
+  assert.ok(v.requestSnapshot);
+  assert.equal(requestMeasuresLine(v.requestSnapshot!, "3_da_solo_con_soglia", FMT.day), "Misure alla richiesta del 10/03, mandate dall'agente: senza correzioni 96 % (soglia 95 % per 4 settimane), 240 esiti nel periodo.");
+  assert.equal(requestMeasuresLine({ at: asked.at, measures: { adesso: null, soglia: 0.95, settimane: 4, totale: 12 } }, "3_da_solo_con_soglia", FMT.day), "Misure alla richiesta del 10/03, mandate dall'agente: senza correzioni ancora pochi esiti per dirlo (soglia 95 % per 4 settimane), 12 esiti nel periodo.");
+  assert.ok(EXERCISE_TEXT.dialogs.approveBody("2_approva_una_persona", null).includes("Le misure le manda l'agente stesso"));
+});
+
+test("(revisione) la CLI ai ruoli del cliente: niente prova al 10 % e niente chiave, come la pagina", () => {
+  const trial = { role: "lettura", model: "anthropic/claude-haiku-5-5", base: { ...EMPTY_COUNTS, runs: 300 }, arm: { ...EMPTY_COUNTS, runs: 40 }, running: true };
+  const f = facts({ trial });
+  const view = exerciseView(f, FMT);
+  const forClient = exerciseCliPayload("XX-0049", { facts: f, view, abilities: exerciseAbilities(["ai_board"], CASE) }, null, NOW);
+  assert.equal(forClient.prova, null);
+  assert.equal(forClient.chiave, null);
+  const forBuilder = exerciseCliPayload("XX-0049", { facts: f, view, abilities: exerciseAbilities(["ls_sviluppatore"], CASE) }, [], NOW);
+  assert.deepEqual(forBuilder.prova, { ruolo: "lettura", modello: "anthropic/claude-haiku-5-5", esito: "in_corso", esecuzioni: 40 });
+  assert.deepEqual(forBuilder.chiave, { stato: "non_collegata" });
 });

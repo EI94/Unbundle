@@ -109,13 +109,17 @@ export interface G2Evals {
   total: number;
 }
 
-/** Le ultime evals di main al livello completo del caso, se rispettano le soglie; null altrimenti. */
+/**
+ * Le ultime evals di main al livello completo del caso, se rispettano le soglie; null altrimenti. Solo quelle dalla CI (la
+ * fonte `ci`, 8.2b) e con i modelli veri: le evals di una persona dalla CLI o con i modelli finti non aprono G2.
+ */
 export async function g2Evals(executor: UcExecutor, target: { workspaceId: string; useCaseId: string }): Promise<G2Evals | null> {
   const [rows] = await executor.batch([
     toStatement(ucSql`SELECT r.id, r.commit_sha, x.passed, x.total, x.thresholds_met FROM use_case_eval_runs r
 JOIN use_case_eval_results x ON x.run_id = r.id AND x.workspace_id = r.workspace_id AND x.current
 WHERE r.workspace_id = ${cast(target.workspaceId, "uuid")} AND r.use_case_id = ${cast(target.useCaseId, "uuid")}
   AND r.kind = 'evals' AND r.branch = 'main' AND r.level = 'pull_request' AND NOT r.in_construction
+  AND r.source = 'ci' AND NOT r.fake_models
 ORDER BY r.created_at DESC, r.id DESC LIMIT 1`),
   ]);
   const row = rows[0];
@@ -127,7 +131,7 @@ ORDER BY r.created_at DESC, r.id DESC LIMIT 1`),
 export const G2_REFUSALS = Object.freeze({
   permesso_negato: "Il G2 lo approva il responsabile del caso.",
   stato: "Il G2 si approva con il caso «In sviluppo».",
-  evals: "Prima le evals di main, al livello completo, sopra le soglie.",
+  evals: "Prima le evals di main dalla CI, al livello completo e con i modelli veri, sopra le soglie.",
   conflitto: "Il caso è appena cambiato: ricarica la pagina.",
 });
 

@@ -42,10 +42,10 @@ function mail(o: Partial<ExerciseMailFacts> = {}): ExerciseMailFacts {
 }
 
 const EVENTS: Record<Exclude<ExerciseEmailTemplateKey, "allarme_esercizio">, ExerciseMailFacts["event"]> = {
-  agente_fermo: { kind: "fermato", fromStep: null, toStep: null, side: "cliente", note: "Risposte con il listino vecchio", at: new Date("2027-03-12T09:42:00.000Z"), measures: null },
-  agente_acceso: { kind: "riacceso", fromStep: null, toStep: "2_approva_una_persona", side: "team", note: "Listino aggiornato", at: new Date("2027-03-12T10:42:00.000Z"), measures: null },
-  gradino_da_approvare: { kind: "chiesto", fromStep: "2_approva_una_persona", toStep: "3_da_solo_con_soglia", side: "team", note: "Misure sopra la soglia", at: NOW, measures: { adesso: 0.96, settimane: 4 } },
-  gradino_cambiato: { kind: "approvato", fromStep: "2_approva_una_persona", toStep: "3_da_solo_con_soglia", side: "cliente", note: "Ok del board", at: NOW, measures: null },
+  agente_fermo: { kind: "fermato", fromStep: null, toStep: null, side: "cliente", note: "Risposte con il listino vecchio", at: new Date("2027-03-12T09:42:00.000Z"), measures: null, unread: false },
+  agente_acceso: { kind: "riacceso", fromStep: null, toStep: "2_approva_una_persona", side: "team", note: "Listino aggiornato", at: new Date("2027-03-12T10:42:00.000Z"), measures: null, unread: false },
+  gradino_da_approvare: { kind: "chiesto", fromStep: "2_approva_una_persona", toStep: "3_da_solo_con_soglia", side: "team", note: "Misure sopra la soglia", at: NOW, measures: { adesso: 0.96, settimane: 4 }, unread: false },
+  gradino_cambiato: { kind: "approvato", fromStep: "2_approva_una_persona", toStep: "3_da_solo_con_soglia", side: "cliente", note: "Ok del board", at: NOW, measures: null, unread: false },
 };
 
 function factsFor(template: ExerciseEmailTemplateKey, o: Partial<ExerciseMailFacts> = {}): ExerciseMailFacts {
@@ -177,4 +177,23 @@ test("i corpi: l'allarme con il suo valore; fermo con l'ora e il perché; il gra
   const later = built("agente_fermo");
   const nextDay = renderExerciseEmail({ ...(later as Extract<ExerciseEmailInput, { template: "agente_fermo" }>), now: new Date("2027-03-13T08:00:00.000Z") }).text;
   assert.ok(nextDay.includes("Dal 12/03 alle 10:42 l'agente"), nextDay);
+});
+
+test("(revisione) l'agente non legge ancora lo stato: le e-mail dicono «registrato» e non promettono che si fermi; fermato da Unbundle, il testo dell'e-mail", () => {
+  const stopped = plan("agente_fermo", factsFor("agente_fermo", { event: { ...EVENTS.agente_fermo!, unread: true } }));
+  assert.ok(stopped.action === "send");
+  const text = renderExerciseEmail(stopped.email).text;
+  assert.ok(text.includes("il fermo dell'agente del caso d'uso «Risposte ai preventivi» è registrato. Perché: «Risposte con il listino vecchio»."), text);
+  assert.ok(text.includes("Registrato; l'agente non lo legge ancora. Finché non lo legge, si ferma davvero solo con il suo interruttore: lo spegne il team."), text);
+  assert.ok(!text.includes("non agisce più"), "nessuna promessa");
+  assert.ok(emailBodyWords(text) <= EMAIL_BODY_MAX_WORDS, String(emailBodyWords(text)));
+  const restarted = plan("agente_acceso", factsFor("agente_acceso", { event: { ...EVENTS.agente_acceso!, unread: true } }));
+  assert.ok(restarted.action === "send" && renderExerciseEmail(restarted.email).text.includes("la riaccensione dell'agente del caso d'uso «Risposte ai preventivi» è registrata. Registrato; l'agente non lo legge ancora. Lavora come prima."));
+  const changed = plan("gradino_cambiato", factsFor("gradino_cambiato", { event: { ...EVENTS.gradino_cambiato!, unread: true } }));
+  assert.ok(changed.action === "send" && renderExerciseEmail(changed.email).text.includes("Registrato; l'agente non lo legge ancora. Lavora come prima."));
+  // Fermato da Unbundle per il caso sospeso: mai la nota della dashboard («Lo use case è sospeso.»), il testo dell'e-mail.
+  const suspended = plan("agente_fermo", factsFor("agente_fermo", { event: { ...EVENTS.agente_fermo!, side: "unbundle", note: "Lo use case è sospeso." } }), { ...CASE, status: "sospeso" });
+  assert.ok(suspended.action === "send");
+  const body = renderExerciseEmail(suspended.email).text;
+  assert.ok(body.includes("Lo ha fermato Unbundle: il caso d'uso è sospeso.") && !/use case/i.test(body), body);
 });

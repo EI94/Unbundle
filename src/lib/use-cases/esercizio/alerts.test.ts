@@ -128,3 +128,11 @@ test("le soglie di agent.yaml cambiano solo quelle che dice; un critico ai gradi
   assert.equal(fallsBack("4_da_solo", "da_guardare"), null);
   assert.equal(fallsBack("2_approva_una_persona", "critico"), null);
 });
+
+test("(revisione) «Accordo sotto la soglia» con la soglia del gradino di adesso, anche quella di gradini.soglie", () => {
+  assert.equal(currentStepFloor("2_approva_una_persona", { "2_approva_una_persona": { ratio: 0.8 } }), 0.8);
+  assert.equal(currentStepFloor("1_propone", { "2_approva_una_persona": { ratio: 0.8 } }), 0.85, "solo la soglia del gradino di adesso");
+  assert.equal(currentStepFloor("3_da_solo_con_soglia", { "3_da_solo_con_soglia": { ratio: 0.99 } }), null, "ai gradini 3-4 no");
+  const f = facts({ week: { outcomes: 40, clean: 34 } });
+  assert.deepEqual(opened(evaluateAlerts(f, T, currentStepFloor(f.step, { "2_approva_una_persona": { ratio: 0.8 } }))), []);
+});

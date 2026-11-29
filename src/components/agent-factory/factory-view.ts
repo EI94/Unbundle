@@ -385,6 +385,10 @@ export interface FactoryScreenModel {
   cases: FactoryCaseView[];
   totalCases: number;
   queue: { repo: string; text: string }[];
+  /** (8.3a) I giudici da tarare, nella coda della fabbrica, a parte dai repository (solo il manager). */
+  judges: { key: string; code: string; text: string }[];
+  /** (8.3a) I casi con l'agente al lavoro oltre quelli letti: la pagina dice «e altri N», mai un taglio muto. */
+  exerciseMore: number;
 }
 
 /**
@@ -396,7 +400,7 @@ export function factoryScreenModel(input: {
   manager: boolean;
   /** (8.0d) «Solo questo use case» (mai insieme a `manager`). */
   caseOnly?: boolean;
-  overview: Pick<FactoryOverview, "cases" | "families" | "todos" | "queue">;
+  overview: Pick<FactoryOverview, "cases" | "families" | "todos" | "queue"> & Partial<Pick<FactoryOverview, "judgeQueue" | "exerciseMore">>;
   ciTodos: readonly CiTodo[];
   palette: AgentPalette | null;
   station: Station | null;
@@ -458,16 +462,18 @@ export function factoryScreenModel(input: {
     cases,
     totalCases: cases.length,
     queue: input.manager ? [...overview.queue] : [],
+    judges: input.manager ? [...(overview.judgeQueue ?? [])] : [],
+    exerciseMore: overview.exerciseMore ?? 0,
   };
 }
 
 /** Le chiavi dei pannelli che la pagina sa aprire (`?apri=`): i casi, e per il manager «Chi costruisce» e la coda. */
-export function factoryPanelKeys(model: Pick<FactoryScreenModel, "cases" | "manager" | "queue" | "todos">): string[] {
+export function factoryPanelKeys(model: Pick<FactoryScreenModel, "cases" | "manager" | "queue" | "todos"> & Partial<Pick<FactoryScreenModel, "judges">>): string[] {
   return [
     ...model.cases.map((c) => c.key),
     ...(model.todos.length > FACTORY_TODO_ROWS + 1 ? [FACTORY_PANELS.todos] : []),
     ...(model.manager ? [FACTORY_PANELS.builders] : []),
-    ...(model.manager && model.queue.length ? [FACTORY_PANELS.queue] : []),
+    ...(model.manager && (model.queue.length || model.judges?.length) ? [FACTORY_PANELS.queue] : []),
   ];
 }
 

@@ -106,6 +106,12 @@ export const USE_CASE_NOTICE_TEXT = Object.freeze({
     gradino_modifica: "Che cosa serve è in «Esercizio», nel progetto. L'agente resta al gradino di prima.",
     prova_finita: "Il confronto e la PR di una riga sono in «Esercizio», nel progetto.",
   }),
+  // (Revisione 8.3a) Con l'agente che non ha mai letto lo stato (il modello 1.6.0): il cambio è registrato, l'agente non lo vede.
+  exerciseUnread: Object.freeze({
+    agente_fermo: "Registrato; l'agente non lo legge ancora: si ferma davvero con il suo interruttore. Il resto è in «Esercizio», nel progetto.",
+    agente_acceso: "Registrato; l'agente non lo legge ancora: lavora come prima. Lo storico è in «Esercizio», nel progetto.",
+    gradino_nuovo: "Registrato; l'agente non lo legge ancora: lavora come prima. Quale gradino e perché è in «Esercizio», nel progetto.",
+  }),
   contextSeparator: " · ",
 });
 
@@ -120,9 +126,12 @@ export function noticeTextOf(n: {
   unknowns: number;
   documents: number;
   followUp: FollowUpReason | null;
+  /** (8.3a) L'agente del caso non ha mai letto lo stato: la riga dell'esercizio dice «registrato». */
+  agentUnaware?: boolean;
 }): { title: string; description: string } {
   const t = USE_CASE_NOTICE_TEXT;
   const title = t.titles[n.kind];
+  if (n.agentUnaware && n.kind in t.exerciseUnread) return { title, description: t.exerciseUnread[n.kind as keyof typeof t.exerciseUnread] };
   if (n.kind === "complete") return { title, description: t.complete };
   if (n.kind === "pronto") return { title, description: t.ready };
   if (n.kind === "fornitori") return { title, description: t.suppliers };

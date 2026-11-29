@@ -200,3 +200,17 @@ test("chi riceve che cosa: allarmi e prova a chi costruisce; fermo e gradini al 
   assert.deepEqual([...EXERCISE_RECIPIENTS.lead], ["ls_lead"]);
   assert.ok(!EXERCISE_RECIPIENTS.team.includes("osservatore"), "gli osservatori leggono, non ricevono");
 });
+
+test("(revisione) niente indirizzi web né e-mail nelle note, anche senza https; la nota del riacceso sta nella colonna", () => {
+  const code = (c: { ok: boolean; code?: string }) => (c.ok ? "ok" : c.code);
+  assert.equal(code(checkStop(as("ls_analista"), ON, "vedi www.esempio.it")), "nota_con_link");
+  assert.equal(code(checkStepDown(as("ai_board"), { ...ON, step: "2_approva_una_persona" }, { to: "1_propone", why: "esempio.it/modulo" })), "nota_con_link");
+  assert.equal(code(checkAlertClose(as("ls_analista"), { why: "chiama mario@esempio.it" })), "nota_con_link");
+  assert.equal(code(checkStepChange(as("ai_board"), { ...ON, requestedStep: "2_approva_una_persona" }, { note: "apri bit.ly/x" })), "nota_con_link");
+  assert.equal(code(checkRestart(as("ls_lead"), { ...OFF, stoppedSide: "cliente" }, CASE, { why: "Sistemato", boardOk: "Bianca, vedi www.x.it" })), "nota_con_link");
+  assert.equal(code(checkJudgesSwitch(as("ls_lead"), { on: true, capUsd: 5, sample: null, ownerOk: "Titolare su esempio.com" })), "nota_con_link");
+  assert.equal(code(checkStop(as("ls_analista"), ON, "Prezzi vecchi del listino 2026")), "ok");
+  const long = "x".repeat(300);
+  const restarted = checkRestart(as("ls_lead"), { ...OFF, stoppedSide: "cliente" }, CASE, { why: long, boardOk: long });
+  assert.ok(restarted.ok && restarted.value.note.length === 500, "300 + 300 caratteri: tagliata a 500");
+});

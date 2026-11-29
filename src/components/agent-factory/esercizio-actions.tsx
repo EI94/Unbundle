@@ -37,6 +37,13 @@ import { STEPS, type Step } from "@/lib/use-cases/esercizio/vocab";
 const T = EXERCISE_TEXT;
 const D = T.dialogs;
 const stepNo = (step: Step) => STEPS.indexOf(step);
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+};
 
 /** Un campo di testo di una finestra (il perché, la nota), con l'etichetta. */
 function NoteField({ id, label, value, onChange, required = true, max = 500 }: { id: string; label: string; value: string; onChange: (v: string) => void; required?: boolean; max?: number }) {
@@ -120,6 +127,13 @@ export interface ExerciseActionsProps {
   canAskChange: boolean;
   active: boolean;
   review: readonly ReviewItemView[];
+  /**
+   * L'agente ha già letto lo stato almeno una volta. Senza (il modello 1.6.0): «Ferma» e i gradini restano registrati, ma
+   * l'agente non li vede; le finestre lo dicono, senza promettere tempi.
+   */
+  agentReads: boolean;
+  /** Chi costruisce o Lateral Space: come si ferma l'agente oggi, con l'interruttore. */
+  details: boolean;
 }
 
 type Ask = "ferma" | "riaccendi" | "chiedi" | "approva" | "modifica" | "scendi" | "rivedi";
@@ -189,7 +203,7 @@ export function ExerciseActions(p: ExerciseActionsProps) {
         open={ask === "ferma"}
         onOpenChange={close}
         title={D.stopTitle}
-        description={D.stopBody}
+        description={p.agentReads ? D.stopBody : `${D.stopBodyUnread} ${p.details ? T.stopToday : T.stopTodayClient}`}
         confirmLabel={D.stopButton}
         destructive
         pending={pending}
@@ -204,7 +218,7 @@ export function ExerciseActions(p: ExerciseActionsProps) {
         open={ask === "riaccendi"}
         onOpenChange={close}
         title={D.restartTitle}
-        description={p.stoppedByClient ? `${D.restartBody(p.step)} ${D.restartClient}` : D.restartBody(p.step)}
+        description={`${p.agentReads ? D.restartBody(p.step) : D.restartBodyUnread}${p.stoppedByClient ? ` ${D.restartClient}` : ""}`}
         confirmLabel={D.restartButton}
         pending={pending}
         confirmDisabled={p.stoppedByClient ? note.trim().length < 10 : why.trim().length < 3}
@@ -236,7 +250,7 @@ export function ExerciseActions(p: ExerciseActionsProps) {
           open={ask === "approva"}
           onOpenChange={close}
           title={D.approveTitle(target)}
-          description={D.approveBody(target, p.limits)}
+          description={p.agentReads ? D.approveBody(target, p.limits) : `${D.approveBody(target, p.limits)} ${D.approveUnread}`}
           confirmLabel={T.approve(target)}
           pending={pending}
           confirmDisabled={approveNeedsNote && note.trim().length < 10}
@@ -267,7 +281,7 @@ export function ExerciseActions(p: ExerciseActionsProps) {
           open={ask === "scendi"}
           onOpenChange={close}
           title={D.downTitle(down)}
-          description={D.downBody}
+          description={p.agentReads ? D.downBody : D.downBodyUnread}
           confirmLabel={D.downButton(down)}
           pending={pending}
           confirmDisabled={why.trim().length < 3}
@@ -324,6 +338,8 @@ function ReviewDialog({ open, onOpenChange, items, workspaceId, caseId }: { open
                     <a href={item.traceUrl} target="_blank" rel="noreferrer noopener" className="underline">
                       {D.reviewTrace}
                     </a>
+                    {/* Dove porta il link: l'host dello strumento delle tracce, scritto accanto. */}
+                    <span> {D.reviewTraceHost(hostOf(item.traceUrl))}</span>
                   </>
                 ) : null}
               </p>
@@ -381,7 +397,7 @@ export function CloseAlertButton({ workspaceId, caseId, alertId }: { workspaceId
 }
 
 /** Accendere (con il tetto e l'ok del titolare) o spegnere i giudici: il responsabile. */
-export function JudgesSwitch({ workspaceId, caseId, on }: { workspaceId: string; caseId: string; on: boolean }) {
+export function JudgesSwitch({ workspaceId, caseId, on, agentReads }: { workspaceId: string; caseId: string; on: boolean; agentReads: boolean }) {
   const { pending, error, setError, run } = useAction();
   const [open, setOpen] = useState(false);
   const [cap, setCap] = useState("");
@@ -400,7 +416,7 @@ export function JudgesSwitch({ workspaceId, caseId, on }: { workspaceId: string;
         open={open}
         onOpenChange={setOpen}
         title={on ? D.judgesOffTitle : D.judgesTitle}
-        description={on ? D.judgesOffBody : D.judgesBody}
+        description={on ? (agentReads ? D.judgesOffBody : D.judgesOffBodyUnread) : D.judgesBody}
         confirmLabel={on ? D.judgesOffButton : D.judgesButton}
         pending={pending}
         confirmDisabled={!on && (cap.trim() === "" || ok.trim().length < 10)}

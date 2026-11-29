@@ -20,6 +20,7 @@
 import { CASE_STATUSES, type CaseRole, type CaseStatus } from "../../uc/vocab.ts";
 import { FACTORY_BUILDER_ROLES, LS_BUILDER_ROLES, type FactoryRole } from "../factory/builders.ts";
 import { canReadFactory } from "../factory/permissions.ts";
+import { hasLink } from "./inputs.ts";
 import { EXERCISE_REFUSALS, type ExerciseRefusal } from "./text.ts";
 import { COWORK_MAX_STEP, EXERCISE_LIMITS, isStep, stepNumber, type Profile, type Side, type Step } from "./vocab.ts";
 
@@ -122,6 +123,9 @@ export function sideOf(roles: readonly FactoryRole[]): Side {
   return builds(roles) ? "team" : "cliente";
 }
 
+/** (Revisione, sicurezza) Una nota con un indirizzo web o un'e-mail, anche senza `https://`: si rifiuta (va nelle e-mail). */
+const linked = (...values: unknown[]) => values.some((v) => typeof v === "string" && hasLink(v));
+
 /** Un testo di una persona (il perché, la nota): una riga, senza spazi in più; null se troppo corto. */
 export function cleanNote(value: unknown, min = WHY_MIN, max: number = EXERCISE_LIMITS.note): string | null {
   if (typeof value !== "string") return null;
@@ -152,6 +156,7 @@ export interface AgentStateFacts {
 /** «Ferma l'agente»: con il perché. Già fermo: niente da fare. */
 export function checkStop(a: ExerciseAbilities, s: AgentStateFacts, why: unknown): Check<{ note: string }> {
   if (!a.stop) return no("permesso_negato");
+  if (linked(why)) return no("nota_con_link");
   const note = cleanNote(why, WHY_MIN, EXERCISE_LIMITS.stopNote);
   if (!note) return no("nota_obbligatoria");
   if (!s.active) return no("gia_fermo");
@@ -164,13 +169,15 @@ export function checkStop(a: ExerciseAbilities, s: AgentStateFacts, why: unknown
  */
 export function checkRestart(a: ExerciseAbilities, s: AgentStateFacts, f: ExerciseCaseFacts, input: { why: unknown; boardOk: unknown }): Check<{ note: string }> {
   if (!a.restart) return no(a.external ? "esterno" : "permesso_negato");
+  if (linked(input.why, input.boardOk)) return no("nota_con_link");
   if (s.active) return no("gia_acceso");
   if (f.dossierStatus === "sospeso") return no("caso_sospeso");
   if (s.stoppedSide === "cliente") {
     const ok = cleanNote(input.boardOk, OK_NOTE_MIN, EXERCISE_LIMITS.stopNote);
     if (!ok) return no("ok_obbligatorio");
     const why = cleanNote(input.why, 0, EXERCISE_LIMITS.stopNote);
-    return yes({ note: why ? `${why} · ok dell'AI Board: ${ok}` : `Ok dell'AI Board: ${ok}` });
+    // La nota intera sta nella colonna dello storico (500 caratteri).
+    return yes({ note: (why ? `${why} · ok dell'AI Board: ${ok}` : `Ok dell'AI Board: ${ok}`).slice(0, EXERCISE_LIMITS.note) });
   }
   const note = cleanNote(input.why, WHY_MIN, EXERCISE_LIMITS.stopNote);
   if (!note) return no("nota_obbligatoria");
@@ -185,6 +192,7 @@ function stepCap(profile: Profile | null): number {
 /** «Chiedi il gradino N»: il responsabile, un gradino alla volta, uno chiesto alla volta, con il perché. */
 export function checkStepRequest(a: ExerciseAbilities, s: AgentStateFacts, f: ExerciseCaseFacts, input: { to: unknown; why: unknown; profile: Profile | null }): Check<{ to: Step; note: string }> {
   if (!a.requestStep) return no(a.external ? "esterno" : "permesso_negato");
+  if (linked(input.why)) return no("nota_con_link");
   if (!isStep(input.to)) return no("gradino_non_valido");
   if (!s.active) return no("fermo");
   if (s.requestedStep !== null) return no("un_gradino_alla_volta");
@@ -208,6 +216,7 @@ export function checkStepApproval(
   input: { to: unknown; note: unknown; criticalOpen: boolean; profile: Profile | null },
 ): Check<{ to: Step; note: string | null }> {
   if (!a.approveStep) return no(a.external ? "esterno" : "permesso_negato");
+  if (linked(input.note)) return no("nota_con_link");
   if (!isStep(input.to)) return no("gradino_non_valido");
   if (s.requestedStep === null) return no("nessuna_richiesta");
   if (s.requestedStep !== input.to) return no("gradino_non_valido");
@@ -227,6 +236,7 @@ export function checkStepApproval(
 /** «Chiedi una modifica» sul gradino chiesto: l'AI Board, con la nota. La richiesta si chiude. */
 export function checkStepChange(a: ExerciseAbilities, s: AgentStateFacts, input: { note: unknown }): Check<{ note: string }> {
   if (!a.askChange) return no("permesso_negato");
+  if (linked(input.note)) return no("nota_con_link");
   if (s.requestedStep === null) return no("nessuna_richiesta");
   const note = cleanNote(input.note);
   if (!note) return no("nota_obbligatoria");
@@ -236,6 +246,7 @@ export function checkStepChange(a: ExerciseAbilities, s: AgentStateFacts, input:
 /** «Torna a un gradino più basso»: di quanti gradini si vuole, subito, con il perché. Anche con l'agente fermo. */
 export function checkStepDown(a: ExerciseAbilities, s: AgentStateFacts, input: { to: unknown; why: unknown }): Check<{ to: Step; note: string }> {
   if (!a.stepDown) return no("permesso_negato");
+  if (linked(input.why)) return no("nota_con_link");
   if (!isStep(input.to) || stepNumber(input.to) >= stepNumber(s.step)) return no("gradino_non_valido");
   const note = cleanNote(input.why);
   if (!note) return no("nota_obbligatoria");
@@ -245,6 +256,7 @@ export function checkStepDown(a: ExerciseAbilities, s: AgentStateFacts, input: {
 /** «Chiudi l'allarme»: chi costruisce, con la nota. */
 export function checkAlertClose(a: ExerciseAbilities, input: { why: unknown }): Check<{ note: string }> {
   if (!a.closeAlert) return no("permesso_negato");
+  if (linked(input.why)) return no("nota_con_link");
   const note = cleanNote(input.why);
   if (!note) return no("nota_obbligatoria");
   return yes({ note });
@@ -266,6 +278,7 @@ export const JUDGES_CAP_MAX_USD = 10_000;
  */
 export function checkJudgesSwitch(a: ExerciseAbilities, input: { on: unknown; capUsd: unknown; sample: unknown; ownerOk: unknown }): Check<{ on: boolean; capUsd: number | null; sample: number | null; note: string | null }> {
   if (!a.switchJudges) return no("permesso_negato");
+  if (linked(input.ownerOk)) return no("nota_con_link");
   if (input.on === false) return yes({ on: false, capUsd: null, sample: null, note: null });
   if (input.on !== true) return no("dati_non_validi");
   const cap = typeof input.capUsd === "string" ? Number(input.capUsd.replace(",", ".")) : input.capUsd;

@@ -12,9 +12,10 @@
  * Modulo puro: import relativi `.ts`.
  */
 import { judgeCalibration, shownQuality, stepReadiness, trialVerdict, windowNumbers, type RunCounts, type StepReadiness, type TrialVerdict, type WeekFacts, type WindowNumbers } from "./measures.ts";
-import type { ExerciseAbilities } from "./rules.ts";
+import { pastTrial, type ExerciseAbilities } from "./rules.ts";
 import { ALERT_TEXT, EXERCISE_FACTORY_TEXT, EXERCISE_TEXT, FORMAT, STEP_TEXT } from "./text.ts";
 import type { JudgeSetting, StepThresholdOverride } from "./inputs.ts";
+import type { CaseStatus } from "../../uc/vocab.ts";
 import {
   FALLBACK_AFTER_MINUTES,
   JUDGE_REVIEWS_PER_WEEK,
@@ -50,7 +51,14 @@ export interface HistoryEntry {
   side: Side;
   note: string | null;
   at: Date;
+  /** Quando è nata l'agente non aveva mai letto lo stato: registrato, l'agente non lo vede. */
+  unread: boolean;
+  /** Le misure fotografate (il gradino chiesto). */
+  measures: Record<string, unknown> | null;
 }
+
+/** I cambi che toccano l'agente: con l'agente che non legge ancora lo stato, lo storico dice «registrato». */
+export const AGENT_CHANGING_EVENTS: ReadonlySet<EventKind> = new Set<EventKind>(["fermato", "riacceso", "approvato", "sceso", "sceso_da_solo", "giudici"]);
 
 /** Un giudice con le sue misure e i suoi confronti con le persone (dal più recente). */
 export interface JudgeFactsRow {
@@ -157,6 +165,17 @@ export interface ExerciseView {
   history: HistoryEntry[];
   /** Al gradino obiettivo da almeno 14 giorni. */
   atTargetSince: Date | null;
+  /** L'agente non ha mai letto lo stato (il modello 1.6.0): «Ferma» e i gradini restano registrati, l'agente non li vede. */
+  notReadYet: boolean;
+  /**
+   * Si può chiedere il gradino dopo: l'agente acceso, nessuna richiesta aperta, le misure pronte e il dossier dal collaudo in
+   * poi. Lo stesso per il pulsante «Chiedi», «Da fare per te», la riga della fabbrica e la campanella «Pronto».
+   */
+  readyToAsk: boolean;
+  /** I giudici accesi hanno raggiunto il tetto del mese: per l'agente sono spenti fino al mese dopo. */
+  judgesCapped: boolean;
+  /** Le misure fotografate alla richiesta del gradino aperta (quelle che vede l'AI Board), o null. */
+  requestSnapshot: { at: Date; measures: Record<string, unknown> } | null;
 }
 
 const minutes = (a: Date, b: Date) => Math.floor((a.getTime() - b.getTime()) / 60_000);
@@ -219,6 +238,10 @@ export function exerciseView(f: ExerciseFacts, fmt: { day: (d: Date) => string; 
   });
   const target = f.settings?.targetStep ?? null;
   const atTargetSince = target && f.step === target && f.stepSince && f.now.getTime() - f.stepSince.getTime() >= TARGET_STEP_DAYS * 86_400_000 ? f.stepSince : null;
+  const caseStatus = (f.dossierStatus ?? "chiuso") as CaseStatus;
+  const readyToAsk =
+    active && f.requestedStep === null && readiness.ready && readiness.to !== null && pastTrial({ dossierStatus: caseStatus, statusBeforeSuspension: (f.statusBeforeSuspension as CaseStatus | null) ?? null });
+  const request = f.requestedStep ? f.history.find((e) => e.kind === "chiesto" && e.toStep === f.requestedStep && e.measures) : undefined;
   return {
     shown,
     active,
@@ -238,7 +261,24 @@ export function exerciseView(f: ExerciseFacts, fmt: { day: (d: Date) => string; 
     review,
     history: f.history,
     atTargetSince,
+    notReadYet: f.lastReadAt === null,
+    readyToAsk,
+    judgesCapped: f.judges.on && f.judges.capUsd !== null && f.judges.monthSpendUsd >= f.judges.capUsd,
+    requestSnapshot: request?.measures ? { at: request.at, measures: request.measures } : null,
   };
+}
+
+const REQUEST_DAY = new Intl.DateTimeFormat("it-IT", { day: "2-digit", month: "2-digit", timeZone: "Europe/Rome" });
+const numberOr = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/**
+ * Le misure fotografate alla richiesta del gradino (lo storico «chiesto»), per l'AI Board: quelle che l'agente aveva mandato
+ * allora, non quelle di adesso.
+ */
+export function requestMeasuresLine(snapshot: { at: Date; measures: Record<string, unknown> }, step: Step, day: (d: Date) => string = (d) => REQUEST_DAY.format(d)): string {
+  const m = snapshot.measures;
+  const kind = step === "1_propone" ? "ombra" : step === "4_da_solo" ? "giudici" : "senza_correzioni";
+  return EXERCISE_TEXT.requestMeasures(day(snapshot.at), kind, numberOr(m.adesso), numberOr(m.soglia), numberOr(m.settimane), numberOr(m.totale));
 }
 
 /** L'azione principale, piena, secondo lo stato e chi guarda (§4.2): al più una. */
@@ -252,7 +292,7 @@ export type ExercisePrimary =
 export function exercisePrimary(v: ExerciseView, a: ExerciseAbilities, boardInTeam: boolean, requested: Step | null): ExercisePrimary | null {
   if (!v.active && v.closedOrSuspended === null && a.restart) return { kind: "riaccendi" };
   if (requested && a.approveStep) return a.approveNeedsNote && !boardInTeam ? { kind: "registra_ok", step: requested } : { kind: "approva", step: requested };
-  if (v.active && !requested && v.readiness.ready && v.readiness.to && a.requestStep) return { kind: "chiedi", step: v.readiness.to };
+  if (v.readyToAsk && v.readiness.to && a.requestStep) return { kind: "chiedi", step: v.readiness.to };
   if (v.review.length > 0 && a.reviewJudgments) return { kind: "rivedi", count: v.review.length };
   return null;
 }
@@ -314,6 +354,7 @@ export function exerciseCliText(code: string, v: ExerciseView): string {
   const state = v.active ? "acceso" : "fermo";
   const alerts = v.alerts.length === 0 ? "nessun allarme" : v.alerts.length === 1 ? "1 allarme" : `${v.alerts.length} allarmi`;
   lines.push(`${code} · ${state} · gradino ${stepNumber(v.step)} di 4 (${STEP_TEXT[v.step].short}) · ${alerts}`);
+  if (v.notReadYet) lines.push(EXERCISE_TEXT.notReadYet);
   const n = v.numbers;
   const parts = [
     `${FORMAT.int(n.runs)} esecuzioni`,

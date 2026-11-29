@@ -252,6 +252,10 @@ export type SettableAlertThreshold = (typeof SETTABLE_ALERT_THRESHOLDS)[number];
 
 // ─── Le altre costanti ───────────────────────────────────────────────
 
+/** I casi con l'agente al lavoro letti per intero nella pagina dell'Agent Factory, i più urgenti; gli altri si contano. */
+export const EXERCISE_LINE_MAX = 30;
+/** Le settimane di misure che si leggono per salire di gradino: anche il massimo di `settimane` in `agent.yaml`. */
+export const WEEKS_LOOKED = 8;
 /** Il campione dei giudici, se non si dice altro (D8). */
 export const DEFAULT_JUDGE_SAMPLE = 0.05;
 /** I confronti con le persone che fanno lo stato di un giudice. */

@@ -30,6 +30,7 @@ import {
   SETTABLE_ALERT_THRESHOLDS,
   STEPS,
   TRIAL_ARMS,
+  WEEKS_LOOKED,
   isStep,
   type HumanOutcome,
   type Profile,
@@ -326,28 +327,50 @@ const ALERT_THRESHOLD_RANGES: Readonly<Record<SettableAlertThreshold, readonly [
   giudiceCalo: [0.01, 1],
 });
 
+/**
+ * Vero se il testo ha un indirizzo web o un'e-mail, anche senza `https://`: `www.x.y`, `x.y/percorso`, `x.com`. Le note e le
+ * frasi del team finiscono nello storico e nelle e-mail: mai un link che non si vede. (Senza `.es`: «p.es.» è italiano.)
+ */
+export function hasLink(text: string): boolean {
+  return (
+    /https?:\/\/|\bwww\.|@[a-z0-9-]+\.[a-z]/i.test(text) ||
+    /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,24}\/\S/i.test(text) ||
+    /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|it|io|net|org|eu|ai|app|dev|co|me|ly|gl|xyz|info|biz|link|site|online|top|click|to|cc|us|uk|de|fr|ch|ru|cn|tk)\b/i.test(text)
+  );
+}
+
 /** Una frase del team (limiti, domanda di un giudice): una riga, senza indirizzi. */
 function teamLine(v: unknown, max: number, label: string): Parsed<string | null> {
   if (v === undefined || v === null) return ok(null);
   if (typeof v !== "string") return bad(`${label}: un testo di una riga.`);
   const clean = v.replace(/\s+/g, " ").trim();
   if (clean.length > max) return bad(`${label}: al massimo ${max} caratteri.`);
-  if (/https?:\/\/|@[a-z0-9-]+\./i.test(clean)) return bad(`${label}: niente indirizzi né e-mail.`);
+  if (hasLink(clean)) return bad(`${label}: niente indirizzi né e-mail.`);
   return ok(clean || null);
 }
 
 /**
- * Le impostazioni da `agent.yaml` di main (§4): dalla CI con la chiave del repository, o da una persona con `ramo: main`.
- * `withBranch`: il corpo della CLI, che ha anche `ramo` e `azione`.
+ * L'host dello strumento delle tracce: un nome con il suo dominio, mai un indirizzo IP, `localhost` o un nome locale. La
+ * specifica non dà un elenco: solo https e un host vero, che la pagina scrive accanto a «Apri la traccia».
  */
-export function parseAgentSettings(body: unknown, opts: { withBranch?: boolean } = {}): Parsed<AgentSettings> {
+export function traceHostOk(host: string): boolean {
+  const h = host.toLowerCase();
+  if (!/^[a-z0-9.-]{1,120}$/.test(h) || !h.includes(".")) return false;
+  if (/^[0-9.]+$/.test(h) || h === "localhost" || /\.(local|localhost|internal|lan|home|corp|intranet)$/.test(h)) return false;
+  return /\.[a-z]{2,24}$/.test(h);
+}
+
+/**
+ * Le impostazioni da `agent.yaml` di main (§4): solo dalla CI, con la chiave della CI del repository (la revisione delle PR
+ * le protegge). Una persona non le manda (la CLI risponde 403).
+ */
+export function parseAgentSettings(body: unknown): Parsed<AgentSettings> {
   if (!isRecord(body)) return bad("Serve un oggetto JSON con le impostazioni.");
-  const fields = ["caso", "commit", "versioneModello", "ricetta", "profilo", "gradini", "allarmi", "giudici", "misure", "tracce", ...(opts.withBranch ? ["ramo", "azione"] : [])];
+  const fields = ["caso", "commit", "versioneModello", "ricetta", "profilo", "gradini", "allarmi", "giudici", "misure", "tracce"];
   const extra = unknownField(body, fields);
   if (extra) return bad(`${extra}: non è un campo delle impostazioni.`);
   const caseCode = caseCodeOf(body.caso);
   if (!caseCode) return bad("caso: il codice del caso, per esempio XX-0049.");
-  if (opts.withBranch && body.ramo !== "main") return bad("ramo: le impostazioni si mandano solo da main.");
   if (typeof body.commit !== "string" || !SETTINGS_COMMIT_RE.test(body.commit)) return bad("commit: le 40 cifre del commit di main.");
   const templateVersion = body.versioneModello === undefined || body.versioneModello === null ? null : typeof body.versioneModello === "string" && TEMPLATE_VERSION_RE.test(body.versioneModello) ? body.versioneModello : undefined;
   if (templateVersion === undefined) return bad("versioneModello: come 1.9.0.");
@@ -381,7 +404,7 @@ export function parseAgentSettings(body: unknown, opts: { withBranch?: boolean }
           t.ratio = ratio as number;
         }
         if (raw.settimane !== undefined) {
-          if (!int(raw.settimane, 1, 12)) return bad(`gradini.soglie.${step}.settimane: da 1 a 12.`);
+          if (!int(raw.settimane, 1, WEEKS_LOOKED)) return bad(`gradini.soglie.${step}.settimane: da 1 a ${WEEKS_LOOKED} (le settimane che Unbundle legge).`);
           t.weeks = raw.settimane as number;
         }
         if (raw.minimo !== undefined) {
@@ -430,9 +453,23 @@ export function parseAgentSettings(body: unknown, opts: { withBranch?: boolean }
       }
     }
   }
-  const traceBase = body.tracce === undefined || body.tracce === null ? null : typeof body.tracce === "string" && body.tracce.length <= L.traceBase && TRACE_BASE_RE.test(body.tracce) ? body.tracce : undefined;
-  if (traceBase === undefined) return bad("tracce: dove si aprono le tracce del caso, solo https://.");
+  const traceBase =
+    body.tracce === undefined || body.tracce === null
+      ? null
+      : typeof body.tracce === "string" && body.tracce.length <= L.traceBase && TRACE_BASE_RE.test(body.tracce) && traceHostOk(hostOfUrl(body.tracce))
+        ? body.tracce
+        : undefined;
+  if (traceBase === undefined) return bad("tracce: dove si aprono le tracce del caso, solo https:// verso il nome dello strumento (mai un indirizzo IP o un nome locale).");
   return ok({ caseCode, commit: body.commit, templateVersion, recipe, profile, fallbackStep, targetStep, limits, stepThresholds, alertThresholds, judges, benefits, traceBase });
+}
+
+/** L'host di un indirizzo, o "" se non si legge. */
+function hostOfUrl(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
 }
 
 // ─── La ricetta del progetto ─────────────────────────────────────────

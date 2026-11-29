@@ -37,6 +37,7 @@ import { viewerFromSession } from "@/lib/db/queries/use-case-hub";
 import type { Result } from "@/lib/uc/types";
 import type { CaseStatus } from "@/lib/uc/vocab";
 import { AGENT_KEY_ACTION_TEXT } from "@/lib/use-cases/esercizio/keys";
+import { EXERCISE_DONE_TEXT } from "@/lib/use-cases/esercizio/text";
 import { loadFactoryAccess } from "@/lib/use-cases/factory/access";
 import type { WorkspaceAccess } from "@/lib/workspace-access";
 import { finishUcCommand, fromResult, openUcCase, ucFailure, type OpenedUcCase, type UcActionResult } from "./uc-action-context";
@@ -60,9 +61,9 @@ async function onCase<T>(guard: { session: Session; access: WorkspaceAccess }, w
   if (!opened.ok) return opened.result;
   const o = opened.value;
   const factory = await loadFactoryAccess(o.executor, o.caseAccess);
-  if (factory.blocked === "non_disponibile") return ucFailure("non_disponibile", "Non ancora disponibile: riprova tra qualche minuto.");
+  if (factory.blocked === "non_disponibile") return ucFailure("non_disponibile", DONE.unavailable);
   const useCase = await findUseCaseOfCase(o.executor, workspaceId, o.ctx.caseId);
-  if (!useCase) return ucFailure("non_trovato", "La realizzazione non è collegata a uno use case.");
+  if (!useCase) return ucFailure("non_trovato", DONE.noUseCase);
   const actor: ExerciseActor = { userId: session.user.id, roles: factory.roles, readOnly: factory.readOnly };
   const result = await run({ o, actor, target: { workspaceId, useCaseId: useCase.useCaseId }, session });
   if (result.ok) {
@@ -73,22 +74,25 @@ async function onCase<T>(guard: { session: Session; access: WorkspaceAccess }, w
 }
 
 const ls = () => ucLsDomains();
+const DONE = EXERCISE_DONE_TEXT;
+/** L'agente ha già letto lo stato: il cambio vale per lui (con il modello 1.6.0 resta solo registrato). */
+const reads = (v: unknown) => (v as { agentReads?: boolean }).agentReads !== false;
 
 // ─── Le porte di «Solo questo use case» (chi costruisce il caso) ─────
 
 /** «Ferma l'agente», con il perché. */
 export async function stopAgentAction(workspaceId: string, caseId: string, why: string): Promise<UcActionResult<unknown>> {
-  return onCase(await requireWorkspaceAccess(workspaceId, CASE_ONLY_BUILDER), workspaceId, caseId, ({ o, actor, target }) => stopAgent(o.executor, target, actor, { why }, ls()), () => "Agente fermo: smette di agire entro un minuto.");
+  return onCase(await requireWorkspaceAccess(workspaceId, CASE_ONLY_BUILDER), workspaceId, caseId, ({ o, actor, target }) => stopAgent(o.executor, target, actor, { why }, ls()), (v) => (reads(v) ? DONE.stopped : DONE.stoppedUnread));
 }
 
 /** «Torna a un gradino più basso», con il perché. */
 export async function stepDownAction(workspaceId: string, caseId: string, to: string, why: string): Promise<UcActionResult<unknown>> {
-  return onCase(await requireWorkspaceAccess(workspaceId, CASE_ONLY_BUILDER), workspaceId, caseId, ({ o, actor, target }) => stepDown(o.executor, target, actor, { to, why }, ls()), () => "Gradino cambiato: vale subito.");
+  return onCase(await requireWorkspaceAccess(workspaceId, CASE_ONLY_BUILDER), workspaceId, caseId, ({ o, actor, target }) => stepDown(o.executor, target, actor, { to, why }, ls()), (v) => (reads(v) ? DONE.stepChanged : DONE.stepChangedUnread));
 }
 
 /** «Chiudi l'allarme», con la nota. */
 export async function closeAlertAction(workspaceId: string, caseId: string, alertId: string, why: string): Promise<UcActionResult<unknown>> {
-  return onCase(await requireWorkspaceAccess(workspaceId, CASE_ONLY_BUILDER), workspaceId, caseId, ({ o, actor, target }) => closeAlert(o.executor, target, actor, { alertId, why }), () => "Allarme chiuso.");
+  return onCase(await requireWorkspaceAccess(workspaceId, CASE_ONLY_BUILDER), workspaceId, caseId, ({ o, actor, target }) => closeAlert(o.executor, target, actor, { alertId, why }), () => DONE.alertClosed);
 }
 
 /** «Ha ragione» o «Ha torto» su un giudizio della coda. */
@@ -100,29 +104,29 @@ export async function reviewJudgmentAction(workspaceId: string, caseId: string, 
 
 /** «Riaccendi l'agente»: il responsabile; se l'ha fermato il cliente, con l'ok dell'AI Board nella nota. */
 export async function restartAgentAction(workspaceId: string, caseId: string, input: { why: string; boardOk: string; version: number }): Promise<UcActionResult<unknown>> {
-  return onCase(await requireWorkspaceAccess(workspaceId), workspaceId, caseId, ({ o, actor, target }) => restartAgent(o.executor, target, actor, input, ls()), () => "Agente riacceso.");
+  return onCase(await requireWorkspaceAccess(workspaceId), workspaceId, caseId, ({ o, actor, target }) => restartAgent(o.executor, target, actor, input, ls()), (v) => (reads(v) ? DONE.restarted : DONE.restartedUnread));
 }
 
 /** «Chiedi il gradino N»: il responsabile. */
 export async function requestStepAction(workspaceId: string, caseId: string, input: { to: string; why: string; version: number }): Promise<UcActionResult<unknown>> {
-  return onCase(await requireWorkspaceAccess(workspaceId), workspaceId, caseId, ({ o, actor, target }) => requestStep(o.executor, target, actor, input, ls()), () => "Gradino chiesto all'AI Board.");
+  return onCase(await requireWorkspaceAccess(workspaceId), workspaceId, caseId, ({ o, actor, target }) => requestStep(o.executor, target, actor, input, ls()), () => DONE.requested);
 }
 
 /** «Approva il gradino N» (l'AI Board) o «Registra l'ok dell'AI Board» (il responsabile, con la nota). */
 export async function approveStepAction(workspaceId: string, caseId: string, input: { to: string; note: string; version: number }): Promise<UcActionResult<unknown>> {
   return onCase(await requireWorkspaceAccess(workspaceId), workspaceId, caseId, ({ o, actor, target }) => approveStep(o.executor, target, actor, input, ls()), (v) =>
-    (v as { rodaggio?: boolean }).rodaggio ? "Gradino approvato: il caso passa «In rodaggio»." : "Gradino approvato.",
+    (v as { rodaggio?: boolean }).rodaggio ? (reads(v) ? DONE.approvedRodaggio : DONE.approvedRodaggioUnread) : reads(v) ? DONE.approved : DONE.approvedUnread,
   );
 }
 
 /** «Chiedi una modifica» sul gradino chiesto: l'AI Board. */
 export async function askStepChangeAction(workspaceId: string, caseId: string, input: { note: string; version: number }): Promise<UcActionResult<unknown>> {
-  return onCase(await requireWorkspaceAccess(workspaceId), workspaceId, caseId, ({ o, actor, target }) => askStepChange(o.executor, target, actor, input, ls()), () => "Richiesta mandata al responsabile.");
+  return onCase(await requireWorkspaceAccess(workspaceId), workspaceId, caseId, ({ o, actor, target }) => askStepChange(o.executor, target, actor, input, ls()), () => DONE.changeSent);
 }
 
 /** Accendere (con il tetto e l'ok del titolare) o spegnere i giudici: il responsabile. */
 export async function switchJudgesAction(workspaceId: string, caseId: string, input: { on: boolean; capUsd?: string; sample?: string; ownerOk?: string }): Promise<UcActionResult<unknown>> {
-  return onCase(await requireWorkspaceAccess(workspaceId), workspaceId, caseId, ({ o, actor, target }) => switchJudges(o.executor, target, actor, { on: input.on, capUsd: input.capUsd, sample: input.sample, ownerOk: input.ownerOk }), () => (input.on ? "Giudici accesi." : "Giudici spenti."));
+  return onCase(await requireWorkspaceAccess(workspaceId), workspaceId, caseId, ({ o, actor, target }) => switchJudges(o.executor, target, actor, { on: input.on, capUsd: input.capUsd, sample: input.sample, ownerOk: input.ownerOk }), () => (input.on ? DONE.judgesOn : DONE.judgesOff));
 }
 
 /** G2: porta il caso «In sviluppo» in «Prova sul passato», con le evals di main sopra le soglie. Il responsabile. */
@@ -133,7 +137,7 @@ export async function approveG2Action(workspaceId: string, caseId: string): Prom
     caseId,
     ({ o, actor, target }) =>
       approveG2(o.executor, { ...target, caseId: o.ctx.caseId, dossierStatus: o.caseAccess.status as CaseStatus, roles: actor.roles, readOnly: actor.readOnly, actorUserId: actor.userId }),
-    () => "G2 approvato: il caso passa «Prova sul passato».",
+    () => DONE.g2,
   );
 }
 
@@ -158,7 +162,7 @@ async function onKey<T>(guard: { session: Session; access: WorkspaceAccess }, wo
   const opened = await openUcCase({ session: guard.session, access: guard.access, workspaceId, caseId, write: false });
   if (!opened.ok) return opened.result;
   const useCase = await findUseCaseOfCase(opened.value.executor, workspaceId, opened.value.ctx.caseId);
-  if (!useCase) return ucFailure("non_trovato", "La realizzazione non è collegata a uno use case.");
+  if (!useCase) return ucFailure("non_trovato", DONE.noUseCase);
   const result = await run({ workspaceId, useCaseId: useCase.useCaseId, actorUserId: guard.session.user.id, lsDomains: ls() }, opened.value);
   if (result.ok) revalidatePath(PROJECT_PATH, "page");
   return fromResult(result);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RUN_SUMMARY_FIELDS, parseAgentSettings, parseHeartbeat, parseJudgments, parseOutcome, parseRecipe, parseRunSummary, recipeFromRow } from "./inputs.ts";
+import { RUN_SUMMARY_FIELDS, hasLink, parseAgentSettings, parseHeartbeat, parseJudgments, parseOutcome, parseRecipe, parseRunSummary, recipeFromRow, traceHostOk } from "./inputs.ts";
 
 // I corpi dell'esercizio (rilascio 8.3a, RILASCIO-8.3a-CONTRATTO.md §3, §4, §6.3): il corpo del modello di oggi (1.6.0) vale
 // così com'è, quello del modello 1.N aggiunge i suoi campi; un campo fuori elenco si rifiuta, così un testo non entra mai.
@@ -180,8 +180,11 @@ test("le impostazioni di agent.yaml: soglie, allarmi, giudici, benefici, tracce;
   ];
   for (const [patch, re] of checks) assert.match(message(parseAgentSettings({ ...body, ...patch })), re, JSON.stringify(patch));
   assert.match(message(parseAgentSettings({ ...body, ramo: "main" })), /^ramo: non è un campo/, "dalla CI il ramo non c'è");
-  assert.ok(parseAgentSettings({ ...body, ramo: "main", azione: "impostazioni" }, { withBranch: true }).ok);
-  assert.match(message(parseAgentSettings({ ...body, ramo: "feat/prova" }, { withBranch: true })), /solo da main/);
+  // (Revisione) Le tracce: solo https verso il nome dello strumento, mai un indirizzo IP o un nome locale.
+  for (const tracce of ["https://10.0.0.7/t/", "https://localhost/t/", "https://tracce.local/t/", "https://tracce/t/", "http://tracce.example.com/t/"]) {
+    assert.match(message(parseAgentSettings({ ...body, tracce })), /^tracce:/, tracce);
+  }
+  assert.ok(parseAgentSettings({ ...body, tracce: "https://cloud.langfuse.com/project/abc/traces/" }).ok);
 });
 
 test("la ricetta del progetto: chiave, versione, nome, passi; null per nessuna; dal database tollerante", () => {
@@ -193,4 +196,11 @@ test("la ricetta del progetto: chiave, versione, nome, passi; null per nessuna; 
   assert.match(message(parseRecipe({ ...recipe, extra: 1 })), /^ricetta:/);
   assert.deepEqual(recipeFromRow({ key: "rispondi", version: "2", name: "Rispondi", steps: [{ titolo: "Leggi", fisso: true }, { titolo: "" }, "x"] }), { key: "rispondi", version: 2, name: "Rispondi", steps: [{ titolo: "Leggi", fisso: true }] });
   assert.equal(recipeFromRow({ key: null, version: null, name: null, steps: null }), null);
+});
+
+test("(revisione) niente link nelle frasi del team, anche senza https: www, dominio con percorso, domini comuni", () => {
+  for (const text of ["vedi www.esempio.it", "scrivi a esempio.it/modulo", "apri bit.ly", "chiedi a mario@esempio.it", "https://x.y"]) assert.equal(hasLink(text), true, text);
+  for (const text of ["Prezzi vecchi del listino", "0.5 per cento", "risposte sotto i 500 €", "gradino 2/4", "fine.Poi", "p.es. il listino", "ore 10.30/11"]) assert.equal(hasLink(text), false, text);
+  assert.equal(traceHostOk("cloud.langfuse.com"), true);
+  for (const host of ["10.0.0.7", "localhost", "tracce.local", "tracce", "x.internal"]) assert.equal(traceHostOk(host), false, host);
 });

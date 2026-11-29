@@ -139,3 +139,15 @@ test("dopo il rilascio: confronta solo con abbastanza esecuzioni; errori, accord
   const same = releaseRegression(counts({ runs: 100, errors: 6 }), counts({ runs: 100, errors: 6 }), t);
   assert.deepEqual(same.worse, []);
 });
+
+test("(revisione) «adesso X %» solo da 20 esiti (o giudizi) in su: nella misura, nella fotografia della richiesta", () => {
+  const few = stepReadiness({ step: "1_propone", weeks: [week(19, 19), week(60, 58)], overrides: {}, lastCriticalAt: null, judgesCalibrated: false, now: NOW });
+  assert.equal(few.now, null, "19 esiti nell'ultima settimana");
+  const snap = readinessSnapshot(few, windowNumbers(counts({ runs: 40, outcomes: 19, clean: 19 }), "1_propone"));
+  assert.deepEqual([snap.adesso, snap.qualita7], [null, null]);
+  const shadowFew = stepReadiness({ step: "0_ombra", weeks: [week(5, 5), week(5, 5)], overrides: {}, lastCriticalAt: null, judgesCalibrated: false, now: NOW });
+  assert.equal(shadowFew.now, null, "dall'ombra: 10 esiti in tutto");
+  const judges = stepReadiness({ step: "3_da_solo_con_soglia", weeks: [week(0, 0, 10, 10)], overrides: {}, lastCriticalAt: null, judgesCalibrated: true, now: NOW });
+  assert.equal(judges.now, null, "per il gradino 4: 10 giudizi");
+  assert.equal(stepReadiness({ step: "3_da_solo_con_soglia", weeks: [week(0, 0, 20, 20)], overrides: {}, lastCriticalAt: null, judgesCalibrated: true, now: NOW }).now, 1);
+});

@@ -231,3 +231,13 @@ test("(8.3a) l'esercizio: otto tipi per il ruolo nel caso, alla sezione «Eserci
     assert.ok(e.description?.includes("«Esercizio», nel progetto"), `${kind}: dove guardare`);
   }
 });
+
+test("(8.3a, revisione) l'agente non legge ancora lo stato: le righe di fermo, riacceso e gradino dicono «registrato»", () => {
+  const row = (kind: "agente_fermo" | "agente_acceso" | "gradino_nuovo" | "allarme", agentUnaware: boolean) =>
+    noticeEntry(WS, { id: ID(950), useCaseId: UC, code: "XX-0049", title: "Risposte", kind, answers: 0, unknowns: 0, documents: 0, followUp: null, lastEventAt: NOW, readAt: null, agentUnaware }, NOW);
+  assert.equal(row("agente_fermo", true).description, "Registrato; l'agente non lo legge ancora: si ferma davvero con il suo interruttore. Il resto è in «Esercizio», nel progetto.");
+  assert.ok(row("agente_acceso", true).description?.startsWith("Registrato; l'agente non lo legge ancora: lavora come prima."));
+  assert.ok(row("gradino_nuovo", true).description?.startsWith("Registrato; l'agente non lo legge ancora"));
+  assert.equal(row("agente_fermo", false).description, "Quello che arriva passa a una persona. Il motivo e «Riaccendi» sono in «Esercizio», nel progetto.");
+  assert.equal(row("allarme", true).description, row("allarme", false).description, "gli allarmi non cambiano");
+});

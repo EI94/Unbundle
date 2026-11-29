@@ -39,7 +39,17 @@ export interface ExerciseMailFacts {
   /** Chi riceve è ancora nel pubblico del modello. */
   inAudience: boolean;
   useCaseId: string;
-  event: { kind: string; fromStep: Step | null; toStep: Step | null; side: Side; note: string | null; at: Date; measures: Record<string, unknown> | null } | null;
+  event: {
+    kind: string;
+    fromStep: Step | null;
+    toStep: Step | null;
+    side: Side;
+    note: string | null;
+    at: Date;
+    measures: Record<string, unknown> | null;
+    /** Quando è nato l'agente non aveva mai letto lo stato (il modello 1.6.0): il cambio è registrato, l'agente non lo vede. */
+    unread: boolean;
+  } | null;
   alert: { kind: AlertKind; severity: AlertSeverity; open: boolean; facts: Record<string, unknown>; judge: string | null } | null;
   /** Il gradino chiesto adesso (null: nessuna richiesta aperta). */
   requestedStep: Step | null;
@@ -56,10 +66,10 @@ export interface ExerciseMailCase {
 
 export type ExerciseEmailInput =
   | { template: "allarme_esercizio"; clientName: string; title: string; alert: string; link: string }
-  | { template: "agente_fermo"; clientName: string; title: string; at: Date; now: Date; note: string | null; link: string }
-  | { template: "agente_acceso"; clientName: string; title: string; at: Date; now: Date; step: Step; link: string }
+  | { template: "agente_fermo"; clientName: string; title: string; at: Date; now: Date; note: string | null; byUnbundle: boolean; unread: boolean; link: string }
+  | { template: "agente_acceso"; clientName: string; title: string; at: Date; now: Date; step: Step; unread: boolean; link: string }
   | { template: "gradino_da_approvare"; clientName: string; title: string; step: Step; limits: string | null; measure: { ratio: number; weeks: number } | null; link: string }
-  | { template: "gradino_cambiato"; clientName: string; title: string; step: Step; note: string | null; auto: string | null; link: string };
+  | { template: "gradino_cambiato"; clientName: string; title: string; step: Step; note: string | null; auto: string | null; unread: boolean; link: string };
 
 export type ExerciseDeliveryPlan = { action: "send"; to: string; email: ExerciseEmailInput } | { action: "hold"; reason: string } | { action: "cancel"; reason: string };
 
@@ -106,12 +116,14 @@ export function planExerciseDelivery(i: {
     case "agente_fermo": {
       const e = f.event;
       if (!e || e.kind !== "fermato") return cancel("evento_assente");
-      return { action: "send", to: i.to, email: { ...base, template: "agente_fermo", at: e.at, now: i.now, note: e.note } };
+      // Fermato da Unbundle (il caso d'uso sospeso): la nota dello storico è della dashboard, l'e-mail dice il suo testo.
+      const byUnbundle = e.side === "unbundle";
+      return { action: "send", to: i.to, email: { ...base, template: "agente_fermo", at: e.at, now: i.now, note: byUnbundle ? null : e.note, byUnbundle, unread: e.unread } };
     }
     case "agente_acceso": {
       const e = f.event;
       if (!e || e.kind !== "riacceso" || !e.toStep) return cancel("evento_assente");
-      return { action: "send", to: i.to, email: { ...base, template: "agente_acceso", at: e.at, now: i.now, step: e.toStep } };
+      return { action: "send", to: i.to, email: { ...base, template: "agente_acceso", at: e.at, now: i.now, step: e.toStep, unread: e.unread } };
     }
     case "gradino_da_approvare": {
       const e = f.event;
@@ -124,7 +136,7 @@ export function planExerciseDelivery(i: {
     case "gradino_cambiato": {
       const e = f.event;
       if (!e || !e.toStep || !["approvato", "sceso", "sceso_da_solo"].includes(e.kind)) return cancel("evento_assente");
-      return { action: "send", to: i.to, email: { ...base, template: "gradino_cambiato", step: e.toStep, note: e.kind === "sceso_da_solo" ? null : e.note, auto: e.kind === "sceso_da_solo" ? e.note : null } };
+      return { action: "send", to: i.to, email: { ...base, template: "gradino_cambiato", step: e.toStep, note: e.kind === "sceso_da_solo" ? null : e.note, auto: e.kind === "sceso_da_solo" ? e.note : null, unread: e.unread } };
     }
   }
 }
@@ -140,6 +152,9 @@ const PCT = new Intl.NumberFormat("it-IT", { maximumFractionDigits: 0 });
 function sinceText(at: Date, now: Date): string {
   return ROME_DAY.format(at) === ROME_DAY.format(now) ? `Dalle ${TIME.format(at)} di oggi` : `Dal ${DAY.format(at)} alle ${TIME.format(at)}`;
 }
+
+/** (Revisione) L'agente non ha mai letto lo stato (il modello 1.6.0): il cambio è registrato, l'agente non lo vede. */
+const UNREAD = "Registrato; l'agente non lo legge ancora.";
 
 /** Il piede: le e-mail dell'esercizio vanno anche alle persone del cliente, quindi non sono «interne». */
 const FOOTER: Block = { small: "Email automatica di Unbundle." };
@@ -170,16 +185,25 @@ export function renderExerciseEmail(input: ExerciseEmailInput, brand?: EmailBran
         brand,
       );
     case "agente_fermo": {
-      const why = note(input.note);
+      const why = input.byUnbundle ? "il caso d'uso è sospeso" : note(input.note);
+      const whyText = why ? (input.byUnbundle ? ` Lo ha fermato Unbundle: ${why}.` : ` Perché: «${why}».`) : "";
       return render(
         emailSubject(client, "l'agente è fermo", title),
-        [
-          { p: "Buongiorno," },
-          { p: `${sinceText(input.at, input.now)} l'agente ${caso} non agisce più: quello che arriva passa a una persona.${why ? ` Perché: «${why}».` : ""}` },
-          { p: "Si riaccende dalla pagina del caso d'uso." },
-          { link: { href: exerciseLink(input.link), label: "Apri il caso d'uso" } },
-          FOOTER,
-        ],
+        input.unread
+          ? [
+              { p: "Buongiorno," },
+              { p: `${sinceText(input.at, input.now)} il fermo dell'agente ${caso} è registrato.${whyText}` },
+              { p: `${UNREAD} Finché non lo legge, si ferma davvero solo con il suo interruttore: lo spegne il team.` },
+              { link: { href: exerciseLink(input.link), label: "Apri il caso d'uso" } },
+              FOOTER,
+            ]
+          : [
+              { p: "Buongiorno," },
+              { p: `${sinceText(input.at, input.now)} l'agente ${caso} non agisce più: quello che arriva passa a una persona.${whyText}` },
+              { p: "Si riaccende dalla pagina del caso d'uso." },
+              { link: { href: exerciseLink(input.link), label: "Apri il caso d'uso" } },
+              FOOTER,
+            ],
         brand,
       );
     }
@@ -188,7 +212,9 @@ export function renderExerciseEmail(input: ExerciseEmailInput, brand?: EmailBran
         emailSubject(client, "l'agente è di nuovo acceso", title),
         [
           { p: "Buongiorno," },
-          { p: `${sinceText(input.at, input.now)} l'agente ${caso} lavora di nuovo, al gradino ${input.step.slice(0, 1)}: ${n(input.step).does}.` },
+          input.unread
+            ? { p: `${sinceText(input.at, input.now)} la riaccensione dell'agente ${caso} è registrata. ${UNREAD} Lavora come prima.` }
+            : { p: `${sinceText(input.at, input.now)} l'agente ${caso} lavora di nuovo, al gradino ${input.step.slice(0, 1)}: ${n(input.step).does}.` },
           { link: { href: exerciseLink(input.link), label: "Apri il caso d'uso" } },
           FOOTER,
         ],
@@ -225,6 +251,7 @@ export function renderExerciseEmail(input: ExerciseEmailInput, brand?: EmailBran
               ? `Unbundle ha riportato l'agente ${caso} al gradino ${input.step.slice(0, 1)} per un allarme: ${auto}`
               : `da oggi l'agente ${caso} ${n(input.step).does}.${why ? ` Perché: «${why}».` : ""}`,
           },
+          ...(input.unread ? [{ p: `${UNREAD} Lavora come prima.` } satisfies Block] : []),
           { p: "Si torna indietro in un tocco dalla pagina del caso d'uso." },
           { link: { href: exerciseLink(input.link), label: "Apri il caso d'uso" } },
           FOOTER,

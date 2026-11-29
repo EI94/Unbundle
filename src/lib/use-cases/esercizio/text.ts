@@ -56,6 +56,28 @@ export const EXERCISE_TEXT = Object.freeze({
   requested: (step: Step, on: string) => `Il gradino ${stepNumber(step)} aspetta l'ok dell'AI Board, chiesto il ${on}.`,
   notReading: (minutes: number, fallback: Step | null) =>
     `L'agente non legge lo stato da ${minutes} minuti${fallback ? `: lavora al gradino di riserva (${stepNumber(fallback)}).` : "."}`,
+  // (Revisione) L'agente non ha mai letto lo stato (il modello 1.6.0 non lo legge): quello che si decide qui resta registrato,
+  // ma l'agente non lo vede. Nessuna promessa di tempi finché non c'è una lettura.
+  notReadYet: "L'agente non legge ancora lo stato: «Ferma» e i gradini restano registrati qui, ma l'agente non li vede.",
+  stopToday:
+    "Per fermarlo adesso: l'interruttore dell'agente (l'indirizzo di AGENT_FACTORY_INTERRUTTORE_URL risponde {\"acceso\": false}: vale in 30 secondi), oppure AGENT_FACTORY_SPENTO=1 nelle variabili del progetto Vercel dell'agente, con un deploy nuovo.",
+  stopTodayClient: "Per fermarlo adesso, chiedi al team del caso: lo spegne con l'interruttore dell'agente.",
+  historyUnread: "registrato; l'agente non lo legge ancora",
+  // (Revisione) All'AI Board le misure fotografate alla richiesta, quelle che l'agente aveva mandato.
+  requestMeasures: (on: string, kind: "ombra" | "senza_correzioni" | "giudici", now: number | null, ratio: number | null, weeks: number | null, total: number | null) => {
+    const measure = kind === "ombra" ? "uguale alle persone" : kind === "giudici" ? "giudici sul lavoro fatto da solo" : "senza correzioni";
+    const value = now === null ? "ancora pochi esiti per dirlo" : pct(now);
+    const threshold = ratio === null ? "" : ` (soglia ${pct(ratio)}${weeks && weeks > 0 ? ` per ${weeks} ${weeks === 1 ? "settimana" : "settimane"}` : ""})`;
+    const base = total === null ? "" : `, ${intIt(total)} esiti nel periodo`;
+    return `Misure alla richiesta del ${on}, mandate dall'agente: ${measure} ${value}${threshold}${base}.`;
+  },
+  // (Revisione) L'allarme «Dopo il rilascio», a chi costruisce: come si torna al rilascio di prima.
+  releaseBack: "Per tornare al rilascio di prima: «Promote» del deploy di prima nel progetto Vercel dell'agente, un passo; poi la correzione con una PR.",
+  // Il ritorno da solo al gradino 2 per un allarme critico che il controllo non ha letto lui (arrivato insieme).
+  fallbackNote: "Un allarme critico aperto.",
+  // La nota dello storico quando Unbundle ferma l'agente (la dashboard: «use case»; l'e-mail ha il suo testo).
+  suspendedNote: "Lo use case è sospeso.",
+  closedNote: "Lo use case è chiuso.",
   // I quattro numeri.
   numbers: { runs: "Esecuzioni", clean: "Senza correzioni", solo: "Fatte da solo", toPerson: "A una persona", cost: "Costo per esecuzione", window: "Ultimi 7 giorni.", none: "—" },
   fewOutcomes: "Senza correzioni si dice da 20 esiti in su: misura l'agente, non chi lo usa.",
@@ -127,11 +149,13 @@ export const EXERCISE_TEXT = Object.freeze({
   dialogs: {
     stopTitle: "Fermare l'agente?",
     stopBody: "Smette di agire entro un minuto. Quello che arriva passa a una persona finché non si riaccende. Lo sanno il team e l'AI Board.",
+    stopBodyUnread: "Il fermo resta registrato e lo sanno il team e l'AI Board, ma l'agente non legge ancora lo stato: da qui non si ferma.",
     why: "Perché",
     whyOneLine: "Perché, in una riga",
     stopButton: "Ferma l'agente",
     restartTitle: "Riaccendere l'agente?",
     restartBody: (step: Step) => `Riparte dal gradino ${stepNumber(step)}. Lo sanno il team e l'AI Board.`,
+    restartBodyUnread: "La riaccensione resta registrata e lo sanno il team e l'AI Board, ma l'agente non legge ancora lo stato: per lui non cambia niente.",
     restartClient: "L'ha fermato il cliente: serve l'ok dell'AI Board. Scrivi chi l'ha dato e quando.",
     restartOkLabel: "L'ok dell'AI Board: chi e quando",
     restartButton: "Riaccendi",
@@ -140,12 +164,14 @@ export const EXERCISE_TEXT = Object.freeze({
     askButton: "Chiedi all'AI Board",
     approveTitle: (step: Step) => `Approvare il gradino ${stepNumber(step)}?`,
     approveBody: (step: Step, limits: string | null) =>
-      `Da quando approvi, l'agente ${step === "3_da_solo_con_soglia" && limits ? `fa da solo ${limits}; il resto passa a una persona` : STEP_TEXT[step].does}. Si torna indietro in un tocco.`,
+      `Da quando approvi, l'agente ${step === "3_da_solo_con_soglia" && limits ? `fa da solo ${limits}; il resto passa a una persona` : STEP_TEXT[step].does}. Si torna indietro in un tocco. Le misure le manda l'agente stesso, dalle sue esecuzioni.`,
+    approveUnread: "Il gradino resta registrato, ma l'agente non legge ancora lo stato: lavora come prima.",
     approveNoteLabel: "L'ok dell'AI Board: chi e quando",
     changeTitle: (step: Step) => `Che cosa serve prima del gradino ${stepNumber(step)}?`,
     changeButton: "Manda",
     downTitle: (step: Step) => `Tornare al gradino ${stepNumber(step)}?`,
     downBody: "Vale subito. Lo sanno il team e l'AI Board.",
+    downBodyUnread: "Resta registrato e lo sanno il team e l'AI Board, ma l'agente non legge ancora lo stato: lavora come prima.",
     downButton: (step: Step) => `Torna al gradino ${stepNumber(step)}`,
     downPick: "Il gradino",
     closeTitle: "Chiudere l'allarme?",
@@ -154,6 +180,7 @@ export const EXERCISE_TEXT = Object.freeze({
     reviewTitle: "Il giudice ha ragione?",
     reviewLine: (run: string, passed: boolean, criterion: string | null) => `Esecuzione ${run.slice(0, 4)} · il giudice dice: ${passed ? "passa" : "non passa"}${criterion ? ` (${criterion.replace(/_/g, " ")})` : ""}`,
     reviewTrace: "Apri la traccia ↗",
+    reviewTraceHost: (host: string) => `(${host})`,
     reviewRight: "Ha ragione",
     reviewWrong: "Ha torto",
     reviewDone: "Fatto: grazie.",
@@ -165,6 +192,7 @@ export const EXERCISE_TEXT = Object.freeze({
     judgesButton: "Accendi i giudici",
     judgesOffTitle: "Spegnere i giudici?",
     judgesOffBody: "L'agente smette di chiamarli entro 30 secondi.",
+    judgesOffBodyUnread: "Resta registrato: l'agente non legge ancora lo stato.",
     judgesOffButton: "Spegni i giudici",
     cancel: "Annulla",
     done: "Fatto.",
@@ -177,7 +205,7 @@ export const EXERCISE_TEXT = Object.freeze({
   g2: {
     label: "Porta in «Prova sul passato»",
     title: "Portare il caso in «Prova sul passato»?",
-    body: "Le evals di main al livello completo rispettano le soglie: il G2 si approva e il caso passa alla prova sui dati veri.",
+    body: "Le evals di main al livello completo, dalla CI e con i modelli veri, rispettano le soglie: il G2 si approva e il caso passa alla prova sui dati veri.",
   },
   historyLine: (what: string, side: string, note: string | null) => `${what} ${side}${note ? `: «${note}»` : ""}`,
   historyStep: (from: Step | null, to: Step | null) => (from && to ? ` (da ${stepNumber(from)} a ${stepNumber(to)})` : to ? ` (gradino ${stepNumber(to)})` : ""),
@@ -186,6 +214,28 @@ export const EXERCISE_TEXT = Object.freeze({
   recipeTitle: "Ricetta",
   recipeLine: (name: string, version: number) => `${name} · v${version}`,
   recipeFixed: "fisso: l'agente non lo salta",
+});
+
+/** Gli avvisi brevi a cose fatte delle azioni della pagina. Con l'agente che non legge ancora lo stato: «registrato». */
+export const EXERCISE_DONE_TEXT = Object.freeze({
+  stopped: "Agente fermo: smette di agire entro un minuto.",
+  stoppedUnread: "Fermo registrato: l'agente non legge ancora lo stato.",
+  restarted: "Agente riacceso.",
+  restartedUnread: "Riaccensione registrata: l'agente non legge ancora lo stato.",
+  stepChanged: "Gradino cambiato: vale subito.",
+  stepChangedUnread: "Gradino registrato: l'agente non legge ancora lo stato.",
+  requested: "Gradino chiesto all'AI Board.",
+  approved: "Gradino approvato.",
+  approvedRodaggio: "Gradino approvato: il caso passa «In rodaggio».",
+  approvedRodaggioUnread: "Gradino approvato e registrato: il caso passa «In rodaggio»; l'agente non legge ancora lo stato.",
+  approvedUnread: "Gradino approvato e registrato: l'agente non legge ancora lo stato.",
+  changeSent: "Richiesta mandata al responsabile.",
+  alertClosed: "Allarme chiuso.",
+  judgesOn: "Giudici accesi.",
+  judgesOff: "Giudici spenti.",
+  g2: "G2 approvato: il caso passa «Prova sul passato».",
+  unavailable: "Non ancora disponibile: riprova tra qualche minuto.",
+  noUseCase: "La realizzazione non è collegata a uno use case.",
 });
 
 /** I rifiuti delle azioni dell'esercizio: il codice per la CLI e le prove, il messaggio da mostrare. */
@@ -212,6 +262,8 @@ export const EXERCISE_REFUSALS = Object.freeze({
   campione_non_valido: "La parte delle esecuzioni è un numero da 0,01 a 1.",
   non_disponibile: "Non ancora disponibile: riprova tra qualche minuto.",
   dati_non_validi: "Dati non validi.",
+  solo_ci: "Le impostazioni dell'agente arrivano solo dalla CI di main, con la chiave della CI: unisci la modifica di agent.yaml su main.",
+  nota_con_link: "Niente indirizzi web né e-mail nella nota: resta nello storico e va nelle e-mail.",
 });
 export type ExerciseRefusal = keyof typeof EXERCISE_REFUSALS;
 
@@ -270,7 +322,10 @@ export const EXERCISE_FACTORY_TEXT = Object.freeze({
       `Il gradino ${stepNumber(step)} aspetta l'ok dell'AI Board da ${days} ${days === 1 ? "giorno" : "giorni"}: senti chi lo dà, o registra il suo ok con la nota.`,
     approva: (step: Step) => `Il gradino ${stepNumber(step)} aspetta il tuo ok.`,
     giudizi: (n: number) => `${n === 1 ? "1 giudizio" : `${n} giudizi`} da rivedere: bastano pochi minuti.`,
-    prova: (model: string, cost: number | null) => `La prova al 10 % è finita: ${model} ${cost !== null && cost < 0 ? `rende uguale e costa il ${pct(Math.abs(cost))} in meno` : "non conviene: togli la prova"}.`,
+    prova: (model: string, good: boolean, cost: number | null) =>
+      good
+        ? `La prova al 10 % è finita: ${model} conviene${cost !== null && cost < 0 ? ` e costa il ${pct(Math.abs(cost))} in meno` : ""}: porta il 100 % con la PR di una riga.`
+        : `La prova al 10 % è finita: ${model} non conviene: togli la prova.`,
     fermo: (days: number) => `L'agente è fermo da ${days} ${days === 1 ? "giorno" : "giorni"}: riaccendilo o lascia una nota.`,
     inUso: "Al gradino obiettivo da 14 giorni: si può portare «In uso».",
     chiave: {

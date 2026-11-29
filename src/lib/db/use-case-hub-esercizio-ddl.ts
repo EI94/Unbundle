@@ -15,7 +15,8 @@
  *      soglie, allarmi, giudici, benefici, tracce), con il commit e la fonte (CI o CLI);
  *    - `use_case_agent_runs`: le sintesi delle esecuzioni (contratto 5, A0) con l'esito della persona, 12 mesi;
  *    - `use_case_agent_events`: lo storico, solo aggiunte (la prova della sorveglianza umana). Chi ha agito serve solo a
- *      quella riga: mai letto per gruppi o in ordine di persona (art. 15.4);
+ *      quella riga: mai letto per gruppi o in ordine di persona (art. 15.4). `unread_by_agent`: quando la riga è nata
+ *      l'agente non aveva mai letto lo stato (il modello 1.6.0 non lo legge): il cambio è registrato, l'agente non lo vede;
  *    - `use_case_alerts`: gli allarmi, uno aperto per caso, tipo e giudice; 24 mesi;
  *    - `use_case_judgments`: un giudizio per esecuzione e giudice, con il confronto con le persone. Nessuna colonna sulla
  *      persona (D9: chi rivede non si salva);
@@ -267,6 +268,7 @@ END $$;`,
   measures jsonb CONSTRAINT use_case_agent_events_measures_check CHECK (measures IS NULL OR jsonb_typeof(measures) = 'object'),
   alert_id uuid,
   actor_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  unread_by_agent boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT use_case_agent_events_pkey PRIMARY KEY (id),
   CONSTRAINT use_case_agent_events_actor_check CHECK (side <> 'unbundle' OR actor_user_id IS NULL)

@@ -129,7 +129,12 @@ export interface FactoryOverview {
   cases: FactoryCaseRow[];
   families: { repo: string | null; templateVersion: string | null; commonVersion: string | null; cases: FactoryCaseRow[] }[];
   todos: FactoryTodo[];
+  /** I repository indietro con il modello. */
   queue: { repo: string; text: string }[];
+  /** (8.3a) I giudici da tarare, uno per giudice: la coda della fabbrica, a parte dai repository. */
+  judgeQueue: { key: string; code: string; text: string }[];
+  /** (8.3a) I casi con l'agente al lavoro oltre quelli letti per la pagina: «e altri N». */
+  exerciseMore: number;
   tasksReady: boolean;
 }
 
@@ -247,7 +252,7 @@ ORDER BY coalesce(u.code, c.code)`),
   // (8.3a) L'esercizio dei casi con l'agente al lavoro: la riga, il prossimo passo, «Da fare per te» e la coda. Una lettura
   // che non riesce non fa cadere la pagina.
   const exercise = await loadExerciseLine(executor, { workspaceId: input.workspaceId, cases: cases.map((c) => ({ useCaseId: c.useCaseId, code: c.code })), userId: input.userId, builderOf, lsDomains: input.lsDomains ?? [] }).catch(
-    () => ({ byCase: new Map(), todos: [], queue: [] }) as Awaited<ReturnType<typeof loadExerciseLine>>,
+    () => ({ byCase: new Map(), todos: [], queue: [], more: 0 }) as Awaited<ReturnType<typeof loadExerciseLine>>,
   );
   for (const c of cases) {
     const e = exercise.byCase.get(c.useCaseId);
@@ -270,11 +275,9 @@ ORDER BY coalesce(u.code, c.code)`),
       return { repo, templateVersion: v?.template ?? null, commonVersion: v?.common ?? null, cases: list };
     })
     .sort((a, b) => (a.repo === null ? 1 : b.repo === null ? -1 : a.repo.localeCompare(b.repo)));
-  const queue = [
-    ...factoryQueue(families.filter((f) => f.repo !== null).map((f) => ({ repo: f.repo as string, templateVersion: f.templateVersion }))),
-    // (8.3a) I giudici da tarare: «rivedi la rubrica».
-    ...exercise.queue.map((q) => ({ repo: q.code, text: q.text })),
-  ];
+  const queue = factoryQueue(families.filter((f) => f.repo !== null).map((f) => ({ repo: f.repo as string, templateVersion: f.templateVersion })));
+  // (8.3a) I giudici da tarare: «rivedi la rubrica», a parte, con la chiave del caso e del giudice.
+  const judgeQueue = exercise.queue.map((q) => ({ key: q.key, code: q.code, text: q.text }));
 
   // «Da fare per te»: solo le cose della persona.
   const todos: FactoryTodo[] = [];
@@ -367,7 +370,7 @@ FROM workspaces w WHERE w.id = ${ws}`),
       if (c.code && c.caseId && c.useCaseId) todos.push({ kind: "aggiungi_esterno", useCaseId: c.useCaseId, caseId: c.caseId, code: c.code, person: c.name, text: caseOnlyAddTodoText(c.name, c.code) });
     }
   }
-  return { cases, families, todos, queue, tasksReady };
+  return { cases, families, todos, queue, judgeQueue, exerciseMore: exercise.more, tasksReady };
 }
 
 const SEMVER = /^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$/;

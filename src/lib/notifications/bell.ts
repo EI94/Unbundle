@@ -184,6 +184,8 @@ export interface BellUseCaseInput {
   followUp: FollowUpReason | null;
   lastEventAt: Date;
   readAt: Date | null;
+  /** (8.3a) Per le righe dell'esercizio che toccano l'agente: l'agente non ha mai letto lo stato, il cambio è solo registrato. */
+  agentUnaware?: boolean;
 }
 
 /**

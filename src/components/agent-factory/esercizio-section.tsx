@@ -3,7 +3,7 @@ import { StatusDot } from "@/components/uc/ui/status-dot";
 import type { AgentKeyState } from "@/lib/use-cases/esercizio/keys";
 import type { ExerciseAbilities } from "@/lib/use-cases/esercizio/rules";
 import { AGENT_KEY_TEXT, EXERCISE_TEXT, FORMAT, SIDE_TEXT } from "@/lib/use-cases/esercizio/text";
-import { alertLine, exercisePrimary, type ExerciseFacts, type ExerciseView } from "@/lib/use-cases/esercizio/view";
+import { AGENT_CHANGING_EVENTS, alertLine, exercisePrimary, requestMeasuresLine, type ExerciseFacts, type ExerciseView } from "@/lib/use-cases/esercizio/view";
 import { STEPS } from "@/lib/use-cases/esercizio/vocab";
 import { AgentKeyActions } from "./agent-key-actions";
 import { CloseAlertButton, ExerciseActions, JudgesSwitch } from "./esercizio-actions";
@@ -119,6 +119,13 @@ function ExerciseBody({ workspaceId, caseId, code, read, keys, filled, details, 
           {v.notReadingLine}
         </p>
       ) : null}
+      {/* L'agente non ha mai letto lo stato (modello 1.6.0): «Ferma» e i gradini restano registrati; come si ferma oggi. */}
+      {v.notReadYet && !v.closedOrSuspended ? (
+        <p data-slot="esercizio-non-letto" className="text-sm break-words text-muted-foreground">
+          {T.notReadYet} {details ? T.stopToday : T.stopTodayClient}
+        </p>
+      ) : null}
+      {v.requestSnapshot && f.requestedStep ? <p className="text-sm text-muted-foreground">{requestMeasuresLine(v.requestSnapshot, f.requestedStep)}</p> : null}
       {f.hasRuns ? (
         <div className="space-y-1">
           <dl data-slot="esercizio-numeri" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -138,7 +145,10 @@ function ExerciseBody({ workspaceId, caseId, code, read, keys, filled, details, 
         <ul data-slot="esercizio-allarmi" className="divide-y rounded-md border px-3" aria-label={T.alertsHeading}>
           {v.alerts.map((al) => (
             <li key={al.id} className="flex min-h-11 flex-col gap-1 py-2 sm:flex-row sm:items-center sm:justify-between">
-              <StatusDot tone={al.severity === "critico" ? "rosso" : "giallo"} label={alertLine(al, { since: (d) => since(d, now) })} sublabel={al.severity === "critico" ? T.critical : T.toWatch} size="md" className="min-w-0 break-words" />
+              <span className="min-w-0 space-y-1">
+                <StatusDot tone={al.severity === "critico" ? "rosso" : "giallo"} label={alertLine(al, { since: (d) => since(d, now) })} sublabel={al.severity === "critico" ? T.critical : T.toWatch} size="md" className="min-w-0 break-words" />
+                {details && al.kind === "dopo_rilascio" ? <span className="block text-xs text-muted-foreground">{T.releaseBack}</span> : null}
+              </span>
               {a.closeAlert ? <CloseAlertButton workspaceId={workspaceId} caseId={caseId} alertId={al.id} /> : null}
             </li>
           ))}
@@ -159,6 +169,8 @@ function ExerciseBody({ workspaceId, caseId, code, read, keys, filled, details, 
           canStepDown={a.stepDown}
           canAskChange={a.askChange}
           active={v.active}
+          agentReads={!v.notReadYet}
+          details={details}
           review={v.review.map((item) => ({ id: item.id, question: v.judges.find((j) => j.key === item.judge)?.question ?? item.judge, runRef: item.runRef, passed: item.passed, criterion: item.criterion, traceUrl: item.traceUrl }))}
         />
       ) : null}
@@ -199,7 +211,8 @@ function ExerciseBody({ workspaceId, caseId, code, read, keys, filled, details, 
               <p className="text-sm text-muted-foreground">{T.judgesNone}</p>
             )}
             <p className="text-sm text-muted-foreground">{f.judges.on ? T.judgesSpend(f.judges.monthSpendUsd, f.judges.capUsd) : T.judgesOff}</p>
-            {a.switchJudges ? <JudgesSwitch workspaceId={workspaceId} caseId={caseId} on={f.judges.on} /> : null}
+            {v.judgesCapped ? <p className="text-sm text-muted-foreground">{T.judgesCapped}</p> : null}
+            {a.switchJudges ? <JudgesSwitch workspaceId={workspaceId} caseId={caseId} on={f.judges.on} agentReads={!v.notReadYet} /> : null}
           </Fold>
         ) : null}
 
@@ -238,6 +251,7 @@ function ExerciseBody({ workspaceId, caseId, code, read, keys, filled, details, 
                 <li key={h.id} className="py-2 break-words">
                   <span className="tabular-nums text-muted-foreground">{`${DAY.format(h.at)} ${TIME.format(h.at)}`}</span> ·{" "}
                   {T.historyLine(`${T.history[h.kind]}${T.historyStep(h.fromStep, h.toStep)}`, SIDE_TEXT[h.side], h.note)}
+                  {h.unread && AGENT_CHANGING_EVENTS.has(h.kind) ? <span className="text-muted-foreground"> · {T.historyUnread}</span> : null}
                 </li>
               ))}
             </ul>

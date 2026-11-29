@@ -6,6 +6,7 @@
  * Si misura l'agente, mai le persone: tutti i conteggi sono per caso. Modulo puro: import relativi `.ts`.
  */
 import {
+  WEEKS_LOOKED,
   AGREEMENT_MIN_OUTCOMES,
   CATALOGUE_STEP_THRESHOLDS,
   JUDGE_CALIBRATED_RATIO,
@@ -114,8 +115,8 @@ export function nextStep(step: Step): Exclude<Step, "0_ombra"> | null {
   return next && next !== "0_ombra" ? next : null;
 }
 
-/** Le settimane che si guardano al massimo. */
-export const WEEKS_LOOKED = 8;
+/** Le settimane che si guardano al massimo (quelle che la lettura carica): anche il massimo di `settimane` in `agent.yaml`. */
+export { WEEKS_LOOKED };
 
 /** Il rapporto di una settimana per salire a `to`: giudici per il gradino 4, altrimenti senza correzioni. */
 function weekRatio(w: WeekFacts, to: Step): { ratio: number | null; base: number } {
@@ -173,16 +174,22 @@ export function stepReadiness(i: {
   let weeksAbove: number;
   if (threshold.weeks === 0) {
     const sum = span.reduce((acc, w) => ({ outcomes: acc.outcomes + w.outcomes, clean: acc.clean + w.clean, autoJudged: acc.autoJudged + w.autoJudged, autoPassed: acc.autoPassed + w.autoPassed }), { outcomes: 0, clean: 0, autoJudged: 0, autoPassed: 0 });
-    current = weekRatio(sum, to).ratio;
-    weeksAbove = current !== null && current >= threshold.ratio ? 1 : 0;
+    const r = weekRatio(sum, to);
+    weeksAbove = r.ratio !== null && r.ratio >= threshold.ratio ? 1 : 0;
+    current = shown(r);
   } else {
-    current = i.weeks[0] ? weekRatio(i.weeks[0], to).ratio : null;
+    current = i.weeks[0] ? shown(weekRatio(i.weeks[0], to)) : null;
     weeksAbove = weeklyStreak(i.weeks, to, threshold.ratio);
   }
   const calm = threshold.calmWeeks === 0 || !i.lastCriticalAt || i.now.getTime() - i.lastCriticalAt.getTime() >= threshold.calmWeeks * 7 * 86_400_000;
   const judgesOk = !threshold.judgesCalibrated || i.judgesCalibrated;
   const enoughWeeks = threshold.weeks === 0 ? weeksAbove === 1 : weeksAbove >= threshold.weeks;
   return { to, threshold, now: current, weeksAbove, total, calm, judgesOk, ready: enoughWeeks && total >= threshold.minimum && calm && judgesOk };
+}
+
+/** «Adesso X %» si dice solo da {@link AGREEMENT_MIN_OUTCOMES} esiti (o giudizi) in su: con meno, sarebbe il voto di poche persone. */
+function shown(r: { ratio: number | null; base: number }): number | null {
+  return r.base >= AGREEMENT_MIN_OUTCOMES ? r.ratio : null;
 }
 
 /** Le misure fotografate per la richiesta di un gradino: quello che vede l'AI Board. */
@@ -199,7 +206,7 @@ export function readinessSnapshot(r: StepReadiness, n: WindowNumbers): Record<st
     giudiciTarati: r.judgesOk,
     pronto: r.ready,
     esecuzioni7: n.runs,
-    qualita7: n.quality === null ? null : Math.round(n.quality * 1000) / 1000,
+    qualita7: shownQuality(n) === null ? null : Math.round((shownQuality(n) as number) * 1000) / 1000,
   };
 }
 

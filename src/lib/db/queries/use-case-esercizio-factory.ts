@@ -17,14 +17,14 @@ import { workingDaysBetween } from "../../use-cases/esercizio/calendar.ts";
 import { agentKeyState, agentKeyTodo, type AgentKeyTodoKind } from "../../use-cases/esercizio/keys.ts";
 import { judgeViews, exerciseView, alertTodoText, type ExerciseView } from "../../use-cases/esercizio/view.ts";
 import { EXERCISE_FACTORY_TEXT } from "../../use-cases/esercizio/text.ts";
-import { REQUEST_WAIT_WORKING_DAYS, STOPPED_TODO_DAYS, type Step } from "../../use-cases/esercizio/vocab.ts";
+import { EXERCISE_LINE_MAX, REQUEST_WAIT_WORKING_DAYS, STOPPED_TODO_DAYS, type Step } from "../../use-cases/esercizio/vocab.ts";
 import type { LineExercise } from "../../use-cases/factory/line.ts";
 import { agentKeyTodos } from "./use-case-agent-keys.ts";
 import { EXERCISE_FORMAT, loadExerciseFacts } from "./use-case-esercizio.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
 
-/** I casi con l'agente al lavoro letti per intero in una pagina, al massimo. */
-export const EXERCISE_LINE_MAX = 30;
+/** I casi con l'agente al lavoro letti per intero in una pagina, al massimo (i più urgenti; gli altri si contano). */
+export { EXERCISE_LINE_MAX };
 
 /** Una voce di «Da fare per te» dell'esercizio. */
 export interface ExerciseTodo {
@@ -46,11 +46,13 @@ export interface ExerciseLine {
 export interface ExerciseLineFacts {
   byCase: Map<string, ExerciseLine>;
   todos: ExerciseTodo[];
-  /** La coda della fabbrica: i giudici da tarare (`codice · testo`). */
-  queue: { code: string; useCaseId: string; text: string }[];
+  /** La coda della fabbrica: i giudici da tarare, uno per giudice (la chiave è unica: caso e giudice). */
+  queue: { key: string; code: string; useCaseId: string; text: string }[];
+  /** I casi con l'agente al lavoro oltre i {@link EXERCISE_LINE_MAX} letti: la pagina dice «e altri N». */
+  more: number;
 }
 
-const EMPTY: ExerciseLineFacts = { byCase: new Map(), todos: [], queue: [] };
+const EMPTY: ExerciseLineFacts = { byCase: new Map(), todos: [], queue: [], more: 0 };
 
 /**
  * L'esercizio dei casi della pagina. `cases`: id e codice; `viewer`: chi guarda, i casi dove costruisce (`builderOf`) e i
@@ -64,9 +66,14 @@ export async function loadExerciseLine(
   const now = input.now ?? new Date();
   const ids = input.cases.map((c) => c.useCaseId);
   const ws = cast(input.workspaceId, "uuid");
+  // I più urgenti prima, sempre nello stesso ordine: un allarme critico aperto, l'agente fermo, un gradino chiesto, poi
+  // l'ultimo cambio. Oltre il massimo nessun taglio muto: il conteggio va alla pagina.
   const [stateRows, leadRows] = await executor.batch([
-    toStatement(ucSql`SELECT s.use_case_id FROM use_case_agent_state s WHERE s.workspace_id = ${ws} AND s.use_case_id = ANY(${cast(ids, "uuid[]")})
-ORDER BY s.use_case_id LIMIT ${cast(EXERCISE_LINE_MAX, "int")}`),
+    toStatement(ucSql`SELECT s.use_case_id, count(*) OVER () AS total FROM use_case_agent_state s
+WHERE s.workspace_id = ${ws} AND s.use_case_id = ANY(${cast(ids, "uuid[]")})
+ORDER BY EXISTS (SELECT 1 FROM use_case_alerts a WHERE a.workspace_id = s.workspace_id AND a.use_case_id = s.use_case_id AND a.status = 'aperto' AND a.severity = 'critico') DESC,
+  s.active ASC, (s.requested_step IS NOT NULL) DESC, s.updated_at DESC, s.use_case_id
+LIMIT ${cast(EXERCISE_LINE_MAX, "int")}`),
     toStatement(ucSql`SELECT c.portfolio_use_case_id AS use_case_id FROM uc_case_members m JOIN uc_cases c ON c.id = m.case_id
 WHERE c.workspace_id = ${ws} AND c.portfolio_use_case_id = ANY(${cast(ids, "uuid[]")}) AND m.user_id = ${cast(input.userId, "uuid")} AND m.role = 'ls_lead'`),
   ]);
@@ -79,7 +86,8 @@ WHERE c.workspace_id = ${ws} AND c.portfolio_use_case_id = ANY(${cast(ids, "uuid
       return { useCaseId, facts, view: exerciseView(facts, EXERCISE_FORMAT) };
     }),
   );
-  const out: ExerciseLineFacts = { byCase: new Map(), todos: [], queue: [] };
+  const total = Number(stateRows[0]?.total ?? 0);
+  const out: ExerciseLineFacts = { byCase: new Map(), todos: [], queue: [], more: Math.max(0, total - stateRows.length) };
   for (const { useCaseId, facts, view } of read) {
     const code = codeOf.get(useCaseId) ?? "";
     const builder = input.builderOf.has(useCaseId);
@@ -90,15 +98,15 @@ WHERE c.workspace_id = ${ws} AND c.portfolio_use_case_id = ANY(${cast(ids, "uuid
       rodaggio: facts.dossierStatus === "stabilizzazione",
     });
     if (builder) for (const a of critical) out.todos.push({ kind: "allarme", useCaseId, text: alertTodoText(a) });
-    if (lead && view.active && !facts.requestedStep && view.readiness.ready && view.readiness.to) out.todos.push({ kind: "pronto", useCaseId, text: EXERCISE_FACTORY_TEXT.todo.pronto(view.readiness.to) });
+    if (lead && view.readyToAsk && view.readiness.to) out.todos.push({ kind: "pronto", useCaseId, text: EXERCISE_FACTORY_TEXT.todo.pronto(view.readiness.to) });
     if (lead && facts.requestedStep && facts.requestedAt) {
       const days = workingDaysBetween(facts.requestedAt, now);
       if (days >= REQUEST_WAIT_WORKING_DAYS) out.todos.push({ kind: "aspetta", useCaseId, text: EXERCISE_FACTORY_TEXT.todo.aspetta(facts.requestedStep, days) });
     }
     if (builder && view.review.length > 0) out.todos.push({ kind: "giudizi", useCaseId, count: view.review.length, text: EXERCISE_FACTORY_TEXT.todo.giudizi(view.review.length) });
-    if (builder && view.trial && view.trial.verdict.kind !== "in_corso") {
-      const cost = view.trial.verdict.costChange;
-      out.todos.push({ kind: "prova", useCaseId, text: EXERCISE_FACTORY_TEXT.todo.prova(view.trial.model, view.trial.verdict.kind === "conviene" ? cost : null) });
+    // La prova finita, finché le esecuzioni hanno ancora la prova (la PR che la toglie, o che porta il 100 %, chiude la voce).
+    if (builder && view.trial && view.trial.verdict.kind !== "in_corso" && facts.trial?.running) {
+      out.todos.push({ kind: "prova", useCaseId, text: EXERCISE_FACTORY_TEXT.todo.prova(view.trial.model, view.trial.verdict.kind === "conviene", view.trial.verdict.costChange) });
     }
     if (lead && !facts.active && facts.stoppedAt && view.closedOrSuspended === null) {
       const days = Math.floor((now.getTime() - facts.stoppedAt.getTime()) / 86_400_000);
@@ -108,7 +116,7 @@ WHERE c.workspace_id = ${ws} AND c.portfolio_use_case_id = ANY(${cast(ids, "uuid
     for (const j of judgeViews(facts)) {
       if (j.state !== "da_tarare" || j.agreement === null) continue;
       const agree = Math.round(j.agreement * 10);
-      out.queue.push({ code, useCaseId, text: EXERCISE_FACTORY_TEXT.queueJudge(code, j.question, agree, 10).replace(`${code} · `, "") });
+      out.queue.push({ key: `giudice:${useCaseId}:${j.key}`, code, useCaseId, text: EXERCISE_FACTORY_TEXT.queueJudge(code, j.question, agree, 10).replace(`${code} · `, "") });
     }
   }
   // La chiave dell'agente: a chi la gestisce, per i casi dal collaudo in poi.
@@ -138,7 +146,7 @@ function lineOf(view: ExerciseView, stoppedNote: string | null): LineExercise {
     qualityKind: view.numbers.qualityKind,
     alerts: view.alerts.length,
     critical: view.alerts.some((a) => a.severity === "critico"),
-    readyStep: view.readiness.ready ? view.readiness.to : null,
+    readyStep: view.readyToAsk ? view.readiness.to : null,
     atTarget: view.atTargetSince !== null,
   };
 }

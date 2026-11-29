@@ -72,12 +72,13 @@ async function tablePresent(executor: UcExecutor): Promise<boolean> {
 }
 
 /** Le tabelle che la lettura della campanella guarda: le notifiche, i dossier, l'«ok sui sub-responsabili». */
-async function bellTables(executor: UcExecutor): Promise<{ notifications: boolean; dossiers: boolean; acks: boolean }> {
+async function bellTables(executor: UcExecutor): Promise<{ notifications: boolean; dossiers: boolean; acks: boolean; exercise: boolean }> {
   const [[row]] = await executor.batch([
     toStatement(ucSql`SELECT to_regclass('public.use_case_notifications') IS NOT NULL AS notifications,
-  to_regclass('public.uc_cases') IS NOT NULL AS dossiers, to_regclass('public.uc_subprocessor_acks') IS NOT NULL AS acks`),
+  to_regclass('public.uc_cases') IS NOT NULL AS dossiers, to_regclass('public.uc_subprocessor_acks') IS NOT NULL AS acks,
+  to_regclass('public.use_case_agent_state') IS NOT NULL AS exercise`),
   ]);
-  return { notifications: rowBool(row?.notifications), dossiers: rowBool(row?.dossiers), acks: rowBool(row?.acks) };
+  return { notifications: rowBool(row?.notifications), dossiers: rowBool(row?.dossiers), acks: rowBool(row?.acks), exercise: rowBool(row?.exercise) };
 }
 
 /**
@@ -110,7 +111,9 @@ export async function listUseCaseBellRows(i: {
   const suppliers = tables.acks ? ucSql`
   AND (n.kind <> 'fornitori' OR NOT ${subprocessorsAckSql(raw("n.workspace_id"))})` : raw("");
   const [rows] = await executor.batch([
-    toStatement(ucSql`SELECT n.id, n.use_case_id, n.kind, n.answers, n.unknowns, n.documents, n.follow_up, n.last_event_at, n.read_at, u.code, u.title
+    toStatement(ucSql`SELECT n.id, n.use_case_id, n.kind, n.answers, n.unknowns, n.documents, n.follow_up, n.last_event_at, n.read_at, u.code, u.title,
+  ${tables.exercise ? raw(`(n.kind IN ('agente_fermo', 'agente_acceso', 'gradino_nuovo') AND EXISTS (SELECT 1 FROM use_case_agent_state xs
+    WHERE xs.use_case_id = n.use_case_id AND xs.workspace_id = n.workspace_id AND xs.last_read_at IS NULL))`) : raw("false")} AS agent_unaware
 FROM use_case_notifications n
 JOIN use_cases u ON u.id = n.use_case_id AND u.workspace_id = n.workspace_id
 WHERE n.recipient_user_id = ${cast(i.userId, "uuid")} AND n.workspace_id = ${cast(i.workspaceId, "uuid")}
@@ -137,6 +140,7 @@ LIMIT ${cast(Math.max(1, Math.min(200, Math.floor(i.limit))), "int")}`),
         followUp: (rowString(r.follow_up) as FollowUpReason | null) ?? null,
         lastEventAt,
         readAt: rowDate(r.read_at),
+        agentUnaware: r.agent_unaware === true,
       },
     ];
   });

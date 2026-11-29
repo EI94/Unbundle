@@ -13,7 +13,8 @@
 --   - use_case_agent_runs: le sintesi delle esecuzioni (contratto 5), con l'id dell'esecuzione, il rilascio, il gradino, la
 --     riserva, le regole scattate, le unità, il braccio della prova, e l'esito della persona e quando. 12 mesi;
 --   - use_case_agent_events: lo storico, solo aggiunte (fermato, riacceso, gradino chiesto, approvato, modifica chiesta, sceso,
---     sceso da solo, allarme chiuso a mano, giudici). Chi ha agito serve solo a quella riga, mai per gruppi;
+--     sceso da solo, allarme chiuso a mano, giudici). Chi ha agito serve solo a quella riga, mai per gruppi; se l'agente non
+--     aveva mai letto lo stato (il modello 1.6.0 non lo legge), la riga lo dice: registrato, l'agente non lo vede;
 --   - use_case_alerts: gli allarmi, uno aperto per caso, tipo e giudice. 24 mesi;
 --   - use_case_judgments: un giudizio per esecuzione e giudice e il confronto con le persone. Nessuna colonna sulla persona;
 -- poi use_case_projects.recipe_key, recipe_version, recipe_name, recipe_steps (la ricetta scelta, con la copia dei passi), con
@@ -174,6 +175,7 @@ CREATE TABLE IF NOT EXISTS use_case_agent_events (
   measures jsonb CONSTRAINT use_case_agent_events_measures_check CHECK (measures IS NULL OR jsonb_typeof(measures) = 'object'),
   alert_id uuid,
   actor_user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  unread_by_agent boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT use_case_agent_events_pkey PRIMARY KEY (id),
   CONSTRAINT use_case_agent_events_actor_check CHECK (side <> 'unbundle' OR actor_user_id IS NULL)

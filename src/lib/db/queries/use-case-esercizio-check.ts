@@ -19,10 +19,11 @@
 import { randomUUID } from "node:crypto";
 import type { UcExecutor } from "../uc-executor.ts";
 import { cast, jsonb, raw, toStatement, ucSql, type UcStatement } from "../../uc/sql/statement.ts";
-import { alertThresholdsWith, evaluateAlerts, fallsBack, manualOnly, type AlertDecision, type CheckFacts, type JudgeFacts } from "../../use-cases/esercizio/alerts.ts";
+import { alertThresholdsWith, currentStepFloor, evaluateAlerts, manualOnly, type AlertDecision, type CheckFacts, type JudgeFacts } from "../../use-cases/esercizio/alerts.ts";
 import { judgeCalibration } from "../../use-cases/esercizio/measures.ts";
 import { exerciseView, alertTodoText, type ExerciseFacts } from "../../use-cases/esercizio/view.ts";
-import { ALERTS_RETENTION_MONTHS, CHECK_THROTTLE_SECONDS, RUNS_RETENTION_MONTHS, type Step } from "../../use-cases/esercizio/vocab.ts";
+import { EXERCISE_TEXT } from "../../use-cases/esercizio/text.ts";
+import { ALARM_FALLBACK_STEP, ALERTS_RETENTION_MONTHS, CHECK_THROTTLE_SECONDS, RUNS_RETENTION_MONTHS, type Step } from "../../use-cases/esercizio/vocab.ts";
 import { runAgentKeysSweep } from "./use-case-agent-keys.ts";
 import { EXERCISE_FORMAT, RUN_COUNTS, countsOf, loadExerciseFacts, scopeFor, stateLockSql, stopStatements } from "./use-case-esercizio.ts";
 import { EXERCISE_AUDIENCE, exerciseEmailSql, exerciseNoticeSql, romeDaySql, type ExerciseTarget } from "./use-case-esercizio-notify.ts";
@@ -159,11 +160,13 @@ export async function runExerciseCheck(executor: UcExecutor, target: ExerciseTar
   const out: CheckOutcome = { ...NONE, ran: true, dossierId: facts.dossierId };
   const scope = await scopeFor(executor, opts.lsDomains);
   const statements: UcStatement[] = [];
+  /** Dove sta, nel batch, la riga dello storico del ritorno al gradino 2 (D5). */
+  let fallIndex: number | null = null;
 
   // 1. Un caso sospeso o chiuso ferma l'agente (da Unbundle), con le stesse istruzioni di «Ferma l'agente»: lo storico, la
   // campanella e l'e-mail (solo per il sospeso) se era ancora acceso dopo il lock.
   if ((facts.dossierStatus === "sospeso" || facts.dossierStatus === "chiuso") && facts.active) {
-    const note = facts.dossierStatus === "sospeso" ? "Lo use case è sospeso." : "Lo use case è chiuso.";
+    const note = facts.dossierStatus === "sospeso" ? EXERCISE_TEXT.suspendedNote : EXERCISE_TEXT.closedNote;
     statements.push(...stopStatements(target, { eventId: randomUUID(), side: "unbundle", note, actorUserId: null, scope, now, email: facts.dossierStatus === "sospeso" }));
     out.stopped = true;
   }
@@ -187,9 +190,12 @@ export async function runExerciseCheck(executor: UcExecutor, target: ExerciseTar
       fallback: extras.fallback,
     };
     const open = new Map(facts.alerts.map((a) => [alertKey(a.kind, a.judge), a]));
-    let fallTo: Step | null = null;
-    let fallNote: string | null = null;
-    for (const d of evaluateAlerts(checkFacts, thresholds)) {
+    // Il testo dell'allarme critico per lo storico del ritorno al gradino 2: uno nuovo o diventato critico, se no uno già aperto.
+    const openCritical = facts.alerts.find((a) => a.severity === "critico");
+    let fallNote: string | null = openCritical ? alertTodoText(openCritical) : null;
+    let freshCritical = false;
+    // «Accordo sotto la soglia» con la soglia del gradino di adesso, anche quando `agent.yaml` la cambia.
+    for (const d of evaluateAlerts(checkFacts, thresholds, currentStepFloor(facts.step, facts.settings?.stepThresholds ?? {}))) {
       const existing = open.get(alertKey(d.kind, d.judge));
       if (d.action === "chiudi") {
         if (existing && !manualOnly(d.kind)) {
@@ -197,6 +203,10 @@ export async function runExerciseCheck(executor: UcExecutor, target: ExerciseTar
           out.closed++;
         }
         continue;
+      }
+      if (d.severity === "critico" && !freshCritical) {
+        freshCritical = true;
+        fallNote = alertTodoText({ kind: d.kind, facts: d.facts as Record<string, unknown>, judge: d.judge });
       }
       if (existing) {
         // Ricapita: cresce il conteggio solo per un fatto nuovo (una bocciatura in più, un rilascio nuovo), non a ogni controllo.
@@ -209,39 +219,36 @@ WHERE id = ${cast(existing.id, "uuid")} AND status = 'aperto'`),
         continue;
       }
       out.opened += openAlert(target, d, scope, now, statements);
-      if (d.severity === "critico" && !fallTo) {
-        const to = fallsBack(facts.step, d.severity);
-        if (to) {
-          fallTo = to;
-          fallNote = alertTodoText({ kind: d.kind, facts: d.facts as Record<string, unknown>, judge: d.judge });
-        }
-      }
     }
-    // 3. Ai gradini 3-4 un allarme critico riporta l'agente al gradino 2 (D5).
-    if (fallTo && fallNote) {
-      const eventId = cast(randomUUID(), "uuid");
-      const here = ucSql`use_case_id = ${cast(target.useCaseId, "uuid")} AND workspace_id = ${cast(target.workspaceId, "uuid")} AND step IN ('3_da_solo_con_soglia', '4_da_solo')`;
-      const fresh = ucSql`EXISTS (SELECT 1 FROM use_case_agent_events fe WHERE fe.id = ${eventId})`;
-      // Dopo il lock, sullo stato di adesso: lo storico solo se l'agente è ancora al gradino 3 o 4 (una persona può averlo già
-      // fatto scendere), poi il gradino.
-      statements.push(
-        toStatement(ucSql`INSERT INTO use_case_agent_events (id, workspace_id, use_case_id, kind, from_step, to_step, side, note)
-SELECT ${eventId}, workspace_id, use_case_id, 'sceso_da_solo', step, ${cast(fallTo, "text")}, 'unbundle', ${cast(fallNote, "text")} FROM use_case_agent_state WHERE ${here}`),
-        toStatement(ucSql`UPDATE use_case_agent_state SET step = ${cast(fallTo, "text")}, step_since = now(), requested_step = NULL, requested_at = NULL, requested_note = NULL,
+    // 3. (D5) Ai gradini 3-4, con un allarme critico aperto, l'agente torna al gradino 2: a ogni controllo, dopo il lock, sullo
+    //    stato e sugli allarmi di adesso (uno appena aperto o diventato critico in questo controllo, un ok arrivato insieme).
+    //    Lo storico solo se l'agente è ancora al gradino 3 o 4, poi il gradino; mai fermo.
+    const eventId = cast(randomUUID(), "uuid");
+    const here = ucSql`use_case_id = ${cast(target.useCaseId, "uuid")} AND workspace_id = ${cast(target.workspaceId, "uuid")} AND step IN ('3_da_solo_con_soglia', '4_da_solo')
+  AND EXISTS (SELECT 1 FROM use_case_alerts ca WHERE ca.workspace_id = ${cast(target.workspaceId, "uuid")} AND ca.use_case_id = ${cast(target.useCaseId, "uuid")} AND ca.status = 'aperto' AND ca.severity = 'critico')`;
+    const fresh = ucSql`EXISTS (SELECT 1 FROM use_case_agent_events fe WHERE fe.id = ${eventId})`;
+    fallIndex = statements.length;
+    statements.push(
+      toStatement(ucSql`INSERT INTO use_case_agent_events (id, workspace_id, use_case_id, kind, from_step, to_step, side, note, unread_by_agent)
+SELECT ${eventId}, workspace_id, use_case_id, 'sceso_da_solo', step, ${cast(ALARM_FALLBACK_STEP, "text")}, 'unbundle', ${cast(fallNote ?? EXERCISE_TEXT.fallbackNote, "text")}, last_read_at IS NULL
+FROM use_case_agent_state WHERE ${here} RETURNING id`),
+      toStatement(ucSql`UPDATE use_case_agent_state SET step = ${cast(ALARM_FALLBACK_STEP, "text")}, step_since = now(), requested_step = NULL, requested_at = NULL, requested_note = NULL,
   ready_notified_step = NULL, version = version + 1, updated_at = now() WHERE ${here}`),
-        exerciseNoticeSql(target, "gradino_nuovo", EXERCISE_AUDIENCE.team, scope, null, now, fresh),
-        exerciseEmailSql(target, "gradino_cambiato", EXERCISE_AUDIENCE.team, scope, null, { eventId }, ucSql`(${eventId})::text`, fresh),
-      );
-      out.fellBackTo = fallTo;
-    }
+      exerciseNoticeSql(target, "gradino_nuovo", EXERCISE_AUDIENCE.team, scope, null, now, fresh),
+      exerciseEmailSql(target, "gradino_cambiato", EXERCISE_AUDIENCE.team, scope, null, { eventId }, ucSql`(${eventId})::text`, fresh),
+    );
   }
 
   // 4. Pronto per il gradino dopo: al responsabile, una volta per gradino.
   const view = exerciseView(facts, EXERCISE_FORMAT);
-  if (view.active && !facts.requestedStep && view.readiness.ready && view.readiness.to && facts.readyNotifiedStep !== view.readiness.to && !out.fellBackTo) {
+  if (view.readyToAsk && view.readiness.to && facts.readyNotifiedStep !== view.readiness.to) {
+    // Dopo il lock: lo stesso gradino, nessuna richiesta aperta, nessun allarme critico aperto (anche uno appena aperto qui).
+    const still = ucSql`EXISTS (SELECT 1 FROM use_case_agent_state ps WHERE ps.use_case_id = ${cast(target.useCaseId, "uuid")} AND ps.workspace_id = ${cast(target.workspaceId, "uuid")}
+    AND ps.active AND ps.step = ${cast(facts.step, "text")} AND ps.requested_step IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM use_case_alerts pa WHERE pa.workspace_id = ${cast(target.workspaceId, "uuid")} AND pa.use_case_id = ${cast(target.useCaseId, "uuid")} AND pa.status = 'aperto' AND pa.severity = 'critico')`;
     statements.push(
-      toStatement(ucSql`UPDATE use_case_agent_state SET ready_notified_step = ${cast(view.readiness.to, "text")} WHERE use_case_id = ${cast(target.useCaseId, "uuid")} AND workspace_id = ${cast(target.workspaceId, "uuid")}`),
-      exerciseNoticeSql(target, "gradino_pronto", EXERCISE_AUDIENCE.lead, scope, null, now),
+      exerciseNoticeSql(target, "gradino_pronto", EXERCISE_AUDIENCE.lead, scope, null, now, still),
+      toStatement(ucSql`UPDATE use_case_agent_state SET ready_notified_step = ${cast(view.readiness.to, "text")} WHERE use_case_id = ${cast(target.useCaseId, "uuid")} AND workspace_id = ${cast(target.workspaceId, "uuid")} AND ${still}`),
     );
   }
 
@@ -261,6 +268,7 @@ SELECT ${eventId}, workspace_id, use_case_id, 'sceso_da_solo', step, ${cast(fall
     const batch = [stateLockSql(target), ...statements];
     const results = await executor.batch(batch);
     out.emails = results.reduce((sum, rows, i) => sum + (/^INSERT INTO uc_notifications/.test(batch[i].text) ? rows.length : 0), 0);
+    if (fallIndex !== null && (results[fallIndex + 1]?.length ?? 0) > 0) out.fellBackTo = ALARM_FALLBACK_STEP;
   }
   return out;
 }
@@ -335,14 +343,36 @@ ORDER BY s.last_check_at NULLS FIRST, s.use_case_id LIMIT ${cast(opts.limit ?? 5
       summary.errors++;
     }
   }
-  const [runs, judgments, alerts] = await executor.batch([
-    toStatement(ucSql`DELETE FROM use_case_agent_runs WHERE received_at < now() - make_interval(months => ${cast(RUNS_RETENTION_MONTHS, "int")}) RETURNING id`),
-    toStatement(ucSql`DELETE FROM use_case_judgments WHERE created_at < now() - make_interval(months => ${cast(RUNS_RETENTION_MONTHS, "int")}) RETURNING id`),
-    toStatement(ucSql`DELETE FROM use_case_alerts WHERE status = 'chiuso' AND closed_at < now() - make_interval(months => ${cast(ALERTS_RETENTION_MONTHS, "int")}) RETURNING id`),
-  ]);
-  summary.runsDeleted = runs.length;
-  summary.judgmentsDeleted = judgments.length;
-  summary.alertsDeleted = alerts.length;
+  // La conservazione a blocchi, con un tetto di giri: una tabella grande non tiene il cron oltre il suo tempo; il resto il
+  // giorno dopo.
+  const months = (n: number) => cast(n, "int");
+  summary.runsDeleted = await deleteInBatches(executor, (limit) =>
+    toStatement(ucSql`DELETE FROM use_case_agent_runs WHERE id IN (
+  SELECT id FROM use_case_agent_runs WHERE received_at < now() - make_interval(months => ${months(RUNS_RETENTION_MONTHS)}) LIMIT ${cast(limit, "int")}) RETURNING id`),
+  );
+  summary.judgmentsDeleted = await deleteInBatches(executor, (limit) =>
+    toStatement(ucSql`DELETE FROM use_case_judgments WHERE id IN (
+  SELECT id FROM use_case_judgments WHERE created_at < now() - make_interval(months => ${months(RUNS_RETENTION_MONTHS)}) LIMIT ${cast(limit, "int")}) RETURNING id`),
+  );
+  summary.alertsDeleted = await deleteInBatches(executor, (limit) =>
+    toStatement(ucSql`DELETE FROM use_case_alerts WHERE id IN (
+  SELECT id FROM use_case_alerts WHERE status = 'chiuso' AND closed_at < now() - make_interval(months => ${months(ALERTS_RETENTION_MONTHS)}) LIMIT ${cast(limit, "int")}) RETURNING id`),
+  );
   summary.keysDeleted = (await runAgentKeysSweep(executor)).deleted;
   return summary;
+}
+
+/** Le righe cancellate per giro della conservazione, e i giri al massimo per tabella a ogni cron. */
+export const RETENTION_BATCH = 1000;
+export const RETENTION_ROUNDS = 20;
+
+/** Cancella a blocchi di {@link RETENTION_BATCH} righe, al più {@link RETENTION_ROUNDS} giri: quante ne ha cancellate. */
+export async function deleteInBatches(executor: UcExecutor, statement: (limit: number) => UcStatement, batch = RETENTION_BATCH, rounds = RETENTION_ROUNDS): Promise<number> {
+  let total = 0;
+  for (let round = 0; round < rounds; round++) {
+    const [rows] = await executor.batch([statement(batch)]);
+    total += rows.length;
+    if (rows.length < batch) break;
+  }
+  return total;
 }
