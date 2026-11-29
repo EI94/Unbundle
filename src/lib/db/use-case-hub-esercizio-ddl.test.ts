@@ -11,6 +11,7 @@ import {
   ESERCIZIO_PROBE_SQL,
   ESERCIZIO_ROLLBACK_SWEEP_SQL,
   ESERCIZIO_TABLES,
+  EVENTS_ADDED_COLUMNS,
   MISSING_FACTORY_FOR_ESERCIZIO_MESSAGE,
   RECIPE_PROJECT_COLUMNS,
   RECIPE_PROJECT_CONSTRAINTS,
@@ -87,11 +88,18 @@ test("solo aggiunte: prima le tabelle con le chiavi esterne, poi il progetto, pe
   assert.deepEqual(indexes, [...ESERCIZIO_INDEXES]);
   const alters = ESERCIZIO_DDL.filter((s) => s.startsWith("ALTER TABLE"));
   assert.deepEqual(alters, [
+    "ALTER TABLE use_case_agent_events ADD COLUMN IF NOT EXISTS unread_by_agent boolean NOT NULL DEFAULT false;",
     "ALTER TABLE use_case_projects ADD COLUMN IF NOT EXISTS recipe_key varchar(40);",
     "ALTER TABLE use_case_projects ADD COLUMN IF NOT EXISTS recipe_version integer;",
     "ALTER TABLE use_case_projects ADD COLUMN IF NOT EXISTS recipe_name varchar(120);",
     "ALTER TABLE use_case_projects ADD COLUMN IF NOT EXISTS recipe_steps jsonb;",
   ]);
+  // (Revisione) La colonna dello storico anche con ADD COLUMN IF NOT EXISTS, subito dopo la tabella e con lo stesso tipo: un
+  // database con la prima stesura della 0046 la riceve.
+  const events = ESERCIZIO_DDL.findIndex((s) => s.startsWith("CREATE TABLE IF NOT EXISTS use_case_agent_events ("));
+  assert.equal(ESERCIZIO_DDL[events + 1], alters[0]);
+  assert.ok(ESERCIZIO_DDL[events].includes("\n  unread_by_agent boolean NOT NULL DEFAULT false,\n"));
+  assert.deepEqual([...EVENTS_ADDED_COLUMNS], ["unread_by_agent"]);
   // L'ordine dei lock: le tabelle nuove (chiavi esterne), poi il progetto, poi la campanella.
   const lastTable = Math.max(...ESERCIZIO_TABLES.map((name) => ESERCIZIO_DDL.findIndex((s) => s.startsWith(`CREATE TABLE IF NOT EXISTS ${name} (`))));
   const firstProject = ESERCIZIO_DDL.findIndex((s) => s.startsWith("ALTER TABLE use_case_projects"));
@@ -179,10 +187,17 @@ test("la campanella: gli otto tipi nuovi, al massimo 16 caratteri, dopo quelli d
   assert.equal(ESERCIZIO_ROLLBACK_SWEEP_SQL, `DELETE FROM use_case_notifications WHERE kind IN (${ESERCIZIO_NOTICE_KINDS.map((k) => `'${k}'`).join(", ")});`);
 });
 
-test("la sonda copre ogni tabella, indice, vincolo con nome, colonna della ricetta e tipo della campanella", () => {
+test("la sonda copre ogni tabella, indice, vincolo con nome, colonna della ricetta e dello storico e tipo della campanella", () => {
   for (const name of ESERCIZIO_TABLES) assert.ok(ESERCIZIO_PROBE_SQL.includes(`to_regclass('public.${name}') IS NOT NULL`), name);
   for (const name of ESERCIZIO_INDEXES) assert.ok(ESERCIZIO_PROBE_SQL.includes(`to_regclass('public.${name}') IS NOT NULL`), name);
   for (const column of RECIPE_PROJECT_COLUMNS) assert.ok(ESERCIZIO_PROBE_SQL.includes(`'${column}'`), column);
+  // (Revisione) Un database con la prima stesura della 0046 (lo storico senza `unread_by_agent`) non passa la sonda.
+  assert.ok(
+    ESERCIZIO_PROBE_SQL.includes(
+      `WHERE table_schema = 'public' AND table_name = 'use_case_agent_events' AND column_name IN ('unread_by_agent')\n  ) = ${EVENTS_ADDED_COLUMNS.length}\n`,
+    ),
+    ESERCIZIO_PROBE_SQL,
+  );
   for (const kind of ESERCIZIO_NOTICE_KINDS) assert.ok(ESERCIZIO_PROBE_SQL.includes(`'''${kind}'''`), kind);
   // Ogni vincolo con nome della migrazione è nell'elenco della sonda, e viceversa.
   const named = new Set([...migration.matchAll(/CONSTRAINT (use_case_(?:agent_\w+|alerts_\w+|judgments_\w+|projects_recipe_check))/g)].map((m) => m[1]));

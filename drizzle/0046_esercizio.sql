@@ -14,7 +14,8 @@
 --     riserva, le regole scattate, le unità, il braccio della prova, e l'esito della persona e quando. 12 mesi;
 --   - use_case_agent_events: lo storico, solo aggiunte (fermato, riacceso, gradino chiesto, approvato, modifica chiesta, sceso,
 --     sceso da solo, allarme chiuso a mano, giudici). Chi ha agito serve solo a quella riga, mai per gruppi; se l'agente non
---     aveva mai letto lo stato (il modello 1.6.0 non lo legge), la riga lo dice: registrato, l'agente non lo vede;
+--     aveva mai letto lo stato (il modello 1.6.0 non lo legge), la riga lo dice: registrato, l'agente non lo vede (la colonna
+--     unread_by_agent anche con ADD COLUMN IF NOT EXISTS, per un database di prova o di un ramo con la prima stesura);
 --   - use_case_alerts: gli allarmi, uno aperto per caso, tipo e giudice. 24 mesi;
 --   - use_case_judgments: un giudizio per esecuzione e giudice e il confronto con le persone. Nessuna colonna sulla persona;
 -- poi use_case_projects.recipe_key, recipe_version, recipe_name, recipe_steps (la ricetta scelta, con la copia dei passi), con
@@ -180,6 +181,8 @@ CREATE TABLE IF NOT EXISTS use_case_agent_events (
   CONSTRAINT use_case_agent_events_pkey PRIMARY KEY (id),
   CONSTRAINT use_case_agent_events_actor_check CHECK (side <> 'unbundle' OR actor_user_id IS NULL)
 );
+
+ALTER TABLE use_case_agent_events ADD COLUMN IF NOT EXISTS unread_by_agent boolean NOT NULL DEFAULT false;
 
 CREATE INDEX IF NOT EXISTS use_case_agent_events_case_idx ON use_case_agent_events (use_case_id, created_at DESC);
 

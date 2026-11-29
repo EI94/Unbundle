@@ -125,6 +125,12 @@ export const RECIPE_PROJECT_CONSTRAINTS: readonly { name: string; definition: st
 /** Le colonne nuove di `use_case_projects`. */
 export const RECIPE_PROJECT_COLUMNS = ["recipe_key", "recipe_version", "recipe_name", "recipe_steps"] as const;
 
+/**
+ * Le colonne dello storico aggiunte dopo la prima stesura della 0046 (la revisione della 8.3a): anche con `ADD COLUMN IF NOT
+ * EXISTS`, perché un database di prova o di un ramo con la prima stesura ha già la tabella senza. La sonda le cerca.
+ */
+export const EVENTS_ADDED_COLUMNS = ["unread_by_agent"] as const;
+
 /** Le tabelle nuove della 0046, nell'ordine del file. */
 export const ESERCIZIO_TABLES = [
   "use_case_agent_keys",
@@ -273,6 +279,7 @@ END $$;`,
   CONSTRAINT use_case_agent_events_pkey PRIMARY KEY (id),
   CONSTRAINT use_case_agent_events_actor_check CHECK (side <> 'unbundle' OR actor_user_id IS NULL)
 );`,
+  `ALTER TABLE use_case_agent_events ADD COLUMN IF NOT EXISTS unread_by_agent boolean NOT NULL DEFAULT false;`,
   `CREATE INDEX IF NOT EXISTS use_case_agent_events_case_idx ON use_case_agent_events (use_case_id, created_at DESC);`,
   `CREATE INDEX IF NOT EXISTS use_case_agent_events_workspace_idx ON use_case_agent_events (workspace_id);`,
   `CREATE TABLE IF NOT EXISTS use_case_alerts (
@@ -453,7 +460,7 @@ const mentions = (value: string, oid: string) => `position('''${value}''' IN pg_
 
 /**
  * Vera solo con tutto il DDL della 0046: le sette tabelle, i loro indici e vincoli con nome, le quattro colonne della ricetta
- * con il loro vincolo, la campanella con gli otto tipi nuovi. Per `ensureDbSchema()`, `esercizioStoreReady()` e il doctor
+ * con il loro vincolo, le colonne aggiunte allo storico (`unread_by_agent`), la campanella con gli otto tipi nuovi. Per `ensureDbSchema()`, `esercizioStoreReady()` e il doctor
  * (`migrazione0046`). Finché è falsa `/api/agente/*` e `/api/ci/impostazioni` rispondono 503, la sezione «Esercizio» dice
  * «Non ancora disponibile» e nessuna lettura chiede le tabelle nuove.
  */
@@ -464,6 +471,10 @@ export const ESERCIZIO_PROBE_SQL = `(
     SELECT count(*) FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'use_case_projects' AND column_name IN (${quoted(RECIPE_PROJECT_COLUMNS)})
   ) = ${RECIPE_PROJECT_COLUMNS.length}
+  AND (
+    SELECT count(*) FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'use_case_agent_events' AND column_name IN (${quoted(EVENTS_ADDED_COLUMNS)})
+  ) = ${EVENTS_ADDED_COLUMNS.length}
   AND (
     SELECT count(*) FROM pg_constraint
     WHERE conrelid IN (${[...ESERCIZIO_TABLES, "use_case_projects"].map((name) => `to_regclass('public.${name}')`).join(", ")})

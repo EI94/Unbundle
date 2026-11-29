@@ -122,6 +122,27 @@ test("su un database senza la 0046 la sonda è falsa, il DDL la rende vera (in u
   assert.equal(await probe(), true);
 });
 
+test("(revisione) un database con la prima stesura della 0046 (lo storico senza unread_by_agent): la sonda è falsa; il file e il self-heal aggiungono la colonna", opts, async () => {
+  const column = async () =>
+    (await q(`SELECT data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'use_case_agent_events' AND column_name = 'unread_by_agent'`))[0];
+  const expected = { data_type: "boolean", is_nullable: "NO", column_default: "false" };
+  assert.deepEqual(await column(), expected);
+  // Una riga di prima resta, e prende il valore predefinito.
+  const [kept] = await q(`INSERT INTO use_case_agent_events (workspace_id, use_case_id, kind, side, note) VALUES ($1, $2, 'fermato', 'unbundle', 'Prima stesura') RETURNING id`, [ids.ws, ids.useCase]);
+  await q(`ALTER TABLE use_case_agent_events DROP COLUMN unread_by_agent`);
+  assert.equal(await probe(), false, "senza la colonna la sonda non passa: «Non ancora disponibile», mai una scrittura che fallisce");
+  await q(migration);
+  assert.equal(await probe(), true, "il file la aggiunge");
+  assert.deepEqual(await column(), expected);
+  assert.equal((await q(`SELECT unread_by_agent FROM use_case_agent_events WHERE id = $1`, [kept.id]))[0].unread_by_agent, false);
+  await q(`ALTER TABLE use_case_agent_events DROP COLUMN unread_by_agent`);
+  assert.equal(await probe(), false);
+  await ensure.runEsercizioDdl();
+  assert.equal(await probe(), true, "il self-heal la aggiunge");
+  assert.deepEqual(await column(), expected);
+  await q(`DELETE FROM use_case_agent_events WHERE id = $1`, [kept.id]);
+});
+
 test("un self-heal della 0046 che fallisce non ferma l'app; da un'anteprima non parte", opts, async () => {
   // Un'istanza nuova del modulo per ogni prova: quella di `before()` ha già fatto il suo giro e non lo rifà.
   const fresh = async (tag: string) => (await import(new URL(`./ensure-schema.ts?esercizio=${tag}-${suffix}`, import.meta.url).href)) as typeof import("./ensure-schema.ts");
