@@ -76,7 +76,7 @@ function useAction() {
       try {
         result = await call();
       } catch {
-        setError("Non è stato possibile: riprova tra poco.");
+        setError(T.failed);
         return;
       }
       if (!result.ok) {
@@ -183,7 +183,7 @@ export function ExerciseActions(p: ExerciseActionsProps) {
           {T.stop}
         </Button>
       ) : null}
-      <ActionMenu items={!primaryLabel && p.canStop && p.active ? items.filter((i) => i.label !== T.stop) : items} label="Altre azioni sull'agente" />
+      <ActionMenu items={!primaryLabel && p.canStop && p.active ? items.filter((i) => i.label !== T.stop) : items} label={T.moreActions} />
 
       <ConfirmDialog
         open={ask === "ferma"}

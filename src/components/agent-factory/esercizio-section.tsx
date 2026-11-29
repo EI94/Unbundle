@@ -204,7 +204,7 @@ function ExerciseBody({ workspaceId, caseId, code, read, keys, filled, details, 
         ) : null}
 
         {details && v.trial ? (
-          <Fold id="esercizio-prova" title="Prova al 10 %" summary={`${v.trial.role} · ${v.trial.model}`} level={3}>
+          <Fold id="esercizio-prova" title={T.trialTitle} summary={`${v.trial.role} · ${v.trial.model}`} level={3}>
             <p className="text-sm break-words">
               {T.trialLine(
                 v.trial.role,

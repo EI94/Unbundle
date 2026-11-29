@@ -120,6 +120,9 @@ export const EXERCISE_TEXT = Object.freeze({
   askChange: "Chiedi una modifica",
   judgesOn: "Accendi i giudici",
   judgesOffAction: "Spegni i giudici",
+  moreActions: "Altre azioni sull'agente",
+  failed: "Non è stato possibile: riprova tra poco.",
+  trialTitle: "Prova al 10 %",
   // Le finestre di conferma.
   dialogs: {
     stopTitle: "Fermare l'agente?",
@@ -243,6 +246,8 @@ export const AGENT_KEY_TEXT = Object.freeze({
   revokeTitle: (code: string) => `Revocare la chiave dell'agente di ${code}?`,
   revokeBody: "Da subito l'agente non manda più le esecuzioni e non legge lo stato: dopo 10 minuti lavora al gradino di riserva.",
   revokeButton: "Revoca",
+  moreActions: "Chiave dell'agente: altre azioni",
+  failed: "Non è stato possibile: riprova tra poco.",
 });
 
 /** I testi dell'Agent Factory: la riga del caso, il prossimo passo, «Da fare per te», la coda. */

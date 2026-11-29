@@ -39,14 +39,14 @@ export function AgentKeyActions({ workspaceId, caseId, code, runsUrl, primary, m
     setAsk(next);
   }
 
-  function confirm(kind: Ask) {
+  function runAction(kind: Ask) {
     setError(null);
     start(async () => {
       let result: UcActionResult<AgentKeyShown> | UcActionResult<{ revoked: number }>;
       try {
         result = kind === "revoca" ? await revokeAgentKeyAction(workspaceId, caseId) : kind === "ruota" ? await rotateAgentKeyAction(workspaceId, caseId) : await createAgentKeyAction(workspaceId, caseId);
       } catch {
-        setError("Non è stato possibile: riprova tra poco.");
+        setError(K.failed);
         return;
       }
       if (!result.ok) {
@@ -82,14 +82,14 @@ export function AgentKeyActions({ workspaceId, caseId, code, runsUrl, primary, m
           {primaryLabel}
         </Button>
       ) : null}
-      <ActionMenu items={items} label={`${K.title}: altre azioni`} />
-      <ConfirmDialog open={ask === "collega"} onOpenChange={onOpenChange} title={K.connectTitle(code)} description={K.connectBody} confirmLabel={K.create} pending={pending} onConfirm={() => confirm("collega")}>
+      <ActionMenu items={items} label={K.moreActions} />
+      <ConfirmDialog open={ask === "collega"} onOpenChange={onOpenChange} title={K.connectTitle(code)} description={K.connectBody} confirmLabel={K.create} pending={pending} onConfirm={() => runAction("collega")}>
         {failure}
       </ConfirmDialog>
-      <ConfirmDialog open={ask === "ruota"} onOpenChange={onOpenChange} title={K.rotateTitle(code)} description={K.rotateBody} confirmLabel={K.rotateButton} pending={pending} onConfirm={() => confirm("ruota")}>
+      <ConfirmDialog open={ask === "ruota"} onOpenChange={onOpenChange} title={K.rotateTitle(code)} description={K.rotateBody} confirmLabel={K.rotateButton} pending={pending} onConfirm={() => runAction("ruota")}>
         {failure}
       </ConfirmDialog>
-      <ConfirmDialog open={ask === "revoca"} onOpenChange={onOpenChange} title={K.revokeTitle(code)} description={K.revokeBody} confirmLabel={K.revokeButton} destructive pending={pending} onConfirm={() => confirm("revoca")}>
+      <ConfirmDialog open={ask === "revoca"} onOpenChange={onOpenChange} title={K.revokeTitle(code)} description={K.revokeBody} confirmLabel={K.revokeButton} destructive pending={pending} onConfirm={() => runAction("revoca")}>
         {failure}
       </ConfirmDialog>
       <Dialog
