@@ -83,11 +83,8 @@ export const CASE_ONLY_CANDIDATES_LABEL = "Solo questo use case";
 /** (8.0d-2) Sotto il modulo, scelta una persona «Solo questo use case»: nel team resta osservatore (`solo_osservatore`). */
 export const MEMBER_CASE_ONLY_ROLE_TEXT = "Lavora solo a questo use case: nel team resta osservatore.";
 
-/**
- * (8.0d-2) Il parametro di Persone che apre «Aggiungi una persona» già sulla persona «Solo questo use case» (il to-do
- * «Aggiungi … al team» dell'Agent Factory). Vale solo se la persona è tra chi si può aggiungere.
- */
-export const CASE_ONLY_ADD_PARAM = "aggiungi";
+/** (8.0d-2) Il parametro di Persone che apre «Aggiungi una persona» sulla persona «Solo questo use case». */
+export { CASE_ONLY_ADD_PARAM } from "../../auth/case-only.ts";
 
 /**
  * (8.0d-2) La conferma quando si toglie la riga di chi è «Solo questo use case»: senza altri casi esce anche dal workspace

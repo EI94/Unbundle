@@ -23,7 +23,7 @@ import { agentToneOf, titleAgent, type AgentPalette, type AgentTone } from "../.
 import { formatCost, formatQuality } from "../../lib/use-cases/factory/benchmark.ts";
 import { AGENT_FACTORY_TEMPLATE_VERSION, STATIONS, STATION_LABEL, benchFacts, compareVersions, evalsFact, type Station } from "../../lib/use-cases/factory/line.ts";
 import { accountHref, caseOnlyAccountHref } from "../../lib/shell/account.ts";
-import { CASE_ONLY_ADD_PARAM } from "../../lib/uc/views/people.ts";
+import { CASE_ONLY_ADD_PARAM } from "../../lib/auth/case-only.ts";
 import { CI_TEXT, ciRepoShortName, familyAnchor } from "./ci-text.ts";
 import type { CiTodo } from "./ci-view.ts";
 import { FACTORY_TEXT } from "./factory-text.ts";

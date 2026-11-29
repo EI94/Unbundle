@@ -65,6 +65,12 @@ export function workspaceDoor(role: string | null | undefined, opts: WorkspaceDo
  */
 export const CASE_ONLY_ACCEPTED_PARAM = "invito";
 
+/**
+ * (8.0d-2) Il parametro di Persone del dossier che apre «Aggiungi una persona» già sulla persona «Solo questo use case»
+ * (il to-do «Aggiungi … al team» dell'Agent Factory). Vale solo se la persona è tra chi il responsabile può aggiungere.
+ */
+export const CASE_ONLY_ADD_PARAM = "aggiungi";
+
 /** Radice consentita a «Solo questo use case» dentro un workspace: l'Agent Factory. */
 export function caseOnlyHomePath(workspaceId: string): string {
   return `/dashboard/${workspaceId}/agent-factory`;
