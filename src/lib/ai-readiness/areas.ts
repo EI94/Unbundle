@@ -183,11 +183,18 @@ export const AREA_ERRORS = Object.freeze({
   person: "Persona non trovata.",
   /** (Decisione del titolare: si blocca quando rivela) «Cambia area» per chi ha già risposto. */
   reveals: "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Si può spostare chi non ha ancora risposto.",
-  /** Lo stesso per un gruppo spostato insieme (abbinare un'area libera, eliminare un'area verso un'altra). */
-  revealsGroup: (people: number) =>
-    people === 1
-      ? "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo."
-      : `Ora non si può: il punteggio di un'area cambierebbe solo per queste ${people.toLocaleString("it-IT")} persone e si capirebbe il loro.`,
+  /**
+   * Lo stesso per i cambi dell'elenco (accendere o spegnere, rinominare, abbinare, eliminare verso un'altra area): quante
+   * persone, e che cosa si può fare invece.
+   */
+  revealsChange: (op: string, people: number) =>
+    `Ora non si può: il punteggio di un'area cambierebbe solo per ${people === 1 ? "questa persona" : `queste ${people.toLocaleString("it-IT")} persone`} e si capirebbe ${people === 1 ? "il suo" : "il loro"}. ${
+      op === "match" || op === "new_from_unmatched"
+        ? "Si può farne una nuova area o segnarla «Trasversale»."
+        : op === "delete_move"
+          ? "Si può eliminarla verso «Da abbinare»."
+          : "Si può fare prima che le persone rispondano."
+    }`,
   retry: "Le risposte sono cambiate nel frattempo: riprova.",
 });
 
@@ -467,13 +474,11 @@ export function answeredByGroup(people: readonly { unit: string | null; answered
 }
 
 /**
- * (Decisione del titolare: «si blocca quando rivela») `moved` persone che hanno già risposto passano dal gruppo `from` al
- * gruppo `to` della lettura (`readingGroup`; null: «Trasversale», «Da abbinare», un team che non si vede, mai un
- * punteggio). Rivela quando un gruppo mostra un punteggio sia prima sia dopo lo spostamento: la differenza è il
- * punteggio di chi si è spostato. La partenza lo mostra prima e dopo se ha almeno la soglia anche senza di loro
- * (risposte − moved ≥ soglia); l'arrivo se ha già la soglia adesso. Non rivela: nessuno che abbia risposto (moved = 0),
- * almeno la soglia insieme (la differenza è una media di almeno la soglia di persone), la partenza che scende sotto la
- * soglia, l'arrivo sotto la soglia prima, anche se dopo la raggiunge.
+ * (Decisione del titolare: «si blocca quando rivela») La forma corta del controllo unico (`regroupingReveals`) per chi
+ * sposta persone da un gruppo `from` a un gruppo `to` senza cambiare altro: il menu di «Cambia area» la usa per non
+ * ricontare tutto a ogni scelta (i test la confrontano con il controllo unico, persona per persona e scelta per scelta).
+ * Rivela quando la partenza si vede prima e dopo (risposte − moved ≥ soglia) o l'arrivo ha già la soglia; null
+ * («Trasversale», «Da abbinare», un team che non si vede) non si vede mai. Le scritture passano sempre dal controllo unico.
  */
 export function moveRevealsScore(i: { moved: number; from: string | null; to: string | null; counts: ReadonlyMap<string, number>; threshold: number }): boolean {
   if (i.moved <= 0 || i.moved >= i.threshold || i.from === i.to) return false;
@@ -498,47 +503,59 @@ export function respondentMoveCheck(i: {
 }): { ok: true } | { ok: false; reason: "missing" | "reveals" } {
   const person = i.people.find((p) => p.id === i.respondentId);
   if (!person) return { ok: false, reason: "missing" };
-  const reveals = moveRevealsScore({
-    moved: person.answered ? 1 : 0,
-    from: readingGroup(person.unit, i.config),
-    to: readingGroup(i.toUnit, i.config),
-    counts: answeredByGroup(i.people, i.config),
-    threshold: i.threshold,
-  });
-  return reveals ? { ok: false, reason: "reveals" } : { ok: true };
+  // Il controllo unico; per una persona sola è la regola di `moveRevealsScore` (la sua partenza o il suo arrivo che si
+  // vedono prima e dopo), che il menu usa per fare prima.
+  const check = regroupingReveals({ people: i.people, unitAfter: (p) => (p.id === person.id ? i.toUnit : p.unit), before: i.config, after: i.config, threshold: i.threshold });
+  return check.ok ? { ok: true } : { ok: false, reason: "reveals" };
 }
 
 /**
- * Un gruppo spostato insieme (abbinare un'area libera a un'area, eliminare un'area verso un'altra, rinominare con le aree
- * spente): le persone con l'area `fromKey` (normalizzata) prendono `toName`. Le partenze si leggono con le aree di adesso
- * (`before`), l'arrivo con quelle dopo il cambio (`after`): una rinomina con le aree accese resta la stessa area e non
- * sposta nessuno. La stessa regola, con moved = le persone che hanno risposto e cambiano gruppo.
+ * (Decisione del titolare: si blocca quando rivela) Il controllo unico di ogni scrittura che può cambiare come si
+ * raggruppano, nella lettura per area, le persone che hanno già risposto: «Cambia area», rinominare, accendere o
+ * spegnere, abbinare, eliminare, aggiungere o copiare aree, «Fanne una nuova area», «Trasversale». Con le risposte di
+ * adesso e la soglia k, i gruppi della lettura prima e dopo sono insiemi di persone; un gruppo si vede quando è un gruppo
+ * della lettura («Trasversale», «Da abbinare» e un team che non si vede mai) con almeno k risposte. Si rifiuta quando un
+ * gruppo che si vede prima e uno che si vede dopo, qualunque (chi guarda può confrontare «Sales» prima con «Vendite»
+ * dopo), differiscono per almeno una e al massimo k − 1 persone: la differenza è il loro punteggio. Insiemi uguali vanno;
+ * con k ≤ 1 niente si rifiuta. Restituisce la differenza più piccola che rivela (quante persone).
  */
-export function groupMoveCheck(i: {
+export function regroupingReveals(i: {
   people: readonly MovePerson[];
-  fromKey: string;
-  toName: string;
+  unitAfter: (person: MovePerson) => string | null;
   before: ReadinessAreasConfig;
   after: ReadinessAreasConfig;
   threshold: number;
-}): { ok: true } | { ok: false; reason: "reveals"; people: number } {
-  const to = readingGroup(i.toName, i.after);
-  const leaving = new Map<string | null, number>();
-  let moved = 0;
+}): { ok: true } | { ok: false; people: number } {
+  const k = i.threshold;
+  if (k <= 1) return { ok: true };
+  const sizeBefore = new Map<string, number>();
+  const sizeAfter = new Map<string, number>();
+  const shared = new Map<string, Map<string, number>>();
   for (const person of i.people) {
-    if (!person.answered || !i.fromKey || normalizeAreaName(person.unit) !== i.fromKey) continue;
-    const from = readingGroup(person.unit, i.before);
-    if (from === to) continue;
-    moved++;
-    leaving.set(from, (leaving.get(from) ?? 0) + 1);
+    if (!person.answered) continue;
+    const a = readingGroup(person.unit, i.before);
+    const b = readingGroup(i.unitAfter(person), i.after);
+    if (a !== null) sizeBefore.set(a, (sizeBefore.get(a) ?? 0) + 1);
+    if (b !== null) sizeAfter.set(b, (sizeAfter.get(b) ?? 0) + 1);
+    if (a !== null && b !== null) {
+      const row = shared.get(a) ?? new Map<string, number>();
+      row.set(b, (row.get(b) ?? 0) + 1);
+      shared.set(a, row);
+    }
   }
-  const counts = answeredByGroup(i.people, i.before);
-  // Ogni gruppo di partenza perde i suoi (con le aree spente più team, uno per grafia); l'arrivo li riceve tutti.
-  const reveals =
-    moved > 0 &&
-    moved < i.threshold &&
-    ([...leaving].some(([from, n]) => from !== null && (counts.get(from) ?? 0) - n >= i.threshold) || (to !== null && (counts.get(to) ?? 0) >= i.threshold));
-  return reveals ? { ok: false, reason: "reveals", people: moved } : { ok: true };
+  // Due gruppi senza nessuno in comune differiscono per almeno 2k persone: contano solo le coppie che ne condividono.
+  let smallest = Infinity;
+  for (const [a, row] of shared) {
+    const sizeA = sizeBefore.get(a) ?? 0;
+    if (sizeA < k) continue;
+    for (const [b, both] of row) {
+      const sizeB = sizeAfter.get(b) ?? 0;
+      if (sizeB < k) continue;
+      const delta = sizeA + sizeB - 2 * both;
+      if (delta >= 1 && delta <= k - 1) smallest = Math.min(smallest, delta);
+    }
+  }
+  return smallest === Infinity ? { ok: true } : { ok: false, people: smallest };
 }
 
 /**

@@ -7,9 +7,8 @@ import {
   areasActive,
   areasConfigOf,
   areasConfigValue,
-  groupMoveCheck,
   openStartArea,
-  respondentMoveCheck,
+  regroupingReveals,
   type AreaPerson,
   type AreaPlan,
   type MovePerson,
@@ -60,80 +59,87 @@ export async function readAreas(assessmentId: string): Promise<AreasSnapshot | n
   return { workspaceId: String(row.workspace_id), status: String(row.status), raw: row.raw ?? null, config: areasConfigOf(row.scoring_config) };
 }
 
+export type RegroupResult = { ok: true; moved: number } | { ok: false; reason: "changed" } | { ok: false; reason: "reveals"; people: number };
+
+/**
+ * (Decisione del titolare: si blocca quando rivela) La scrittura unica di tutto ciò che può cambiare come si
+ * raggruppano, nella lettura per area, le persone che hanno già risposto: l'elenco (`areas`, solo se è ancora quello
+ * letto) e l'area delle persone (`move`: tutte le grafie di un'area verso un nome, o una persona sola). Prima il
+ * controllo unico (`regroupingReveals`) sullo stato letto (`state`: le risposte, la soglia e le aree di adesso); poi, in
+ * una transazione che tiene ferme la rilevazione e le sue risposte, l'istruzione scrive solo se lo stato è ancora
+ * quello (la sua impronta): una risposta o un cambio arrivati nel frattempo fanno riprovare. Nessuna strada la salta:
+ * l'elenco e le persone si scrivono solo da qui.
+ */
+async function regroup(i: {
+  assessmentId: string;
+  state: MoveState;
+  areas?: { before: AreasSnapshot; after: ReadinessAreasConfig } | null;
+  move?: { fromKey: string; toName: string } | { respondentId: string; unit: string | null } | null;
+}): Promise<RegroupResult> {
+  const move = i.move ?? null;
+  const single = move && "respondentId" in move ? move : null;
+  const group = move && "fromKey" in move ? move : null;
+  const spellings = group ? areaSpellings(i.state.people, group.fromKey) : [];
+  const moving = new Set(spellings);
+  const unitAfter = (person: MovePerson) =>
+    single ? (person.id === single.respondentId ? single.unit : person.unit) : group && person.unit !== null && moving.has(person.unit) ? group.toName : person.unit;
+  const check = regroupingReveals({ people: i.state.people, unitAfter, before: i.state.config, after: i.areas?.after ?? i.state.config, threshold: i.state.threshold });
+  if (!check.ok) return { ok: false, reason: "reveals", people: check.people };
+  if (!UUID.test(i.assessmentId) || (single && !UUID.test(single.respondentId))) return { ok: false, reason: "changed" };
+  await ensureDbSchema();
+  const NIL = "00000000-0000-0000-0000-000000000000";
+  const before = JSON.stringify(i.areas?.before.raw ?? null);
+  const after = JSON.stringify(i.areas ? areasConfigValue(i.areas.after) : null);
+  const statement = db.execute(sql`WITH guard AS (
+  SELECT a.id FROM ai_readiness_assessments a
+  WHERE a.id = ${i.assessmentId}::uuid AND ${moveFingerprint(i.assessmentId)} = ${i.state.fingerprint}
+    AND (${!i.areas} OR coalesce(a.scoring_config -> 'areas', 'null'::jsonb) = ${before}::jsonb)
+), cfg AS (
+  UPDATE ai_readiness_assessments t
+  SET scoring_config = jsonb_set(coalesce(t.scoring_config, '{}'::jsonb), '{areas}', ${after}::jsonb, true), updated_at = (now() AT TIME ZONE 'UTC')
+  FROM guard WHERE t.id = guard.id AND ${Boolean(i.areas)}
+  RETURNING t.id
+), moved AS (
+  UPDATE ai_readiness_respondents r
+  SET organization_unit = CASE WHEN r.id = ${single?.respondentId ?? NIL}::uuid THEN ${single?.unit ?? null}::text ELSE ${group?.toName ?? null}::text END,
+      updated_at = (now() AT TIME ZONE 'UTC')
+  FROM guard
+  WHERE r.assessment_id = guard.id AND r.invite_status <> ${ERASED}
+    AND (r.id = ${single?.respondentId ?? NIL}::uuid OR r.organization_unit IN (SELECT jsonb_array_elements_text(${JSON.stringify(spellings)}::jsonb)))
+  RETURNING r.id
+)
+SELECT (SELECT count(*) FROM guard)::int AS updated, (SELECT count(*) FROM cfg)::int AS configured, (SELECT count(*) FROM moved)::int AS moved`);
+  const results = await db.batch([
+    db.execute(sql`SELECT set_config('lock_timeout', '5s', true)`),
+    db.execute(sql`SELECT id FROM ai_readiness_assessments WHERE id = ${i.assessmentId}::uuid FOR UPDATE`),
+    db.execute(sql`SELECT id FROM ai_readiness_responses WHERE assessment_id = ${i.assessmentId}::uuid ORDER BY id FOR UPDATE`),
+    statement,
+  ]);
+  const row = (((results[3] as { rows?: unknown[] }).rows ?? [])[0] ?? {}) as Record<string, unknown>;
+  if (Number(row.updated ?? 0) !== 1 || (single && Number(row.moved ?? 0) !== 1)) return { ok: false, reason: "changed" };
+  return { ok: true, moved: Number(row.moved ?? 0) };
+}
+
 /**
  * Scrive l'elenco nuovo, solo se quello salvato è ancora `before.raw`; con `move`, nella stessa istruzione, porta a
- * `toName` le persone con una delle grafie `spellings` (quelle che il confronto dell'app ha trovato: `areaSpellings`).
- * Il database confronta solo testi uguali, mai maiuscole e minuscole a modo suo. Con `fingerprint` (uno spostamento di
- * persone deciso sulle risposte di adesso) la scrittura passa in una transazione che prima tiene ferme la rilevazione e
- * le sue risposte, poi ricontrolla l'impronta (`moveFingerprint`). `ok: false`: qualcosa è cambiato, niente scritto.
+ * `toName` le persone con le grafie che la lettura mette nell'area `fromKey` (`areaSpellings`: il database confronta
+ * solo testi uguali). Passa dal controllo unico e dalla scrittura unica (`regroup`). `ok: false`: è cambiato qualcosa,
+ * o lo spostamento renderebbe riconoscibile un punteggio; niente scritto.
  */
 export async function writeAreas(i: {
   assessmentId: string;
   before: AreasSnapshot;
   after: ReadinessAreasConfig;
-  move?: { spellings: readonly string[]; toName: string } | null;
-  fingerprint?: string | null;
-}): Promise<{ ok: true; moved: number } | { ok: false }> {
-  const before = JSON.stringify(i.before.raw ?? null);
-  const after = JSON.stringify(areasConfigValue(i.after));
-  const move = i.move ?? null;
-  const spellings = JSON.stringify(move ? [...move.spellings] : []);
-  const guard = i.fingerprint ? sql` AND ${moveFingerprint(i.assessmentId)} = ${i.fingerprint}` : sql``;
-  const statement = db.execute(sql`WITH cfg AS (
-  UPDATE ai_readiness_assessments
-  SET scoring_config = jsonb_set(coalesce(scoring_config, '{}'::jsonb), '{areas}', ${after}::jsonb, true), updated_at = (now() AT TIME ZONE 'UTC')
-  WHERE id = ${i.assessmentId}::uuid AND coalesce(scoring_config -> 'areas', 'null'::jsonb) = ${before}::jsonb${guard}
-  RETURNING id
-), moved AS (
-  UPDATE ai_readiness_respondents r SET organization_unit = ${move?.toName ?? null}, updated_at = (now() AT TIME ZONE 'UTC')
-  FROM cfg
-  WHERE r.assessment_id = cfg.id AND r.invite_status <> ${ERASED}
-    AND r.organization_unit IN (SELECT jsonb_array_elements_text(${spellings}::jsonb))
-  RETURNING r.id
-)
-SELECT (SELECT count(*) FROM cfg)::int AS updated, (SELECT count(*) FROM moved)::int AS moved`);
-  const result = i.fingerprint ? (await db.batch([...lockAnswers(i.assessmentId), statement]))[3] : await statement;
-  const row = ((result as { rows?: unknown[] }).rows ?? [])[0] as Record<string, unknown> | undefined;
-  if (Number(row?.updated ?? 0) !== 1) return { ok: false };
-  return { ok: true, moved: Number(row?.moved ?? 0) };
-}
-
-/** Le tre istruzioni che aprono una scrittura decisa sulle risposte: un limite all'attesa, la rilevazione, le risposte. */
-function lockAnswers(assessmentId: string) {
-  return [
-    db.execute(sql`SELECT set_config('lock_timeout', '5s', true)`),
-    db.execute(sql`SELECT id FROM ai_readiness_assessments WHERE id = ${assessmentId}::uuid FOR UPDATE`),
-    db.execute(sql`SELECT id FROM ai_readiness_responses WHERE assessment_id = ${assessmentId}::uuid ORDER BY id FOR UPDATE`),
-  ] as const;
-}
-
-/**
- * Scrive un cambio deciso dalle regole (`plan…` di `areas.ts`): l'elenco e, se il cambio sposta persone, quelle con le
- * grafie che la lettura mette nell'area di partenza. (Decisione del titolare: si blocca quando rivela) Uno spostamento
- * di persone che hanno già risposto passa dalla regola dei gruppi (`groupMoveCheck`) con le risposte e la soglia di
- * adesso, ricontrollate nella scrittura. Lo usano le azioni e i test.
- */
-export async function applyAreaPlan(i: {
-  assessmentId: string;
-  before: AreasSnapshot;
-  plan: Extract<AreaPlan, { ok: true }>;
-}): Promise<{ ok: true; moved: number } | { ok: false; reason: "changed" } | { ok: false; reason: "reveals"; people: number }> {
-  if (!i.plan.move) {
-    const written = await writeAreas({ assessmentId: i.assessmentId, before: i.before, after: i.plan.after, move: null });
-    return written.ok ? written : { ok: false, reason: "changed" };
-  }
+  move?: { fromKey: string; toName: string } | null;
+}): Promise<RegroupResult> {
   const state = await readMoveState(i.assessmentId);
   if (!state) return { ok: false, reason: "changed" };
-  const check = groupMoveCheck({ people: state.people, fromKey: i.plan.move.fromKey, toName: i.plan.move.toName, before: state.config, after: i.plan.after, threshold: state.threshold });
-  if (!check.ok) return check;
-  const written = await writeAreas({
-    assessmentId: i.assessmentId,
-    before: i.before,
-    after: i.plan.after,
-    move: { spellings: areaSpellings(state.people, i.plan.move.fromKey), toName: i.plan.move.toName },
-    fingerprint: state.fingerprint,
-  });
-  return written.ok ? written : { ok: false, reason: "changed" };
+  return regroup({ assessmentId: i.assessmentId, state, areas: { before: i.before, after: i.after }, move: i.move ?? null });
+}
+
+/** Scrive un cambio deciso dalle regole (`plan…` di `areas.ts`): l'elenco e, se serve, le persone. Lo usano le azioni e i test. */
+export async function applyAreaPlan(i: { assessmentId: string; before: AreasSnapshot; plan: Extract<AreaPlan, { ok: true }> }): Promise<RegroupResult> {
+  return writeAreas({ assessmentId: i.assessmentId, before: i.before, after: i.plan.after, move: i.plan.move });
 }
 
 /**
@@ -178,28 +184,20 @@ FROM ai_readiness_assessments a WHERE a.id = ${assessmentId}::uuid`);
 }
 
 /**
- * Scrive l'area nuova solo se lo stato è ancora quello della decisione, in una transazione: prima la rilevazione e le sue
- * risposte restano ferme (`FOR UPDATE`: un questionario inviato adesso, nuovo o da una bozza, aspetta la fine), poi
- * l'istruzione ricontrolla l'impronta con i dati di quell'istante. false: qualcosa è cambiato, niente scritto.
+ * Scrive l'area nuova di una persona solo se lo stato è ancora quello della decisione (`fingerprint`): passa dal
+ * controllo unico e dalla scrittura unica (`regroup`). false: qualcosa è cambiato, o renderebbe riconoscibile un
+ * punteggio; niente scritto.
  */
 export async function writeRespondentMove(i: { assessmentId: string; respondentId: string; unit: string | null; fingerprint: string }): Promise<boolean> {
-  if (!UUID.test(i.assessmentId) || !UUID.test(i.respondentId)) return false;
-  await ensureDbSchema();
-  const results = await db.batch([
-    ...lockAnswers(i.assessmentId),
-    db.execute(sql`UPDATE ai_readiness_respondents SET organization_unit = ${i.unit}, updated_at = (now() AT TIME ZONE 'UTC')
-WHERE id = ${i.respondentId}::uuid AND assessment_id = ${i.assessmentId}::uuid AND invite_status <> ${ERASED}
-  AND ${moveFingerprint(i.assessmentId)} = ${i.fingerprint}
-RETURNING id`),
-  ]);
-  const moved = (results[3] as { rows?: unknown[] } | undefined)?.rows;
-  return Array.isArray(moved) && moved.length === 1;
+  const state = await readMoveState(i.assessmentId);
+  if (!state || state.fingerprint !== i.fingerprint) return false;
+  return (await regroup({ assessmentId: i.assessmentId, state, move: { respondentId: i.respondentId, unit: i.unit } })).ok;
 }
 
 /**
  * RF-5 con la decisione del titolare: l'area di un invito già creato, dalla riga in «Raccolta». Prima della risposta va
- * sempre; dopo, si blocca quando renderebbe riconoscibile un punteggio (`respondentMoveCheck`), con le risposte e la
- * soglia di adesso, ricontrollate nella scrittura (`writeRespondentMove`). null come area: nessuna area.
+ * sempre; dopo, si blocca quando renderebbe riconoscibile un punteggio, con le risposte e la soglia di adesso,
+ * ricontrollate nella scrittura (`regroup`). null come area: nessuna area.
  */
 export async function moveRespondentArea(i: {
   assessmentId: string;
@@ -207,10 +205,9 @@ export async function moveRespondentArea(i: {
   unit: string | null;
 }): Promise<{ ok: true } | { ok: false; reason: "missing" | "reveals" | "changed" }> {
   const state = await readMoveState(i.assessmentId);
-  if (!state) return { ok: false, reason: "missing" };
-  const check = respondentMoveCheck({ people: state.people, respondentId: i.respondentId, toUnit: i.unit, config: state.config, threshold: state.threshold });
-  if (!check.ok) return check;
-  return (await writeRespondentMove({ ...i, fingerprint: state.fingerprint })) ? { ok: true } : { ok: false, reason: "changed" };
+  if (!state || !state.people.some((p) => p.id === i.respondentId)) return { ok: false, reason: "missing" };
+  const written = await regroup({ assessmentId: i.assessmentId, state, move: { respondentId: i.respondentId, unit: i.unit } });
+  return written.ok ? { ok: true } : { ok: false, reason: written.reason };
 }
 
 /** D4: le altre rilevazioni dello stesso workspace che hanno un elenco, da cui copiare. */
