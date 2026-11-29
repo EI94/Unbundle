@@ -940,3 +940,26 @@ Ognuno le spegne da sé: «Il tuo account» › «Notifiche via email» › «Av
    ```
 
 **Dopo il deploy, a mano:** `doctor` con `migrazione0044: true`; in un workspace con l'ok del cliente sui sub-responsabili, «Il tuo account» di chi gestisce il workspace mostra «Avvisami per email sull'AI Readiness», quello di un Contributore no; una risposta a una rilevazione di prova mette una riga in coda per chi gestisce, e il prossimo giro del cron la manda.
+
+### 10.28 Rilascio 8.3a: «Esercizio» (0046)
+
+Specifica: `docs/rilascio-8/RILASCIO-8.3-SPEC.md` (§4.2, §5); il contratto con il modello dell'Agent Factory: `docs/rilascio-8/RILASCIO-8.3a-CONTRATTO.md`. La 0045 e `ENSURE_VERSION` 39 sono di un altro rilascio, che esce prima (§10.27): la 8.3a prende la 0046 e il 40.
+
+**Migrazione 0046 (la applica l'app, al primo avvio dopo il deploy):**
+
+1. `ENSURE_VERSION` 40. Al primo avvio a freddo il self-heal trova falsa la sonda della 0046 e applica gli stessi statement di `drizzle/0046_esercizio.sql` (`ESERCIZIO_DDL`), in una transazione con l'advisory lock del file e `lock_timeout` 3s: si ferma se mancano la 0030 o la 0024; poi le sette tabelle nuove con le loro chiavi esterne (`use_case_agent_keys`, `use_case_agent_state`, `use_case_agent_settings`, `use_case_agent_runs`, `use_case_agent_events`, `use_case_alerts`, `use_case_judgments`) e i loro indici; poi le quattro colonne della ricetta in `use_case_projects`, con il loro vincolo cercato per nome; per ultimo, sotto il lock della 0025, gli otto tipi nuovi della campanella (`allarme`, `agente_fermo`, `agente_acceso`, `gradino_pronto`, `gradino_chiesto`, `gradino_nuovo`, `gradino_modifica`, `prova_finita`). Non scrive dati, non cambia colonne, non restringe niente; il DDL uc (0018) non cambia.
+2. Il self-heal della 0046 non parte da un'anteprima (`VERCEL_ENV=preview`): le anteprime usano il database di produzione.
+3. Subito dopo il deploy: aprire una pagina, poi `use-case-admin doctor` deve dire `migrazione0046: true` (oppure, in sola lettura, `SELECT <ESERCIZIO_PROBE_SQL>` da `src/lib/db/use-case-hub-esercizio-ddl.ts` dà `true`).
+4. Se la sonda resta `false` (nel log «0046 self-heal failed…»): `/api/agente/*` e `/api/ci/impostazioni` rispondono 503, «Esercizio» dice «Non ancora disponibile»; il resto dell'app funziona e il self-heal riprova al massimo ogni 5 minuti. Solo allora, a mano: `psql --no-psqlrc --single-transaction --set=ON_ERROR_STOP=1 -f drizzle/0046_esercizio.sql`. Mai drizzle-kit, mai `db:push`.
+5. Prima del deploy: un restore point su Neon (la 0046 è additiva).
+
+**Ritorno indietro:**
+
+1. Prima di premere il Promote (e di nuovo subito dopo), il codice di prima non conosce gli otto tipi nuovi della campanella:
+
+   ```sql
+   DELETE FROM use_case_notifications WHERE kind IN ('allarme', 'agente_fermo', 'agente_acceso', 'gradino_pronto', 'gradino_chiesto', 'gradino_nuovo', 'gradino_modifica', 'prova_finita');
+   ```
+
+2. Promote del deploy di prima, un passo su Vercel. Le tabelle e le colonne restano: il codice di prima non le legge. Le e-mail in coda con i modelli nuovi il codice di prima le annulla da sé («modello_non_previsto»).
+3. Gli agenti ricevono 404 dallo stato e scendono al gradino di riserva di `agent.yaml`: è la direzione prudente. Se Unbundle non risponde affatto, la via d'uscita senza Unbundle è `AGENT_FACTORY_SPENTO=1` nelle variabili del progetto Vercel del caso e un deploy nuovo, oppure l'URL dell'interruttore.
