@@ -372,6 +372,26 @@ test("§2.2 punto 7: «Aggiungi» un caso in più a «Solo questo use case», co
   assert.equal(notice.n, 0, "`team_aggiunto` mai a chi entra con un invito, né per un caso in più");
 });
 
+test("«Aggiungi»: la scrittura rilegge responsabile, dossier aperto e repository suo (uc_require), anche senza i controlli di prima", opts, async () => {
+  const { runUcBatch } = await import("../../db/uc-executor.ts");
+  // Le istruzioni da sole, come se i controlli fossero passati un attimo prima e poi le cose fossero cambiate.
+  const write = (useCaseIds: string[], by: Person = "lead") => runUcBatch(exec, builders.addCaseOnlyGrantStatements({ workspaceId: ids.wsA, userId: ids.x1, useCaseIds, actorUserId: ids[by] }));
+  for (const [label, useCaseIds, by] of [
+    ["non responsabile", [ids.ucA3], "lead"],
+    ["repository con altri casi", [ids.ucA4], "lead"],
+    ["senza dossier", [ids.ucA6], "lead"],
+    ["dossier chiuso", [ids.ucA7], "lead"],
+    ["uno buono e uno no", [ids.ucA1, ids.ucA3], "lead"],
+    ["chi agisce non è responsabile", [ids.ucA1], "lead2"],
+  ] as const) {
+    const run = await write([...useCaseIds], by);
+    assert.deepEqual([run.ok, !run.ok && run.code], [false, "condizioni_cambiate"], label);
+  }
+  assert.deepEqual(await grants("x1"), [ids.ucA1, ids.ucA2].sort(), "niente scritto");
+  // Un caso che ha già, con chi ne è responsabile: le condizioni valgono e non cambia niente.
+  assert.equal((await write([ids.ucA1])).ok, true);
+});
+
 test("le righe di «Chi costruisce»: «da fuori · solo …», «da aggiungere al team di …», «… è chiuso», senza concessioni", opts, async () => {
   const rows = await team.listBuilders(exec, ids.wsA, [LS]);
   const of = (person: Person) => rows.find((r) => r.userId === ids[person])?.caseOnly ?? null;

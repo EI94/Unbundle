@@ -752,14 +752,39 @@ export async function caseOnlyMemberIds(executor: UcExecutor, workspaceId: strin
 export function addCaseOnlyGrantStatements(i: { workspaceId: string; userId: string; useCaseIds: readonly string[]; actorUserId: string }): UcStatement[] {
   const ws = cast(i.workspaceId, "uuid");
   const user = cast(i.userId, "uuid");
+  const ids = cast([...i.useCaseIds], "uuid[]");
   return [
     grantLockSql(i.workspaceId, i.userId),
     toStatement(ucSql`SELECT uc_require(${caseOnlyMemberSql(ws, user)}, 'non_collaboratore') AS ok`),
+    // (8.0d-2, revisione) Le condizioni dei controlli, rilette nella scrittura come per l'invito: ogni caso scelto ha il
+    // dossier aperto di cui chi agisce è responsabile, e nessun suo repository ha altri casi (D4). Se no, niente.
+    toStatement(ucSql`SELECT uc_require(NOT EXISTS (SELECT 1 FROM unnest(${ids}) AS xb_a(id)
+  WHERE NOT (${caseOnlyLeadOfOpenCaseSql(ws, raw("xb_a.id"), cast(i.actorUserId, "uuid"))} AND ${caseOnlySharedRepoSql(raw("xb_a.id"))} IS NULL)), 'condizioni_cambiate') AS ok`),
     toStatement(ucSql`INSERT INTO use_case_external_builders (workspace_id, user_id, use_case_id, added_by_user_id)
 SELECT ${ws}, ${user}, u.id, ${cast(i.actorUserId, "uuid")} FROM use_cases u WHERE u.workspace_id = ${ws} AND u.id = ANY (${cast([...i.useCaseIds], "uuid[]")})
 ON CONFLICT DO NOTHING
 RETURNING use_case_id`),
   ];
+}
+
+/**
+ * (8.0d-2) Lo use case `useCase` ha un dossier aperto nel workspace (creato per intero, non chiuso) di cui `actor` è
+ * responsabile (`ls_lead` salvato): chi invita «Solo questo use case», o gli dà un caso in più.
+ */
+export function caseOnlyLeadOfOpenCaseSql(workspace: SqlFragment, useCase: SqlFragment, actor: SqlFragment): SqlFragment {
+  return ucSql`EXISTS (SELECT 1 FROM uc_cases xb_oc JOIN use_cases xb_ou ON xb_ou.id = xb_oc.portfolio_use_case_id AND xb_ou.workspace_id = xb_oc.workspace_id
+    WHERE xb_ou.id = ${useCase} AND xb_oc.workspace_id = ${workspace} AND xb_oc.setup_completed_at IS NOT NULL AND xb_oc.status <> 'chiuso'
+      AND EXISTS (SELECT 1 FROM uc_case_members xb_ol WHERE xb_ol.case_id = xb_oc.id AND xb_ol.user_id = ${actor} AND xb_ol.role = 'ls_lead'))`;
+}
+
+/**
+ * (8.0d-2, D4) Il primo repository dello use case `useCase` che ha anche un altro caso, o NULL. Su GitHub le cartelle non si
+ * chiudono: chi costruisce «Solo questo use case» vedrebbe gli altri casi.
+ */
+export function caseOnlySharedRepoSql(useCase: SqlFragment): SqlFragment {
+  return ucSql`(SELECT xb_sr.repo FROM use_case_repos xb_sr WHERE xb_sr.use_case_id = ${useCase}
+    AND EXISTS (SELECT 1 FROM use_case_repos xb_so WHERE lower(xb_so.repo) = lower(xb_sr.repo) AND xb_so.use_case_id <> ${useCase})
+    ORDER BY xb_sr.repo LIMIT 1)`;
 }
 
 /**

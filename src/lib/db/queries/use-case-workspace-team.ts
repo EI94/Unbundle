@@ -523,7 +523,11 @@ async function addCaseOnlyCases(
   if (fresh.length && i.consent !== true) return fail("spunta_mancante", caseOnlyRefusalText("spunta_mancante"));
   if (fresh.length) {
     const written = await runUcBatch(executor, addCaseOnlyGrantStatements({ workspaceId: i.workspaceId, userId: i.userId, useCaseIds: fresh, actorUserId: i.actorUserId }));
-    if (!written.ok) return written.code === "non_collaboratore" ? fail("non_collaboratore", EXTERNAL_REFUSAL_MESSAGE.non_collaboratore) : fail(written.code, written.message);
+    if (!written.ok) {
+      if (written.code === "non_collaboratore") return fail("non_collaboratore", EXTERNAL_REFUSAL_MESSAGE.non_collaboratore);
+      if (written.code === "condizioni_cambiate") return fail("condizioni_cambiate", caseOnlyRefusalText("condizioni_cambiate"));
+      return fail(written.code, written.message);
+    }
   }
   const where: BuilderWhere = { all: false, useCaseIds: [...new Set([...have, ...fresh])] };
   const out: ExternalApplyResult = {

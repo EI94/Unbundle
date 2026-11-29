@@ -34,7 +34,7 @@ import { cast, raw, requireRows, toStatement, ucSql, type SqlFragment, type UcSt
 import { fail, ok, type Result } from "../../uc/types.ts";
 import { createInviteToken, hashInviteToken, normalizeInviteEmail, WORKSPACE_INVITE_EXPIRES_IN_DAYS } from "../../workspace-invite-token.ts";
 import { EXTERNAL_BUILDERS_PROBE_SQL } from "../use-case-hub-builders-ddl.ts";
-import { caseGrantSql } from "./use-case-builders.ts";
+import { caseGrantSql, caseOnlyLeadOfOpenCaseSql, caseOnlySharedRepoSql } from "./use-case-builders.ts";
 import { CASE_ONLY_PROBE_SQL } from "../use-case-hub-case-only-ddl.ts";
 import { runUcBatch, type UcExecutor } from "../uc-executor.ts";
 
@@ -153,15 +153,8 @@ ORDER BY u.id, c.created_at`),
     .sort((a, b) => a.code.localeCompare(b.code, "it") || a.title.localeCompare(b.title, "it"));
 }
 
-/**
- * Il primo repository dello use case `useCase` che ha anche un altro caso (D4), o NULL. Su GitHub le cartelle non si
- * chiudono: chi costruisce «Solo questo use case» vedrebbe gli altri casi.
- */
-function sharedRepoSql(useCase: SqlFragment): SqlFragment {
-  return ucSql`(SELECT r.repo FROM use_case_repos r WHERE r.use_case_id = ${useCase}
-    AND EXISTS (SELECT 1 FROM use_case_repos o WHERE lower(o.repo) = lower(r.repo) AND o.use_case_id <> ${useCase})
-    ORDER BY r.repo LIMIT 1)`;
-}
+/** Il repository condiviso dello use case (D4), lo stesso frammento di «Aggiungi» (`caseOnlySharedRepoSql`). */
+const sharedRepoSql = caseOnlySharedRepoSql;
 
 // ─── L'e-mail ────────────────────────────────────────────────────────
 
@@ -244,9 +237,7 @@ function stillValidSql(i: { workspaceId: string; actorUserId: string; email: str
   const email = cast(i.email, "text");
   return ucSql`SELECT w.id, w.organization_id FROM workspaces w
 WHERE w.id = ${ws}
-  AND EXISTS (SELECT 1 FROM uc_cases c JOIN use_cases u ON u.id = c.portfolio_use_case_id AND u.workspace_id = c.workspace_id
-    WHERE u.id = ${uc} AND c.workspace_id = ${ws} AND c.setup_completed_at IS NOT NULL AND c.status <> 'chiuso'
-      AND EXISTS (SELECT 1 FROM uc_case_members l WHERE l.case_id = c.id AND l.user_id = ${cast(i.actorUserId, "uuid")} AND l.role = 'ls_lead'))
+  AND ${caseOnlyLeadOfOpenCaseSql(ws, uc, cast(i.actorUserId, "uuid"))}
   AND ${sharedRepoSql(uc)} IS NULL
   AND NOT EXISTS (SELECT 1 FROM memberships m JOIN users p ON p.id = m.user_id WHERE m.organization_id = w.organization_id AND lower(btrim(p.email)) = ${email})
   AND NOT EXISTS (SELECT 1 FROM workspace_memberships wm JOIN users p ON p.id = wm.user_id
