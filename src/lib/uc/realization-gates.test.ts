@@ -21,7 +21,6 @@ const C10_FILES = [
   "src/components/uc/realization/realization-summary.tsx",
   "src/components/workspace/claude-mcp-card.tsx",
   "src/lib/actions/uc-realization.ts",
-  "src/lib/actions/uc-notifications.ts",
   "src/lib/db/queries/uc-nav.ts",
   "src/lib/db/queries/uc-realization.ts",
   "src/lib/db/queries/uc-templates.ts",
@@ -43,12 +42,9 @@ test("the fallback list and the start page are 404 for a workspace outside UC_WO
   }
 });
 
-test("the start action and the bell actions check the switch of their workspace", () => {
+test("the start action and the bell's dispatch check the switch of their workspace", () => {
   const start = source("src/lib/actions/uc-realization.ts");
   assert.match(start, /const \{ session, access \} = await requireWorkspaceAccess\(workspaceId\);\s+const available = await ucSectionAvailable\(workspaceId\);/);
-  const bell = source("src/lib/actions/uc-notifications.ts");
-  assert.match(bell, /if \(!isUcEnabledFor\(workspaceId\)\) return ucFailure\("disattivata"/);
-  assert.doesNotMatch(bell, /isUcEnabled\(\)/);
   const dispatch = source("src/lib/db/queries/uc-notifications-dispatch.ts");
   assert.match(dispatch, /if \(options\.workspaceId !== undefined && !isUcWorkspaceEnabled\(options\.workspaceId, rollout\)\) return \[\];/);
   assert.match(dispatch, /cronWorkspaceFilter\(ucCronWorkspaceScope\(rollout\)\)/);

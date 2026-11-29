@@ -23,7 +23,6 @@ import {
   ensureAiReadinessSystemTemplate,
   getAssessmentBundleById,
   getRespondentByInviteTokenHash,
-  getRespondentPrivacyBundleByTokenHash,
   getUseCaseSubmissionById,
   getAssessmentByOpenLinkTokenHash,
   markRespondentStarted,
@@ -39,13 +38,11 @@ import {
   listRespondentsByAssessment,
   listUseCaseSubmissionsByAssessment,
   listUseCaseSubmissionsByRespondent,
-  anonymizeAiReadinessRespondentByTokenHash,
   recomputeAiReadinessScores,
   updateAiReadinessInsightValidation,
   updateAiReadinessUseCaseSubmission,
   updateAiReadinessAssessment,
   upsertAiReadinessResponse,
-  withdrawAiReadinessBenchmarkConsentByTokenHash,
 } from "@/lib/db/queries/ai-readiness";
 import { deleteReadinessBell, notifyReadinessResponse } from "@/lib/db/queries/ai-readiness-notify";
 import { expectedRespondentsOf, trackLabel } from "@/lib/ai-readiness/dashboard-view";
@@ -1472,62 +1469,5 @@ export async function promoteAiReadinessUseCaseToPortfolioAction(
     message: "Aggiunto agli use case.",
     fieldErrors: {},
     data: { useCaseId: created.id },
-  };
-}
-
-export async function withdrawAiReadinessBenchmarkConsentAction(
-  token: string,
-  _prev: AiReadinessActionState,
-  _formData: FormData
-): Promise<AiReadinessActionState> {
-  void _prev;
-  void _formData;
-  const tokenHash = hashInviteToken(token);
-  const bundle = await getRespondentPrivacyBundleByTokenHash(tokenHash);
-  if (!bundle) return errorState("Link privacy non valido.");
-  await withdrawAiReadinessBenchmarkConsentByTokenHash(tokenHash);
-  await createAiReadinessAuditEvent({
-    organizationId: bundle.respondent.organizationId,
-    workspaceId: bundle.respondent.workspaceId,
-    assessmentId: bundle.respondent.assessmentId,
-    respondentId: bundle.respondent.id,
-    eventType: "benchmark_consent_withdrawn",
-    eventPayload: { source: "respondent_privacy_page" },
-  });
-  return {
-    ok: true,
-    message: "Consenso benchmark revocato. Gli insight futuri useranno solo dati aggregati consentiti.",
-    fieldErrors: {},
-  };
-}
-
-export async function anonymizeAiReadinessRespondentAction(
-  token: string,
-  _prev: AiReadinessActionState,
-  formData: FormData
-): Promise<AiReadinessActionState> {
-  void _prev;
-  const confirmation = formString(formData, "confirmation").toUpperCase();
-  if (confirmation !== "ANONIMIZZA") {
-    return errorState("Scrivi ANONIMIZZA per confermare.", {
-      confirmation: "Conferma richiesta.",
-    });
-  }
-  const tokenHash = hashInviteToken(token);
-  const bundle = await getRespondentPrivacyBundleByTokenHash(tokenHash);
-  if (!bundle) return errorState("Link privacy non valido.");
-  await anonymizeAiReadinessRespondentByTokenHash(tokenHash);
-  await createAiReadinessAuditEvent({
-    organizationId: bundle.respondent.organizationId,
-    workspaceId: bundle.respondent.workspaceId,
-    assessmentId: bundle.respondent.assessmentId,
-    respondentId: bundle.respondent.id,
-    eventType: "respondent_anonymized",
-    eventPayload: { source: "respondent_privacy_page" },
-  });
-  return {
-    ok: true,
-    message: "Dati respondent anonimizzati. Il vecchio link privacy non sarà più utilizzabile.",
-    fieldErrors: {},
   };
 }

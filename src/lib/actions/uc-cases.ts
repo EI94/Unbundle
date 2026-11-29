@@ -9,7 +9,6 @@ import {
   setCaseSigner,
   signPersonalZoneAccess,
   transitionCase,
-  updateCaseRoi,
 } from "@/lib/db/queries/uc-cases";
 import { removeCaseMemberReleasingTasks } from "@/lib/db/queries/use-case-workspace-team";
 import { updateCaseSettings } from "@/lib/db/queries/uc-people-view";
@@ -114,10 +113,4 @@ export async function setPrivacyApproverContactAction(
   return onCase({ session, access }, workspaceId, caseId, ["ls_lead", "owner_cliente"], (o) =>
     setCaseSigner(o.executor, o.ctx, { ...(input && typeof input === "object" ? input : {}), designation: "privacy" }),
   );
-}
-
-/** Righe di costo e beneficio del ROI in stima. */
-export async function updateRoiAction(workspaceId: string, caseId: string, input: unknown): Promise<UcActionResult<{ version: number }>> {
-  const { session, access } = await requireWorkspaceAccess(workspaceId);
-  return onCase({ session, access }, workspaceId, caseId, ["ls_lead"], (o) => updateCaseRoi(o.executor, o.ctx, input));
 }
