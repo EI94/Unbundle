@@ -560,6 +560,9 @@ Tutti i nuovi confronti con `'esterno_caso'` sono `::text` (prova di guardia).
 | `src/lib/actions/use-case-settings.ts :: saveValuationModelAction` | chiusa: porta senza opzione |
 | `src/lib/actions/use-case-workspace-team.ts :: addBuilderAction` | chiusa: porta senza opzione |
 | `src/lib/actions/use-case-workspace-team.ts :: removeBuilderAction` | chiusa: porta senza opzione |
+| `src/lib/actions/use-case-workspace-team.ts :: inviteCaseOnlyAction` | chiusa: porta senza opzione, poi solo il manager di Lateral Space (8.0d-2) |
+| `src/lib/actions/use-case-workspace-team.ts :: resendCaseOnlyInviteAction` | chiusa: porta senza opzione, poi solo il manager di Lateral Space (8.0d-2) |
+| `src/lib/actions/use-case-workspace-team.ts :: revokeCaseOnlyInviteAction` | chiusa: porta senza opzione, poi solo il manager di Lateral Space (8.0d-2) |
 | `src/lib/actions/use-cases.ts :: generateUseCasesAction` | chiusa: porta senza opzione |
 | `src/lib/actions/use-cases.ts :: toggleEsgAction` | chiusa: porta senza opzione |
 | `src/lib/actions/use-cases.ts :: setUseCaseStatusAction` | chiusa: porta senza opzione |
@@ -597,3 +600,18 @@ La 8.0d-1 è nata su `62200ff6`; il rilascio del 23-24/11 (`bd8d6c55`) ha cambia
 | Programma, scheda dello use case, `casi-duso/nuovo`, Intervista iniziale (`setup/leadership` e il suo layout) | chiusi (`requireWorkspacePage`; il layout non ha dati) | `case-only-guard` |
 | CLI `evals` e `pacchetto` (casi senza AI), CI `evals` | CLI: porta + predicato (`openCli`, `resolveCliCase`); CI: la chiave di un repository, nessuna persona | `case-only-guard` («la CLI…»), B4 |
 | Campanella e barra (rilascio 10) | solo i tipi di chi costruisce, verso l'indirizzo breve del progetto; una voce, accesa anche nella Costruzione | U5, `sidebar-model.test` |
+
+## La 8.0d-2 «Solo questo use case» (29/11/2026)
+
+Il rilascio che dà il ruolo (`feat/rilascio-8-0d-2`, da `37508c13`). **Nessuna porta nuova si apre a `esterno_caso`: `CASE_ONLY_SURFACES` resta di 14 file**, e la prova di guardia non cambia. Nessuna migrazione.
+
+| Superficie | Per `esterno_caso` | Per gli altri | Prova |
+|---|---|---|---|
+| Le 3 azioni nuove di «Chi costruisce» (invita, rimanda, annulla) | chiuse (`requireWorkspaceAccess` senza opzione) | solo il manager di Lateral Space (la guardia di «Chi costruisce»); il cliente mai | U4 (azioni), `case-only-invite.integration.test` |
+| «Aggiungi» e «Togli» di «Chi costruisce» | chiuse, come prima | «Aggiungi» dà un caso in più a «Solo questo use case» (mai «tutti»), «Togli» lo fa uscire dal workspace anche senza concessioni | `case-only-invite.integration.test` |
+| L'Agent Factory (porta già aperta) | la riga «Fatto. Per cominciare…» dopo l'accettazione (`?invito=1`, un parametro: il perimetro confronta il percorso); nessun dato nuovo | al manager il modulo dell'invito, gli use case offerti e gli inviti in attesa | `factory-screen.test` |
+| La pagina dell'invito (fuori dalla dashboard, il token) | il caso dell'invito (codice e titolo), «Accetta»; chi segue un corso non accetta | come prima | `invite.test`, B10 |
+| L'accettazione (`acceptWorkspaceInvitationAction`, il token) | quella della 8.0d-1; in più `invito_accettato` in coda a chi ha invitato (solo id) | come prima | B10, §2.8 |
+| Persone del dossier (porta chiusa, il responsabile) | — | chi è «Solo questo use case» con la concessione per il caso: la riga «… · solo questo use case», «Aggiungi una persona» solo come osservatore, `?aggiungi=` (il server ricontrolla con `addCaseMember`) | `members-panel.test`, DB «il to-do… si completa da Persone» |
+| E-mail | `invito_caso` (fuori dalla coda, solo con l'ok del cliente, solo all'invitato, il token solo nel link) | `invito_accettato`, interna, solo a Lateral Space | `case-only-invite-email.test`, B14 |
+
