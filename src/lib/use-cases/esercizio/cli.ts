@@ -29,7 +29,8 @@ export function exerciseCliPayload(code: string, read: { facts: ExerciseFacts; v
       chiesto: f.requestedStep ? { gradino: f.requestedStep, il: iso(f.requestedAt) } : null,
       ultimaLettura: iso(f.lastReadAt),
       ultimoBattito: iso(f.lastHeartbeatAt),
-      riga: v.stateLine,
+      // La CLI dice «caso», mai «use case» (come i suoi messaggi).
+      riga: v.stateLine.replace(/\blo use case\b/g, "il caso").replace(/\buse case\b/g, "caso"),
     },
     numeri: {
       esecuzioni: v.numbers.runs,

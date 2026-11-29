@@ -280,7 +280,8 @@ export function alertValueText(a: Pick<OpenAlert, "kind" | "facts" | "judge">): 
     case "costo":
       return typeof f.soglia === "number" ? `${FORMAT.int(value ?? 0)} € nel mese (oltre ${FORMAT.int(f.soglia)} €)` : `${value === null ? "—" : FORMAT.usd(value)} per esecuzione`;
     case "lentezza":
-      return `p95 di oggi ${value === null ? "—" : FORMAT.int(value)} ms`;
+      // Niente «p95» (gergo, e l'allarme lo vedono anche le persone del cliente): i tempi più lunghi del giorno.
+      return `i tempi più lunghi di oggi ${value === null ? "—" : FORMAT.int(value)} ms`;
     case "riserva":
       return `${value === null ? "—" : pct(value)} delle esecuzioni di oggi con la riserva`;
   }

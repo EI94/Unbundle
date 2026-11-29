@@ -2,11 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { UcBellItem } from "../uc/notify/bell.ts";
 import { FACTORY_NOTICE_KINDS } from "../db/use-case-hub-factory-ddl.ts";
+import { ESERCIZIO_NOTICE_KINDS } from "../db/use-case-hub-esercizio-ddl.ts";
 import {
   BELL_MAX_ENTRIES,
   BELL_TEXT,
   bellAriaLabel,
   bellBadgeText,
+  CASE_ONLY_BELL_KINDS,
   CASE_TEAM_BELL_KINDS,
   dossierEntry,
   emptyBellPayload,
@@ -200,4 +202,32 @@ test("(9b) «Il contesto è cambiato» porta alla sezione «Contesto» del proge
     `/dashboard/${WS}/use-cases/${UC}/progetto#contesto`,
     true,
   ]);
+});
+
+test("(8.3a) l'esercizio: otto tipi per il ruolo nel caso, alla sezione «Esercizio» del progetto; chiedere e approvare mai a chi costruisce da fuori", () => {
+  assert.deepEqual([...ESERCIZIO_NOTICE_KINDS], ["allarme", "agente_fermo", "agente_acceso", "gradino_pronto", "gradino_chiesto", "gradino_nuovo", "gradino_modifica", "prova_finita"]);
+  for (const kind of ESERCIZIO_NOTICE_KINDS) {
+    assert.equal(noticeHref(WS, { kind, useCaseId: UC }), `/dashboard/${WS}/use-cases/${UC}/progetto#esercizio`, kind);
+    assert.ok(CASE_TEAM_BELL_KINDS.includes(kind), `${kind}: per il ruolo nel caso, anche a chi non rivede il portafoglio`);
+  }
+  // Chi costruisce da fuori vede gli allarmi, l'agente fermo o acceso, il gradino cambiato, la prova; mai chiedere o approvare.
+  for (const kind of ["allarme", "agente_fermo", "agente_acceso", "gradino_nuovo", "prova_finita"] as const) assert.ok(CASE_ONLY_BELL_KINDS.includes(kind), kind);
+  for (const kind of ["gradino_pronto", "gradino_chiesto", "gradino_modifica"] as const) assert.ok(!CASE_ONLY_BELL_KINDS.includes(kind), kind);
+  const entry = noticeEntry(
+    WS,
+    { id: ID(901), useCaseId: UC, code: "XX-0049", title: "Risposte ai preventivi", kind: "agente_fermo", answers: 0, unknowns: 0, documents: 0, followUp: null, lastEventAt: new Date("2026-10-27T10:00:00.000Z"), readAt: null },
+    NOW,
+  );
+  assert.deepEqual([entry.context, entry.title, entry.description, entry.href], [
+    "XX-0049 · Risposte ai preventivi",
+    "L'agente è fermo",
+    "Quello che arriva passa a una persona. Il motivo e «Riaccendi» sono in «Esercizio», nel progetto.",
+    `/dashboard/${WS}/use-cases/${UC}/progetto#esercizio`,
+  ]);
+  // Ogni tipo dice che cosa è successo e dove guardare.
+  for (const kind of ESERCIZIO_NOTICE_KINDS) {
+    const e = noticeEntry(WS, { id: ID(902), useCaseId: UC, code: "XX-0049", title: "Risposte", kind, answers: 0, unknowns: 0, documents: 0, followUp: null, lastEventAt: NOW, readAt: null }, NOW);
+    assert.ok(e.title.length > 0 && (e.description ?? "").length > 0, kind);
+    assert.ok(e.description?.includes("«Esercizio», nel progetto"), `${kind}: dove guardare`);
+  }
 });
