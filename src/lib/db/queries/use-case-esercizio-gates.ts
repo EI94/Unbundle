@@ -51,7 +51,6 @@ function factoryGateStatements(i: {
   approval: Approval;
   facts: Record<string, unknown>;
   note: string | null;
-  actorUserId: string;
   now: Date;
 }): UcStatement[] {
   const checked = checkCaseTransition({
@@ -67,9 +66,10 @@ function factoryGateStatements(i: {
   if (!checked.ok) throw new Error(`Gate della fabbrica non ammesso: ${checked.code}`);
   const computed = { fonte: "fabbrica", gate: i.gate, ...i.facts };
   return [
-    toStatement(ucSql`INSERT INTO uc_gate_reviews (id, case_id, gate_key, computed, catalog_revision, summary_text_hash, decision, approvals, notes, proposed_by_user_id, proposed_at, decided_at)
+    // Chi ha dato l'ok sta nella firma (`approvals`); la colonna di chi propone un gate resta vuota: qui non c'è proposta.
+    toStatement(ucSql`INSERT INTO uc_gate_reviews (id, case_id, gate_key, computed, catalog_revision, summary_text_hash, decision, approvals, notes, proposed_at, decided_at)
 SELECT ${cast(randomUUID(), "uuid")}, c.id, ${cast(i.gate, "text")}, ${jsonb(computed)}, c.catalog_revision, ${cast(factoryGateHash(i.gate, i.caseId, i.facts, i.now), "text")}, 'approvato',
-  ${jsonb([i.approval])}, ${cast(i.note, "text")}, ${cast(i.actorUserId, "uuid")}, now(), now()
+  ${jsonb([i.approval])}, ${cast(i.note, "text")}, now(), now()
 FROM uc_cases c WHERE c.id = ${cast(i.caseId, "uuid")} AND c.workspace_id = ${cast(i.workspaceId, "uuid")} AND c.status = ${cast(i.from, "text")}`),
     caseTransitionSql({
       workspaceId: i.workspaceId,
@@ -97,7 +97,6 @@ export function g3Statements(i: { workspaceId: string; useCaseId: string; caseId
     approval: { ruolo: i.boardSigned ? "ai_board" : "ls_lead", user_id: i.actorUserId, at: i.now.toISOString(), metodo: "account" },
     facts: { gradino: i.step, useCase: i.useCaseId, firma: i.boardSigned ? "ai_board" : "responsabile_con_nota" },
     note: i.note,
-    actorUserId: i.actorUserId,
     now: i.now,
   });
 }
@@ -156,7 +155,6 @@ export async function approveG2(
       approval: { ruolo: "ls_lead", user_id: i.actorUserId, at: now.toISOString(), metodo: "account" },
       facts: { evals: evals.runId, commit: evals.commit, superati: evals.passed, totali: evals.total, useCase: i.useCaseId },
       note: null,
-      actorUserId: i.actorUserId,
       now,
     }),
   );
