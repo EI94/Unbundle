@@ -71,6 +71,49 @@ export function rolesAssignableTo(isLateralSpace: boolean): CaseRole[] {
   return isLateralSpace ? [...LS_CASE_ROLES, "osservatore"] : [...CLIENT_CASE_ROLES, "osservatore"];
 }
 
+/**
+ * (8.0d-2, RILASCIO-8.0d-ESTERNI-FASE-2.md §2.9 «Dossier e Persone») La riga «Osservatore» di chi è «Solo questo use case»
+ * con la concessione per questo caso.
+ */
+export const MEMBER_CASE_ONLY_LABEL = "Osservatore · costruisce · solo questo use case";
+
+/** (8.0d-2) Il gruppo di «Aggiungi una persona» con chi è «Solo questo use case» e aspetta la sua riga nel team. */
+export const CASE_ONLY_CANDIDATES_LABEL = "Solo questo use case";
+
+/** (8.0d-2) Sotto il modulo, scelta una persona «Solo questo use case»: nel team resta osservatore (`solo_osservatore`). */
+export const MEMBER_CASE_ONLY_ROLE_TEXT = "Lavora solo a questo use case: nel team resta osservatore.";
+
+/**
+ * (8.0d-2) Il parametro di Persone che apre «Aggiungi una persona» già sulla persona «Solo questo use case» (il to-do
+ * «Aggiungi … al team» dell'Agent Factory). Vale solo se la persona è tra chi si può aggiungere.
+ */
+export const CASE_ONLY_ADD_PARAM = "aggiungi";
+
+/**
+ * (8.0d-2) La conferma quando si toglie la riga di chi è «Solo questo use case»: senza altri casi esce anche dal workspace
+ * (§2.4, §2.9); con altri casi esce solo da questo, e i suoi compiti qui tornano da prendere.
+ */
+export function caseOnlyRemoveRoleText(otherCases: number): string {
+  return otherCases > 0
+    ? "Esce da questo use case: i compiti che ha qui tornano da prendere. Lavora ancora agli altri suoi casi."
+    : "Esce anche dal workspace: lavorava solo a questo use case.";
+}
+
+/**
+ * (8.0d-2) La persona su cui aprire «Aggiungi una persona» (`?aggiungi=`): solo chi gestisce il team e solo una persona
+ * «Solo questo use case» tra chi si può aggiungere; altrimenti null (il parametro non apre niente).
+ */
+export function caseOnlyAddStart<T extends { userId: string; caseOnly?: boolean }>(candidates: readonly T[], initialAdd: string | null | undefined, canManage: boolean): T | null {
+  if (!canManage || !initialAdd) return null;
+  const wanted = initialAdd.toLowerCase();
+  return candidates.find((c) => c.caseOnly === true && c.userId.toLowerCase() === wanted) ?? null;
+}
+
+/** (8.0d-2) A chi è «Solo questo use case» si offre solo la riga di osservatore, se non c'è già. */
+export function caseOnlyRoleChoices(held: ReadonlySet<CaseRole>): { role: CaseRole; disabled: boolean }[] {
+  return held.has("osservatore") ? [] : [{ role: "osservatore", disabled: false }];
+}
+
 /** (8.0c) Sotto il modulo, quando la persona scelta costruisce il caso da fuori: perché i ruoli del cliente sono spenti. */
 export const MEMBER_BUILDS_CLIENT_ROLE_TEXT = "Costruisce questa realizzazione: non può avere anche un ruolo del cliente.";
 

@@ -9,10 +9,16 @@ import { Label } from "@/components/ui/label";
 import { useUcAction } from "@/components/uc/catalog/use-uc-action";
 import { addMemberAction, removeMemberAction } from "@/lib/actions/uc-cases";
 import {
+  CASE_ONLY_CANDIDATES_LABEL,
+  caseOnlyAddStart,
   CASE_ROLE_HINT,
   CASE_ROLE_LABEL,
+  caseOnlyRemoveRoleText,
+  caseOnlyRoleChoices,
   MEMBER_BUILDS_CLIENT_ROLE_TEXT,
   MEMBER_BUILDS_LABEL,
+  MEMBER_CASE_ONLY_LABEL,
+  MEMBER_CASE_ONLY_ROLE_TEXT,
   PEOPLE_ROWS_SHOWN,
   PEOPLE_TEXT,
   PERSONAL_ZONE_MEMBER_LABEL,
@@ -30,6 +36,8 @@ export interface MemberCandidateOption {
   userId: string;
   name: string;
   isLateralSpace: boolean;
+  /** (8.0d-2) «Solo questo use case» con la concessione per questo caso: si aggiunge solo come osservatore. */
+  caseOnly?: boolean;
 }
 
 /**
@@ -41,6 +49,10 @@ export interface MemberCandidateOption {
  * Space (una concessione di «Chi costruisce» che lo copre) è «Osservatore · costruisce»: la riga serve, ma da sola non
  * dà poteri; toglierla lo ferma in questo caso. Chi perde il ruolo con cui costruiva il caso lascia i suoi compiti lì:
  * la conferma lo dice (`removeRoleConfirmText`). La gestione di chi costruisce resta nell'Agent Factory.
+ * (8.0d-2) Chi è «Solo questo use case» con la concessione per questo caso: «Osservatore · costruisce · solo questo use
+ * case»; se non ha ancora la riga si sceglie in «Aggiungi una persona», in un gruppo suo e solo come osservatore (il
+ * to-do «Aggiungi … al team» apre il dialogo già su di lui, `initialAdd`); togliere la riga lo fa uscire da questo caso
+ * e, senza altri casi, dal workspace (la conferma lo dice).
  */
 export function MembersPanel({
   workspaceId,
@@ -49,6 +61,8 @@ export function MembersPanel({
   candidates,
   canManage,
   builderIds = [],
+  caseOnlyMembers = [],
+  initialAdd = null,
 }: {
   workspaceId: string;
   caseId: string;
@@ -57,22 +71,32 @@ export function MembersPanel({
   canManage: boolean;
   /** (8.0c) Chi ha una concessione di «Chi costruisce» che copre il caso. */
   builderIds?: readonly string[];
+  /** (8.0d-2) Chi è «Solo questo use case» con la concessione per questo caso, e quanti altri casi costruisce. */
+  caseOnlyMembers?: readonly { userId: string; otherCases: number }[];
+  /** (8.0d-2) La persona «Solo questo use case» su cui aprire «Aggiungi una persona» (`?aggiungi=`), se si può aggiungere. */
+  initialAdd?: string | null;
 }) {
   const { pending, run } = useUcAction();
-  const [adding, setAdding] = useState(false);
+  const start = caseOnlyAddStart(candidates, initialAdd, canManage);
+  const [adding, setAdding] = useState(start !== null);
   const [all, setAll] = useState(false);
-  const [userId, setUserId] = useState("");
-  const [role, setRole] = useState<CaseRole | "">("");
+  const [userId, setUserId] = useState(start?.userId ?? "");
+  const [role, setRole] = useState<CaseRole | "">(start ? "osservatore" : "");
   const [removing, setRemoving] = useState<{ member: MemberView; role: CaseRole } | null>(null);
   const candidate = candidates.find((c) => c.userId === userId) ?? null;
   const held = useMemo(() => new Set(members.find((m) => m.userId === userId)?.roles ?? []), [members, userId]);
   // (8.0c) Chi costruisce il caso da fuori: i ruoli del cliente si vedono spenti, con il perché sotto.
   const buildsHere = candidate !== null && builderIds.includes(candidate.userId.toLowerCase());
-  const roleChoices = candidate ? roleChoicesFor(candidate.isLateralSpace, held, buildsHere) : [];
+  // (8.0d-2) «Solo questo use case»: solo la riga di osservatore.
+  const roleChoices = candidate ? (candidate.caseOnly ? caseOnlyRoleChoices(held) : roleChoicesFor(candidate.isLateralSpace, held, buildsHere)) : [];
   const roleOptions = roleChoices.filter((c) => !c.disabled).map((c) => c.role);
   const sorted = [...candidates].sort((a, b) => a.name.localeCompare(b.name, "it"));
+  const caseOnlyOf = new Map(caseOnlyMembers.map((m) => [m.userId.toLowerCase(), m.otherCases]));
+  const caseOnlyRow = (member: MemberView, role: CaseRole) => role === "osservatore" && caseOnlyOf.has(member.userId.toLowerCase());
   const builds = (member: MemberView, role: CaseRole) => role === "osservatore" && builderIds.includes(member.userId.toLowerCase());
-  const roleText = (member: MemberView, role: CaseRole) => (builds(member, role) ? MEMBER_BUILDS_LABEL : CASE_ROLE_LABEL[role]);
+  const roleText = (member: MemberView, role: CaseRole) => (caseOnlyRow(member, role) ? MEMBER_CASE_ONLY_LABEL : builds(member, role) ? MEMBER_BUILDS_LABEL : CASE_ROLE_LABEL[role]);
+  const removeText = (member: MemberView, role: CaseRole) =>
+    caseOnlyRow(member, role) ? caseOnlyRemoveRoleText(caseOnlyOf.get(member.userId.toLowerCase()) ?? 0) : removeRoleConfirmText(member.roles, role, builds(member, role));
 
   function closeAdd() {
     setAdding(false);
@@ -167,8 +191,9 @@ export function MembersPanel({
                     setRole("");
                   }}
                   groups={[
-                    { label: "Lateral Space", options: sorted.filter((c) => c.isLateralSpace).map((c) => ({ value: c.userId, label: c.name })) },
-                    { label: "Cliente", options: sorted.filter((c) => !c.isLateralSpace).map((c) => ({ value: c.userId, label: c.name })) },
+                    { label: "Lateral Space", options: sorted.filter((c) => c.isLateralSpace && !c.caseOnly).map((c) => ({ value: c.userId, label: c.name })) },
+                    { label: "Cliente", options: sorted.filter((c) => !c.isLateralSpace && !c.caseOnly).map((c) => ({ value: c.userId, label: c.name })) },
+                    { label: CASE_ONLY_CANDIDATES_LABEL, options: sorted.filter((c) => c.caseOnly).map((c) => ({ value: c.userId, label: c.name })) },
                   ].filter((g) => g.options.length > 0)}
                 />
               </div>
@@ -184,6 +209,7 @@ export function MembersPanel({
                 />
               </div>
               {role && <p className="text-xs text-muted-foreground">{CASE_ROLE_HINT[role]}</p>}
+              {candidate?.caseOnly && <p className="text-xs text-muted-foreground">{MEMBER_CASE_ONLY_ROLE_TEXT}</p>}
               {roleChoices.some((c) => c.disabled) && <p className="text-xs text-muted-foreground">{MEMBER_BUILDS_CLIENT_ROLE_TEXT}</p>}
             </form>
             <DialogFooter>
@@ -204,7 +230,7 @@ export function MembersPanel({
             <DialogHeader>
               <DialogTitle>Togliere il ruolo «{CASE_ROLE_LABEL[removing.role]}» a {removing.member.name}?</DialogTitle>
               <DialogDescription>
-                {removeRoleConfirmText(removing.member.roles, removing.role, builds(removing.member, removing.role))}
+                {removeText(removing.member, removing.role)}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>

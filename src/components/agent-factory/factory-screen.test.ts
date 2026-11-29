@@ -425,6 +425,10 @@ test("(8.0d) «Togli …» e «Aggiungi … al team»: il verbo con la persona, 
   assert.deepEqual([r.row, r.button, r.code, r.why, r.panel], ["Togli Esterna Prova", "Togli Esterna Prova", "XX-0012", "Togli Esterna Prova: XX-0012 è chiuso.", FACTORY_PANELS.builders]);
   assert.equal(r.href, `${BASE}?apri=${FACTORY_PANELS.builders}`);
   assert.deepEqual([a.row, a.code, a.panel, a.href], ["Aggiungi Esterna Prova al team", "XX-0012", null, `/dashboard/${WS}/casi-duso/${XX12.caseId}/persone`]);
+  // (8.0d-2) Con la persona, «Aggiungi una persona» si apre già su di lei.
+  const person = "99999999-9999-4999-8999-999999999999";
+  assert.equal(factoryTodoView(WS, { ...add, personId: person }, 1, "Cliente Demo").href, `/dashboard/${WS}/casi-duso/${XX12.caseId}/persone?aggiungi=${person}`);
+  assert.equal(factoryTodoView(WS, { ...add, personId: "non-un-id" }, 1, "Cliente Demo").href, `/dashboard/${WS}/casi-duso/${XX12.caseId}/persone`);
   assert.equal(factoryTodoView(WS, { ...remove, person: " " }, 0, "").row, "Togli questa persona");
   // Urgenti: qualcuno ha ancora l'accesso a un caso chiuso, o aspetta la riga del team.
   const m = model({ over: { todos: [...TODOS, remove, add] } });

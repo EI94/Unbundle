@@ -17,7 +17,7 @@ import { requireWorkspacePage } from "@/lib/auth/require-workspace";
 import { ucLsDomains } from "@/lib/db/queries/uc-access";
 import { loadPeopleView } from "@/lib/db/queries/uc-people-view";
 import { loadCaseMembers, loadMemberCandidates, loadSignerDesignations, loadUsableCaseFiles } from "@/lib/db/queries/uc-shell";
-import { caseGrantUserIds } from "@/lib/db/queries/use-case-builders";
+import { caseGrantUserIds, caseOnlyGranteesOfCase } from "@/lib/db/queries/use-case-builders";
 import { exportChoices } from "@/lib/uc/export/request";
 import { addDays, romeDate } from "@/lib/uc/notify/schedule";
 import { stepHasPageCommand, stepHiddenOn, stepPanelOf } from "@/lib/uc/views/case-shell";
@@ -26,7 +26,7 @@ import { dayWithArticle } from "@/lib/uc/views/labels";
 import { clientPlainText } from "@/lib/uc/views/rows";
 import { nextStepFor, resolveStepHref } from "@/lib/uc/views/next-step";
 import { canOpenPage, seesValidatedOnly } from "@/lib/uc/views/page-access";
-import { EMAIL_OFF_TEXT, PEOPLE_TEXT, clientPeopleRows, groupMembers, lsPeopleRows, peopleHaveSendWork, personRoleText, signerCandidates, unassignedRoleRows } from "@/lib/uc/views/people";
+import { CASE_ONLY_ADD_PARAM, EMAIL_OFF_TEXT, PEOPLE_TEXT, clientPeopleRows, groupMembers, lsPeopleRows, peopleHaveSendWork, personRoleText, signerCandidates, unassignedRoleRows } from "@/lib/uc/views/people";
 
 function first(v: string | string[] | undefined): string | null {
   const s = Array.isArray(v) ? v[0] : v;
@@ -85,7 +85,7 @@ export default async function PeoplePage({
 
   const lsDomains = ucLsDomains();
   // «Nella realizzazione»: gli account e chi costruisce, per il solo responsabile Lateral Space (prima in Impostazioni del caso).
-  const [view, files, designations, memberRows, candidates, builderIds] = await Promise.all([
+  const [view, files, designations, memberRows, candidates, builderIds, caseOnlyGrantees] = await Promise.all([
     loadPeopleView(executor, { workspaceId, caseId, audience }),
     write && (isLead || isOwner) ? loadUsableCaseFiles(executor, { workspaceId, caseId }) : Promise.resolve([]),
     loadSignerDesignations(executor, { workspaceId, caseId }),
@@ -93,6 +93,9 @@ export default async function PeoplePage({
     isLead && write ? loadMemberCandidates(executor, { workspaceId, lsDomains }) : Promise.resolve([]),
     // (8.0c) Chi costruisce il caso da fuori: la sua riga «Osservatore» dice «costruisce».
     isLead ? caseGrantUserIds(executor, caseId) : Promise.resolve([]),
+    // (8.0d-2) Chi è «Solo questo use case» con la concessione per questo caso: la sua riga, e chi aspetta di entrare (il
+    // to-do «Aggiungi … al team» dell'Agent Factory porta qui).
+    isLead ? caseOnlyGranteesOfCase(executor, { workspaceId, caseId }) : Promise.resolve([]),
   ]);
   if (!view) notFound();
   // Al cliente i ruoli senza articoli, sigle o chiavi del template (DESIGN §6.2): «… (A.8)» → «…».
@@ -218,9 +221,14 @@ export default async function PeoplePage({
               workspaceId={workspaceId}
               caseId={caseId}
               members={groupMembers(memberRows, { withEmail: true })}
-              candidates={candidates.map((m) => ({ userId: m.userId, name: m.name, isLateralSpace: m.isLateralSpace }))}
+              candidates={[
+                ...candidates.map((m) => ({ userId: m.userId, name: m.name, isLateralSpace: m.isLateralSpace })),
+                ...(write ? caseOnlyGrantees.filter((g) => !g.member).map((g) => ({ userId: g.userId, name: g.name, isLateralSpace: false, caseOnly: true })) : []),
+              ]}
               canManage={editableMembers}
               builderIds={builderIds}
+              caseOnlyMembers={caseOnlyGrantees.map((g) => ({ userId: g.userId, otherCases: g.otherCases }))}
+              initialAdd={first(sp[CASE_ONLY_ADD_PARAM])}
             />
           </section>
         )}
