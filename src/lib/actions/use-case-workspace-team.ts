@@ -148,6 +148,8 @@ export interface CaseOnlyInviteOutcome {
   sent: boolean;
   /** `/invite/<token>` da copiare, solo se l'e-mail non è partita. */
   link: string | null;
+  /** Il messaggio (§2.9), anche accanto al link da copiare. */
+  note: string;
 }
 
 function inviteFailure(failure: CaseOnlyInviteFailure): UcActionResult<never> {
@@ -168,13 +170,15 @@ async function deliverInvite(executor: UcExecutor, workspaceId: string, created:
   }
   revalidatePath(`/dashboard/${workspaceId}/agent-factory`);
   if (outcome.sent) {
-    return { ok: true, data: { invitationId: created.invitationId, email: created.email, sent: true, link: null }, message: CASE_ONLY_TEXT.sent(created.email) };
+    const note = CASE_ONLY_TEXT.sent(created.email);
+    return { ok: true, data: { invitationId: created.invitationId, email: created.email, sent: true, link: null, note }, message: note };
   }
   const base = emailOrigin(process.env) ?? (await learningBaseUrl());
+  const note = outcome.reason === "sub_responsabili_mancanti" ? CASE_ONLY_TEXT.notSentNoOk : CASE_ONLY_TEXT.notSentOther;
   return {
     ok: true,
-    data: { invitationId: created.invitationId, email: created.email, sent: false, link: `${base}${caseOnlyInvitePath(created.token)}` },
-    message: outcome.reason === "sub_responsabili_mancanti" ? CASE_ONLY_TEXT.notSentNoOk : CASE_ONLY_TEXT.notSentOther,
+    data: { invitationId: created.invitationId, email: created.email, sent: false, link: `${base}${caseOnlyInvitePath(created.token)}`, note },
+    message: note,
   };
 }
 

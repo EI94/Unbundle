@@ -14,7 +14,8 @@ import { isUseCaseHubWorkspace } from "@/lib/use-cases/rollout";
 import { canManageWorkspaceCollaborators, canReviewWorkspacePortfolio } from "@/lib/workspace-permissions";
 import { externalRefusals, joinCaseOnlyDossier, listBuilders, listWhereChoices } from "@/lib/db/queries/use-case-workspace-team";
 import { readExternalGrant } from "@/lib/db/queries/use-case-builders";
-import { isCaseOnly } from "@/lib/auth/case-only";
+import { caseOnlyInviteChoices, listCaseOnlyInvites } from "@/lib/db/queries/use-case-builder-invites";
+import { CASE_ONLY_ACCEPTED_PARAM, isCaseOnly } from "@/lib/auth/case-only";
 import { loadMemberCandidates } from "@/lib/db/queries/uc-shell";
 import { logSafeError } from "@/lib/log/safe-error";
 import type { FactoryBuildersData } from "@/components/agent-factory/builders-panel";
@@ -22,7 +23,7 @@ import { readCiFamilies } from "@/components/agent-factory/ci-load";
 import type { CiFamilyRow } from "@/components/agent-factory/ci-view";
 import { FactoryScreen } from "@/components/agent-factory/factory-screen";
 import { FACTORY_TEXT } from "@/components/agent-factory/factory-text";
-import { CASE_ONLY_WAITING_TEXT } from "@/lib/use-cases/factory/builders-text";
+import { CASE_ONLY_WAITING_TEXT, caseOnlyChoiceNote, caseOnlyInviteFacts, caseOnlyWelcomeText } from "@/lib/use-cases/factory/builders-text";
 import { factoryScreenModel, stationOfParam } from "@/components/agent-factory/factory-view";
 
 /**
@@ -54,6 +55,9 @@ import { factoryScreenModel, stationOfParam } from "@/components/agent-factory/f
  * (8.0d) È la casa di «Solo questo use case» (`esterno_caso`) nel workspace, una porta di `CASE_ONLY_SURFACES`: solo i
  * casi che costruisce adesso (il predicato, mai una concessione «tutti»), i suoi «Da fare per te», la riga della CI senza
  * pulsanti; mai «Chi costruisce» né «Repository da aggiornare». Prima della riga del dossier la pagina lo dice.
+ * (8.0d-2) Appena accettato l'invito (`?invito=1`): «Fatto. Per cominciare collega Claude Code…». Al manager, in «Chi
+ * costruisce», «Invita da fuori, per un solo use case»: gli use case offerti (spenti, con il perché, quelli di cui non è
+ * responsabile o con un repository condiviso) e gli inviti in attesa o scaduti, con «Rimanda» e «Annulla».
  */
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Agent Factory" };
@@ -82,6 +86,10 @@ export default async function AgentFactoryPage({
   const { session, access } = await requireWorkspacePage(workspaceId, { allowCaseOnly: true });
   if (!isUseCaseHubWorkspace(workspaceId) || process.env.UC_ENABLED !== "true") notFound();
   const caseOnly = isCaseOnly(access.role);
+  const search = await searchParams;
+  const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? null;
+  // (8.0d-2) Appena accettato l'invito: il primo passo, detto una volta.
+  const welcome = caseOnly && one(search[CASE_ONLY_ACCEPTED_PARAM]) === "1";
   const viewer = viewerFromSession(session.user, access.role);
   const lsManager = !caseOnly && viewer.isLateralSpace && canReviewWorkspacePortfolio(access.role);
   const executor = await getAppUcExecutor();
@@ -92,9 +100,15 @@ export default async function AgentFactoryPage({
   if (!(await factoryNavVisible(executor, { workspaceId, userId: session.user.id, lsManager, lsDomains }))) {
     if (!caseOnly) notFound();
     // (8.0d) «Solo questo use case» ha sempre la sua voce: prima della riga del dossier la pagina lo dice.
+    const waitingWorkspace = welcome ? await getWorkspaceById(workspaceId) : null;
     return (
       <PageContainer>
         <h1 className={PAGE_TITLE_CLASS}>{FACTORY_TEXT.title}</h1>
+        {welcome ? (
+          <p role="status" className="mt-2 text-sm">
+            {caseOnlyWelcomeText(waitingWorkspace?.name ?? "")}
+          </p>
+        ) : null}
         <p className="mt-2 text-sm text-muted-foreground">{CASE_ONLY_WAITING_TEXT}</p>
       </PageContainer>
     );
@@ -109,10 +123,8 @@ export default async function AgentFactoryPage({
       </PageContainer>
     );
   }
-  const search = await searchParams;
-  const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? null;
   const view = await loadFactoryOverview(executor, { workspaceId, userId: session.user.id, seeAll: lsManager, canSeeNeeds: abilitiesForUseCase(viewer).canSeeNeeds, lsDomains, caseOnly });
-  const [builders, candidates, choices, workspace, palette] = await Promise.all([
+  const [builders, candidates, choices, workspace, palette, invites, inviteChoices] = await Promise.all([
     lsManager ? listBuilders(executor, workspaceId, lsDomains) : Promise.resolve(null),
     lsManager ? loadMemberCandidates(executor, { workspaceId, lsDomains }) : Promise.resolve([]),
     lsManager ? listWhereChoices(executor, workspaceId) : Promise.resolve([]),
@@ -122,6 +134,9 @@ export default async function AgentFactoryPage({
       logSafeError("agent-factory", "tavolozza_non_letta", error, { workspaceId });
       return null;
     }),
+    // (8.0d-2) Gli inviti «Solo questo use case» e gli use case da offrire, solo al manager.
+    lsManager ? listCaseOnlyInvites(executor, workspaceId) : Promise.resolve([]),
+    lsManager ? caseOnlyInviteChoices(executor, { workspaceId, actorUserId: session.user.id }) : Promise.resolve([]),
   ]);
   // (8.0c) Chi da fuori oggi «Aggiungi» rifiuterebbe (Contributore, e-mail da verificare): si vede, non si sceglie.
   const refused = lsManager
@@ -159,9 +174,20 @@ export default async function AgentFactoryPage({
         choices,
         ciLive: [...ci.liveRepos],
         canInvite: canManageWorkspaceCollaborators(access.role),
+        // (8.0d-2) Le righe degli inviti (già scritte qui: date di Roma, mai il token) e gli use case del modulo.
+        invites: invites.map((row) => ({ invitationId: row.invitationId, email: row.email, expired: row.expired, facts: caseOnlyInviteFacts(row) })),
+        inviteChoices: inviteChoices.map((c) => ({ useCaseId: c.useCaseId, code: c.code, title: c.title, note: c.blocked ? caseOnlyChoiceNote(c.blocked, c.code) : null })),
       }
     : null;
   const ciRows: Record<string, CiFamilyRow> = Object.fromEntries(ci.rows);
 
-  return <FactoryScreen model={model} initialPanel={one(search.apri)} builders={buildersData} ciRows={ciRows} />;
+  return (
+    <FactoryScreen
+      model={model}
+      initialPanel={one(search.apri)}
+      builders={buildersData}
+      ciRows={ciRows}
+      notice={welcome ? caseOnlyWelcomeText(workspace?.name ?? "") : null}
+    />
+  );
 }

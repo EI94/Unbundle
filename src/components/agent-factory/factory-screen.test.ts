@@ -41,12 +41,13 @@ await installAppModules({
     export function useSearchParams() { return new URLSearchParams(); }`,
   sonner: `export const toast = Object.assign(() => {}, { success() {}, error() {} });`,
   "@/lib/actions/ci-keys": ["createCiKeyAction", "rotateCiKeyAction", "revokeCiKeyAction"].map(stubAction).join("\n"),
-  "@/lib/actions/use-case-workspace-team": ["addBuilderAction", "removeBuilderAction"].map(stubAction).join("\n"),
+  "@/lib/actions/use-case-workspace-team": ["addBuilderAction", "removeBuilderAction", "inviteCaseOnlyAction", "resendCaseOnlyInviteAction", "revokeCaseOnlyInviteAction"].map(stubAction).join("\n"),
   "@/lib/actions/workspace-collaboration": ["createWorkspaceInvitationAction"].map(stubAction).join("\n"),
 });
 await enableTsxImports();
 const { FactoryScreen } = await import("./factory-screen.tsx");
-const { BuildersPanelBody, AddBuilder, builderPersonGroups, inviteNewBuilder, NEW_PERSON } = await import("./builders-panel.tsx");
+const { BuildersPanelBody, AddBuilder, builderPersonGroups, inviteNewBuilder, NEW_PERSON, CaseOnlyInviteForm, BuilderLine } = await import("./builders-panel.tsx");
+const { CASE_ONLY_TEXT, caseOnlyChoiceNote, caseOnlyInviteFacts } = await import("../../lib/use-cases/factory/builders-text.ts");
 const { sheetHistoryMove } = await import("../ui-10/side-sheet.tsx");
 
 const WS = "11111111-1111-4111-8111-111111111111";
@@ -447,3 +448,98 @@ test("(8.0d) «Solo questo use case»: mai un link fuori dal perimetro (né «Il
   assert.ok(empty.includes(FACTORY_TEXT.empty.caseOnly));
   assert.ok(screen(model({ manager: false, over: { cases: [], families: [], todos: [] } })).includes(`href="/dashboard/${WS}/use-cases"`));
 });
+
+// ─── (8.0d-2) «Solo questo use case» in «Chi costruisce» ──────────────
+
+/** Una persona «Solo questo use case» nella lista di «Chi costruisce». */
+function caseOnlyRow(over: Record<string, unknown> = {}) {
+  return {
+    userId: "u9",
+    name: "Esterna Prova",
+    email: "esterna@altra.test",
+    external: true,
+    role: "builder_esterno" as const,
+    where: { all: false as const, useCaseIds: ["uc-12"] },
+    whereCodes: ["XX-0012"],
+    cli: true,
+    blocked: null,
+    openCases: 1,
+    repos: [B],
+    caseOnly: { codes: ["XX-0012"], useCaseIds: ["uc-12"], state: { kind: "cli" as const, connected: true } },
+    ...over,
+  };
+}
+
+test("(8.0d-2) la riga di «Solo questo use case»: «da fuori · solo XX-0012 · CLI collegata»; gli altri stati; «Togli» dice che esce dal workspace", async () => {
+  const { caseOnlyBuilderFacts, caseOnlyRemoveConfirm } = await import("../../lib/use-cases/factory/builders-text.ts");
+  const line = render(createElement(BuilderLine, { workspaceId: WS, m: caseOnlyRow() as never, ciLive: new Set<string>() }));
+  assert.match(line, /Esterna Prova/);
+  assert.match(line, /da fuori · solo XX-0012 · CLI collegata/);
+  assert.doesNotMatch(line, /esterna@altra\.test/, "l'e-mail di chi viene da fuori non si mostra nella riga");
+  assert.deepEqual(caseOnlyBuilderFacts({ codes: ["XX-0012"], state: { kind: "cli", connected: false } }), ["da fuori", "solo XX-0012", "CLI da collegare"]);
+  assert.deepEqual(caseOnlyBuilderFacts({ codes: ["XX-0012"], state: { kind: "da_aggiungere", code: "XX-0012" } }).at(-1), "da aggiungere al team di XX-0012");
+  assert.deepEqual(caseOnlyBuilderFacts({ codes: ["XX-0012"], state: { kind: "chiuso", code: "XX-0012" } }).at(-1), "XX-0012 è chiuso");
+  assert.deepEqual(caseOnlyBuilderFacts({ codes: [], state: { kind: "senza_caso" } }), ["da fuori", "il suo use case non c'è più"]);
+  assert.deepEqual(caseOnlyBuilderFacts({ codes: ["XX-0012", "XX-0015"], state: { kind: "cli", connected: true } })[1], "solo XX-0012 e XX-0015");
+  // La conferma della specifica (§2.9), con la chiave della CI da ruotare (8.2b) quando c'è.
+  assert.deepEqual(caseOnlyRemoveConfirm({ name: "Esterna Prova", codes: ["XX-0012"], repos: [B] }), {
+    title: "Togliere Esterna Prova?",
+    text: `Esce dal workspace: lavorava solo a XX-0012. I compiti che ha in corso tornano da prendere. Su GitHub togli anche il suo accesso a ${B}.`,
+  });
+  assert.match(caseOnlyRemoveConfirm({ name: "E", codes: ["XX-0012"], repos: [B], ciRepos: [B] }).text, /Ruota anche la chiave della CI di /);
+  assert.equal(caseOnlyRemoveConfirm({ name: "E", codes: [], repos: [] }).text, "Esce dal workspace. I compiti che ha in corso tornano da prendere.");
+});
+
+test("(8.0d-2) gli inviti in attesa e scaduti con «Rimanda» e «Annulla»; «Invita da fuori, per un solo use case» sotto «Aggiungi», mai pieno", () => {
+  const expires = new Date("2026-12-01T10:00:00Z");
+  const data = {
+    rows: [caseOnlyRow()],
+    candidates: [],
+    choices: [],
+    ciLive: [],
+    canInvite: false,
+    invites: [
+      { invitationId: "i1", email: "nuova@altra.test", expired: false, facts: caseOnlyInviteFacts({ code: "XX-0013", expiresAt: expires, expired: false }) },
+      { invitationId: "i2", email: "vecchia@altra.test", expired: true, facts: caseOnlyInviteFacts({ code: "XX-0014", expiresAt: expires, expired: true }) },
+    ],
+    inviteChoices: [{ useCaseId: "uc-13", code: "XX-0013", title: "Turni", note: null }],
+  };
+  const body = render(createElement(BuildersPanelBody, { workspaceId: WS, data: data as never }));
+  assert.match(body, /nuova@altra\.test<\/span>.*da fuori · solo XX-0013 · invito inviato, scade l'1 dic/);
+  assert.match(body, /vecchia@altra\.test<\/span>.*da fuori · solo XX-0014 · invito scaduto/);
+  assert.match(body, /aria-label="Rimanda l'invito a nuova@altra\.test"/);
+  assert.match(body, /aria-label="Annulla l'invito a vecchia@altra\.test"/);
+  assert.match(body, /data-slot="text-action"[^>]*>Invita da fuori, per un solo use case/);
+  assert.equal(filledButtons(body).length, 0, "nessun pulsante pieno nel pannello");
+  assert.deepEqual(findHubForbiddenIn(visible(body), "area"), []);
+  // Senza gli use case dell'invito (la pagina di prima) il collegamento non c'è.
+  const before = render(createElement(BuildersPanelBody, { workspaceId: WS, data: { ...data, inviteChoices: undefined, invites: undefined } as never }));
+  assert.doesNotMatch(before, /Invita da fuori/);
+});
+
+test("(8.0d-2) il modulo dell'invito: la frase sopra, «E-mail», «Use case», la spunta del cliente, «Invita» bordato e spento finché manca qualcosa", () => {
+  const choices = [
+    { useCaseId: "uc-12", code: "XX-0012", title: "Preventivi", note: null },
+    { useCaseId: "uc-13", code: "XX-0013", title: "Turni", note: caseOnlyChoiceNote({ reason: "non_responsabile" }, "XX-0013") },
+    { useCaseId: "uc-14", code: "XX-0014", title: "Ricambi", note: caseOnlyChoiceNote({ reason: "repo_condiviso", repo: B }, "XX-0014") },
+  ];
+  assert.deepEqual(choices.map((c) => c.note), [null, "di XX-0013 non sei responsabile", "XX-0014 sta in un repository con altri casi"]);
+  const form = render(createElement(CaseOnlyInviteForm, { workspaceId: WS, choices }));
+  assert.ok(form.includes(CASE_ONLY_TEXT.inviteLead));
+  assert.match(form, />E-mail<\/label>/);
+  assert.match(form, />Use case<\/label>/);
+  assert.ok(form.includes(CASE_ONLY_TEXT.consent));
+  assert.match(form, /<button[^>]*type="submit"[^>]*disabled=""[^>]*>[\s\S]*?Invita<\/button>/);
+  assert.equal(filledButtons(form).length, 0);
+  assert.ok(render(createElement(CaseOnlyInviteForm, { workspaceId: WS, choices: [] })).includes(CASE_ONLY_TEXT.noChoices));
+  assert.deepEqual(findHubForbiddenIn(visible(form), "area"), []);
+});
+
+test("(8.0d-2) «Aggiungi»: le persone «Solo questo use case» in un gruppo loro; per loro niente «In tutti i casi»", () => {
+  const groups = builderPersonGroups({ candidates: [{ userId: "u2", name: "Altra Persona", isLateralSpace: false, blocked: null }], canInvite: false, rows: [caseOnlyRow() as never] });
+  assert.deepEqual(groups.map((g) => g.label), ["Esterni", "Solo questo use case"]);
+  assert.deepEqual(groups[1].options.map((o) => o.value), ["u9"]);
+  const form = render(createElement(AddBuilder, { workspaceId: WS, data: { rows: [caseOnlyRow()], candidates: [], choices: [], ciLive: [], canInvite: false, inviteChoices: [] } as never }));
+  assert.doesNotMatch(form, /In tutti i casi/, "nessuna persona scelta: il «Dove» non si vede");
+});
+

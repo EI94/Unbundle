@@ -191,6 +191,8 @@ export interface FactoryScreenProps {
   builders: FactoryBuildersData | null;
   /** (8.2b) La riga della CI di ogni famiglia, per repository in minuscolo. */
   ciRows: Readonly<Record<string, CiFamilyRow>>;
+  /** (8.0d-2) Una riga di stato sotto il titolo: «Fatto. Per cominciare collega Claude Code…» dopo l'invito accettato. */
+  notice?: string | null;
 }
 
 /**
@@ -200,7 +202,7 @@ export interface FactoryScreenProps {
  * riga della CI (8.2b). Ogni dettaglio sta in un pannello con il suo indirizzo (`?apri=`): il caso, «Chi costruisce»,
  * «Repository da aggiornare» e tutte le voci di «Da fare per te».
  */
-export function FactoryScreen({ model, initialPanel, builders, ciRows }: FactoryScreenProps) {
+export function FactoryScreen({ model, initialPanel, builders, ciRows, notice = null }: FactoryScreenProps) {
   const keys = useMemo(() => factoryPanelKeys(model), [model]);
   const accept = useCallback((raw: string | null) => factoryPanelOf(keys, raw), [keys]);
   const [panel, setPanel] = useSheetParam<string>({ initial: initialPanel, accept });
@@ -234,6 +236,11 @@ export function FactoryScreen({ model, initialPanel, builders, ciRows }: Factory
             <ActionMenu items={menu} label={T.menu.label} />
           </div>
           {model.manager ? null : <p className="text-sm text-muted-foreground">{T.mine}</p>}
+          {notice ? (
+            <p role="status" data-slot="factory-notice" className="text-sm">
+              {notice}
+            </p>
+          ) : null}
         </header>
 
         <div className="space-y-1">
