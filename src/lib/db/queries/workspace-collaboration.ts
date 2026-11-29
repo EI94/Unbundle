@@ -20,6 +20,10 @@ import {
 } from "@/lib/workspace-invite-token";
 import type { CaseOnlyRole } from "@/lib/auth/case-only";
 import { CASE_ONLY_INVITE_GRANT_CTE } from "./use-case-builders";
+import { CASE_ONLY_ROLE } from "@/lib/auth/case-only";
+
+/** Il ruolo «Solo questo use case» come testo, per i confronti `role::text` (prima della 0043 il valore non c'era). */
+const CASE_ONLY_ROLE_TEXT: string = CASE_ONLY_ROLE;
 import { CASE_ONLY_PROBE_SQL } from "../use-case-hub-case-only-ddl";
 
 export const WORKSPACE_COLLABORATOR_ROLES = [
@@ -199,21 +203,35 @@ export async function updateWorkspaceMembershipRole(params: {
   return row ?? null;
 }
 
+/**
+ * (8.0d-2, revisione) Gli inviti «Solo questo use case» ancora vivi per l'e-mail della persona nel workspace, revocati
+ * insieme all'uscita (la stessa istruzione): chi esce non rientra da un link vecchio. L'e-mail come all'accettazione.
+ */
+const revokeCaseOnlyInvitesCte = (workspaceId: string, userId: string, after: string) => sql`revoked_case_only AS (
+      UPDATE workspace_invitations i SET revoked_at = (now() AT TIME ZONE 'UTC'), updated_at = (now() AT TIME ZONE 'UTC')
+      WHERE i.workspace_id = ${workspaceId}::uuid AND i.role::text = ${CASE_ONLY_ROLE_TEXT} AND i.revoked_at IS NULL AND i.used_count < i.max_uses
+        AND lower(btrim(i.email)) = (SELECT lower(btrim(u.email)) FROM users u WHERE u.id = ${userId}::uuid)
+        AND EXISTS (SELECT 1 FROM ${sql.raw(after)})
+      RETURNING i.id
+    )`;
+
+/**
+ * Toglie la persona dal workspace. (8.0d-2, revisione) Nella stessa istruzione si revocano i suoi inviti «Solo questo use
+ * case» ancora vivi (`revokeCaseOnlyInvitesCte`).
+ */
 export async function deleteWorkspaceMembership(params: {
   workspaceId: string;
   userId: string;
 }) {
   await ensureDbSchema();
-  const [row] = await db
-    .delete(workspaceMemberships)
-    .where(
-      and(
-        eq(workspaceMemberships.workspaceId, params.workspaceId),
-        eq(workspaceMemberships.userId, params.userId)
-      )
-    )
-    .returning();
-  return row ?? null;
+  const { rows } = await db.execute(sql`
+    WITH removed AS (
+      DELETE FROM workspace_memberships WHERE workspace_id = ${params.workspaceId}::uuid AND user_id = ${params.userId}::uuid
+      RETURNING id
+    ), ${revokeCaseOnlyInvitesCte(params.workspaceId, params.userId, "removed")}
+    SELECT id FROM removed`);
+  const row = rows[0] as { id?: unknown } | undefined;
+  return typeof row?.id === "string" ? { id: row.id } : null;
 }
 
 export type WorkspaceMemberListItem = {
@@ -375,13 +393,16 @@ export async function demoteToLearnerIfEnrolled(params: { workspaceId: string; u
   const { rows: present } = await db.execute(sql`SELECT to_regclass('public.learning_enrollments') IS NOT NULL AS ok`);
   if (!(present[0] as { ok: boolean } | undefined)?.ok) return false;
   const { rows } = await db.execute(sql`
-    UPDATE workspace_memberships SET role = 'learner', updated_at = now()
-    WHERE workspace_id = ${params.workspaceId}::uuid AND user_id = ${params.userId}::uuid
-      AND EXISTS (
-        SELECT 1 FROM learning_enrollments e
-        WHERE e.workspace_id = ${params.workspaceId}::uuid AND e.user_id = ${params.userId}::uuid AND e.status = 'active'
-      )
-    RETURNING id`);
+    WITH demoted AS (
+      UPDATE workspace_memberships SET role = 'learner', updated_at = now()
+      WHERE workspace_id = ${params.workspaceId}::uuid AND user_id = ${params.userId}::uuid
+        AND EXISTS (
+          SELECT 1 FROM learning_enrollments e
+          WHERE e.workspace_id = ${params.workspaceId}::uuid AND e.user_id = ${params.userId}::uuid AND e.status = 'active'
+        )
+      RETURNING id
+    ), ${revokeCaseOnlyInvitesCte(params.workspaceId, params.userId, "demoted")}
+    SELECT id FROM demoted`);
   return rows.length > 0;
 }
 

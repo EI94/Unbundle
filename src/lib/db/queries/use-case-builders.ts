@@ -614,6 +614,25 @@ FROM uc_cases c WHERE c.id = ${cast(i.caseId, "uuid")}`),
 }
 
 /**
+ * (8.0d-2, revisione) Gli inviti «Solo questo use case» ancora vivi per l'e-mail della persona nel workspace, revocati: chi
+ * esce non rientra da un link vecchio, anche per un altro caso. L'e-mail si confronta come all'accettazione, senza
+ * maiuscole e spazi. `when`: una condizione in più (nel team del dossier: solo per chi è «Solo questo use case»). Va nella
+ * transazione dell'uscita. Le date in UTC senza fuso, come le scrive Drizzle.
+ */
+export function revokeCaseOnlyInvitesSql(workspace: SqlFragment, user: SqlFragment, when: SqlFragment = raw("true")): SqlFragment {
+  return ucSql`UPDATE workspace_invitations xb_ri SET revoked_at = (now() AT TIME ZONE 'UTC'), updated_at = (now() AT TIME ZONE 'UTC')
+WHERE xb_ri.workspace_id = ${workspace} AND xb_ri.role::text = 'esterno_caso' AND xb_ri.revoked_at IS NULL AND xb_ri.used_count < xb_ri.max_uses
+  AND lower(btrim(xb_ri.email)) = (SELECT lower(btrim(xb_ru.email)) FROM users xb_ru WHERE xb_ru.id = ${user})
+  AND ${when}
+RETURNING xb_ri.id`;
+}
+
+/** (8.0d-2, revisione) `revokeCaseOnlyInvitesSql` come istruzione, per «Togli». */
+export function revokeCaseOnlyInvitesStatement(workspaceId: string, userId: string): UcStatement {
+  return toStatement(revokeCaseOnlyInvitesSql(cast(workspaceId, "uuid"), cast(userId, "uuid")));
+}
+
+/**
  * (8.0d) Il responsabile toglie la riga `osservatore` di «Solo questo use case» dal team del dossier: esce da quel caso
  * (la concessione per il suo use case) e, senza altri casi, anche dal workspace (i token della CLI revocati, la membership
  * `esterno_caso` cancellata). Le istruzioni vanno nella transazione della riga tolta (`removeCaseMember`, `after`): o tutto
@@ -634,6 +653,9 @@ RETURNING g.id`),
     toStatement(ucSql`UPDATE workspace_integration_tokens SET revoked_at = now(), updated_at = now()
 WHERE workspace_id = ${ws} AND owner_user_id = ${user} AND provider = ${cast(i.cliProvider, "text")} AND revoked_at IS NULL AND ${isCaseOnly} AND ${noGrantLeft}
 RETURNING id`),
+    // (8.0d-2, revisione) Nessun link vecchio la riporta dentro, nemmeno per un altro caso: ogni suo invito «Solo questo use
+    // case» ancora vivo si revoca, prima che la membership se ne vada (dopo, `isCaseOnly` sarebbe falso).
+    toStatement(revokeCaseOnlyInvitesSql(ws, user, isCaseOnly)),
     toStatement(ucSql`DELETE FROM workspace_memberships WHERE workspace_id = ${ws} AND user_id = ${user} AND role::text = 'esterno_caso' AND ${noGrantLeft}
 RETURNING id`),
   ];

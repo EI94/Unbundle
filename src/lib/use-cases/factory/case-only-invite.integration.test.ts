@@ -37,11 +37,11 @@ const SUFFIX = suffix.toUpperCase();
  * - lead: Lateral Space, manager (Responsabile della trasformazione) e responsabile di A1, A2, A4, A7 e B1;
  * - lead2: Lateral Space, Analista in A, responsabile solo di A3;
  * - c: Contributore in A; p: segue un corso in A; om: membro dell'organizzazione A;
- * - x1, x2: persone nuove, da invitare; other: l'account sbagliato;
+ * - x1, x2, x3: persone nuove, da invitare; other: l'account sbagliato;
  * - e5: «Solo questo use case» in A con la concessione per A1 e senza la riga (il to-do «Aggiungi … al team»);
  * - e6: «Solo questo use case» in A senza concessioni (lo use case cancellato).
  */
-const people = ["lead", "lead2", "c", "p", "om", "x1", "x2", "other", "e5", "e6"] as const;
+const people = ["lead", "lead2", "c", "p", "om", "x1", "x2", "x3", "other", "e5", "e6"] as const;
 type Person = (typeof people)[number];
 const ids = {
   orgA: randomUUID(),
@@ -104,7 +104,7 @@ before(async () => {
   await q(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'Cliente Demo A', $2), ($3, 'Cliente Demo B', $4)`, [ids.orgA, `org-inv-a-${suffix}`, ids.orgB, `org-inv-b-${suffix}`]);
   await q(`INSERT INTO workspaces (id, organization_id, name) VALUES ($1, $2, 'Cliente Demo'), ($3, $4, 'Cliente Demo B')`, [ids.wsA, ids.orgA, ids.wsB, ids.orgB]);
   for (const person of people) {
-    if (person === "x1" || person === "x2") continue; // l'account nasce dopo l'invito
+    if (person === "x1" || person === "x2" || person === "x3") continue; // l'account nasce dopo l'invito
     await q(`INSERT INTO users (id, email, name, email_verified) VALUES ($1, $2, $3, now())`, [ids[person], EMAIL[person], `Prova ${person}`]);
   }
   const wsRole: Partial<Record<Person, string>> = { lead: "transformation_lead", lead2: "analyst", c: "contributor", p: "learner", e5: "esterno_caso", e6: "esterno_caso" };
@@ -430,6 +430,9 @@ test("B9 «Togli»: esce dal workspace, concessioni, token e membership via; anc
   assert.equal((await cliAuth.deliverCliLogin(exec, started.deviceCode)).status, "consegnato");
   const [before] = await q(`SELECT count(*)::int AS n FROM workspace_integration_tokens WHERE owner_user_id = $1 AND revoked_at IS NULL`, [ids.x1]);
   assert.equal(before.n, 1);
+  // Un invito ancora aperto per l'e-mail di x1 (un altro caso, con le maiuscole): «Togli» lo revoca nella stessa transazione.
+  const open = await invite(EMAIL.x1.toUpperCase(), ids.ucA2);
+  assert.ok(open.ok, open.ok ? "" : open.code);
   const removed = await team.removeExternalBuilder(exec, { workspaceId: ids.wsA, actorUserId: ids.lead, userId: ids.x1, lsDomains: [LS] });
   assert.ok(removed.ok, removed.ok ? "" : removed.message);
   if (!removed.ok) return;
@@ -440,6 +443,12 @@ test("B9 «Togli»: esce dal workspace, concessioni, token e membership via; anc
   assert.deepEqual(await grants("x1"), []);
   const [live] = await q(`SELECT count(*)::int AS n FROM workspace_integration_tokens WHERE owner_user_id = $1 AND revoked_at IS NULL`, [ids.x1]);
   assert.equal(live.n, 0);
+  assert.deepEqual(await liveInvites(EMAIL.x1), [], "B9: nessun invito vivo dopo «Togli»");
+  // Il rientro da un link vecchio: rifiutato, niente membership né concessione.
+  const { acceptWorkspaceInvitation } = await import("../../db/queries/workspace-collaboration.ts");
+  if (open.ok) assert.deepEqual(await acceptWorkspaceInvitation({ token: open.value.token, userId: ids.x1, userEmail: EMAIL.x1, emailVerified: true }), { ok: false, reason: "revoked" });
+  assert.equal(await membership("x1"), null);
+  assert.deepEqual(await grants("x1"), []);
   // e6: «Solo questo use case» senza concessioni (lo use case cancellato): si toglie lo stesso.
   assert.equal(await builders.isCaseOnlyMember(exec, { workspaceId: ids.wsA, userId: ids.e6 }), true);
   const gone = await team.removeExternalBuilder(exec, { workspaceId: ids.wsA, actorUserId: ids.lead, userId: ids.e6, lsDomains: [LS] });
@@ -447,6 +456,50 @@ test("B9 «Togli»: esce dal workspace, concessioni, token e membership via; anc
   assert.equal(await membership("e6"), null);
   // Chi non è né da fuori né «Solo questo use case»: non trovato.
   assert.equal(code(await team.removeExternalBuilder(exec, { workspaceId: ids.wsA, actorUserId: ids.lead, userId: ids.c, lsDomains: [LS] })), "non_trovato");
+});
+
+test("B9 riga tolta dal team del dossier: con l'ultimo caso esce dal workspace e ogni suo invito ancora aperto si revoca", opts, async () => {
+  const { acceptWorkspaceInvitation } = await import("../../db/queries/workspace-collaboration.ts");
+  // e5 costruisce A1 (la riga aggiunta da Persone) e ha un invito aperto per A2.
+  const open = await invite(EMAIL.e5, ids.ucA2);
+  assert.ok(open.ok, open.ok ? "" : open.code);
+  if (!open.ok) return;
+  const user = await ucCases.loadUserContext(exec, ids.lead, [LS]);
+  assert.ok(user);
+  const roles = await ucCases.loadCaseRoles(exec, ids.caseA1, user, [LS]);
+  const removed = await team.removeCaseMemberReleasingTasks(
+    exec,
+    { workspaceId: ids.wsA, caseId: ids.caseA1, actor: { type: "utente", userId: ids.lead, roles: roles.effective }, user, lsDomains: [LS] },
+    { userId: ids.e5, role: "osservatore" },
+  );
+  assert.ok(removed.ok, removed.ok ? "" : removed.message);
+  assert.equal(await membership("e5"), null, "fuori dal workspace");
+  assert.deepEqual(await liveInvites(EMAIL.e5), [], "B9: nessun invito vivo");
+  assert.deepEqual(await acceptWorkspaceInvitation({ token: open.value.token, userId: ids.e5, userEmail: EMAIL.e5, emailVerified: true }), { ok: false, reason: "revoked" });
+  assert.equal(await membership("e5"), null, "il link vecchio non la riporta dentro");
+  assert.deepEqual(await grants("e5"), []);
+});
+
+test("B9 rimozione da Persone: la membership e gli inviti «Solo questo use case» ancora aperti per la sua e-mail, insieme", opts, async () => {
+  const collaboration = await import("../../db/queries/workspace-collaboration.ts");
+  // x3 riceve un invito per A2, poi entra da collaboratore con un altro invito (la riga scritta qui): l'invito resta aperto.
+  const open = await invite(EMAIL.x3, ids.ucA2);
+  assert.ok(open.ok, open.ok ? "" : open.code);
+  if (!open.ok) return;
+  await q(`INSERT INTO users (id, email, name, email_verified) VALUES ($1, $2, 'Prova x3', now())`, [ids.x3, EMAIL.x3]);
+  await q(`INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'analyst'::member_role)`, [ids.wsA, ids.x3]);
+  assert.equal((await liveInvites(EMAIL.x3)).length, 1);
+  // Il cliente la toglie da Persone.
+  const removed = await collaboration.deleteWorkspaceMembership({ workspaceId: ids.wsA, userId: ids.x3 });
+  assert.ok(removed?.id);
+  assert.equal(await membership("x3"), null);
+  assert.deepEqual(await liveInvites(EMAIL.x3), [], "B9: nessun invito vivo");
+  // Il link vecchio non la fa rientrare da «Solo questo use case».
+  assert.deepEqual(await collaboration.acceptWorkspaceInvitation({ token: open.value.token, userId: ids.x3, userEmail: EMAIL.x3, emailVerified: true }), { ok: false, reason: "revoked" });
+  assert.equal(await membership("x3"), null);
+  assert.deepEqual(await grants("x3"), []);
+  // Gli inviti di altre persone restano com'erano.
+  assert.equal((await liveInvites(EMAIL.x2)).length > 0, true);
 });
 
 test("B14: nessun token degli inviti nel database, né negli inviti né nella coda delle e-mail", opts, async () => {

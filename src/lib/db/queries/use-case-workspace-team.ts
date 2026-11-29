@@ -53,6 +53,7 @@ import {
   lsStoredBuilderSql,
   readExternalGrant,
   removeGrantsStatements,
+  revokeCaseOnlyInvitesStatement,
   workspaceUseCaseIds,
   writeGrantStatements,
   type BuilderWhere,
@@ -629,7 +630,8 @@ export async function removeExternalBuilder(
   // la riga `osservatore` è entrata un attimo prima, e dopo non ne entra più nessuna (`observeCase`).
   const removal = removeGrantsStatements(i.workspaceId, userId);
   // (8.0d) «Solo questo use case» esce anche dal workspace, nella stessa transazione dei poteri: lavorava solo lì.
-  const first = [...removal.statements, exitCaseOnlyStatement(i.workspaceId, userId), revoke];
+  // (8.0d-2, revisione) E nessun suo invito «Solo questo use case» ancora vivo: un link vecchio non lo riporta dentro.
+  const first = [...removal.statements, exitCaseOnlyStatement(i.workspaceId, userId), revokeCaseOnlyInvitesStatement(i.workspaceId, userId), revoke];
   const released = await releaseTasksOfFormerBuilder(executor, { workspaceId: i.workspaceId, userId, lsDomains: i.lsDomains, first });
   const cases = (released.firstRows[removal.casesAt] ?? []).map((r) => ({ id: String(r.id), code: String(r.code) }));
   const out: ExternalRemoveResult = { left: [], skipped: [], repos, released: released.released, revokedTokens: released.firstRows[first.length - 1]?.length ?? 0, noticeId: null, caseOnly };
