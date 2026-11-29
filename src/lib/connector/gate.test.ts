@@ -114,6 +114,29 @@ test("MCP_CONNECTOR_ENABLED spento: 404 per ogni metodo, senza toccare il databa
   }
 });
 
+test("(8.3a) con la rotta spenta un token nell'indirizzo si segnala e le chiavi della CI e dell'agente si revocano, poi 404 come prima", async () => {
+  const token = fakeToken();
+  const agentKey = `ub_run_${randomBytes(32).toString("base64url")}`;
+  const ciKey = `ub_ci_${randomBytes(32).toString("base64url")}`;
+  for (const env of [{}, { MCP_CONNECTOR_ENABLED: "false" }]) {
+    const { deps, calls } = setup({ env });
+    const revoked: string[] = [];
+    const withRevoke: ConnectorGateDeps = { ...deps, revokeCiKeys: async (candidates) => void revoked.push(...candidates) };
+    for (const url of [`${URL_A}?token=${token}`, `${URL_A}?k=${agentKey}`, `https://www.theunbundle.com/api/mcp/connettore/${ciKey}`]) {
+      await rejectedWith(await gateConnectorRequest(request(url), SLUG, withRevoke), 404, "not_found");
+    }
+    assert.deepEqual(calls.exposed, [hashIntegrationToken(token), hashIntegrationToken(agentKey), hashIntegrationToken(ciKey)], "segnalati solo per hash");
+    assert.deepEqual(revoked, [token, agentKey, ciKey], "le chiavi della CI e dell'agente le revoca `revokeCiKeys`, che sceglie le sue");
+    assert.equal(calls.loadConfig, 0);
+    assert.equal(calls.authenticate.length, 0);
+  }
+  // Accesa: lo stesso controllo, poi 400 `token_in_url` come prima.
+  const { deps } = setup();
+  const revoked: string[] = [];
+  await rejectedWith(await gateConnectorRequest(request(`${URL_A}?k=${agentKey}`), SLUG, { ...deps, revokeCiKeys: async (c) => void revoked.push(...c) }), 400, "token_in_url");
+  assert.deepEqual(revoked, [agentKey]);
+});
+
 test("GET e DELETE: 405 con Allow: POST", async () => {
   const { deps } = setup();
   for (const method of ["GET", "DELETE", "PUT"]) {
