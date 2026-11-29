@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_TOKEN_PREFIXES, findTokenInUrl } from "../../connector/http-hygiene.ts";
 import { enqueueSql } from "../../db/queries/uc-notifications.ts";
@@ -232,7 +233,20 @@ test("(revisione) ogni indirizzo di /api: il proxy revoca la chiave dell'agente 
     assert.deepEqual(leakedKeysInUrl(url), [], url);
   }
   const proxy = read("src/proxy.ts");
-  assert.match(proxy, /matcher: \[[^\]]*"\/api\/:path\*"/, "il proxy guarda ogni /api");
+  // Il matcher compilato con la funzione di Next, come lo legge la build: ogni /api, tranne i percorsi OAuth della fase 2 del
+  // connettore (OAUTH-FASE2.md §17), dove le chiavi le revoca il connettore stesso.
+  const found = /export const config = \{\s*matcher:\s*(\[[\s\S]*?\])\s*,?\s*\}/.exec(proxy);
+  assert.ok(found, "il matcher del proxy");
+  const { getMiddlewareMatchers } = createRequire(join(root, "package.json"))("next/dist/build/analysis/get-page-static-info.js") as {
+    getMiddlewareMatchers: (matchers: unknown, nextConfig: Record<string, unknown>) => { regexp: string }[];
+  };
+  const compiled = getMiddlewareMatchers(JSON.parse(found[1]), {});
+  const matches = (path: string) => compiled.some((m) => new RegExp(m.regexp).test(path));
+  for (const path of ["/api/mcp/casi/cases", "/api/mcp/use-case", "/api/agente/esecuzioni", "/api/cli/esercizio", "/api/ci/impostazioni", "/api/rispondi/abc", "/api/learning"]) {
+    assert.equal(matches(path), true, path);
+  }
+  for (const path of ["/api/oauth/authorize", "/api/oauth/token", "/api/mcp/connettore/alfa-beta"]) assert.equal(matches(path), false, path);
+  assert.match(read("src/lib/connector/app-deps.ts"), /agentKeyCandidates\(candidates\)/, "il connettore revoca anche le chiavi dell'agente");
   assert.match(proxy, /if \(pathname\.startsWith\("\/api\/"\)\) return apiUrlGuard\(req\);/, "prima di ogni altra regola");
   assert.match(proxy, /await revokeCiKeysInUrl\(leaked\);/);
   assert.match(proxy, /status: 400/);

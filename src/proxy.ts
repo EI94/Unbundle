@@ -26,7 +26,9 @@ function nextWithPath(req: NextRequest) {
 /**
  * (8.3a, revisione di sicurezza) Ogni indirizzo di `/api/*`: una chiave dell'agente o della CI dentro l'indirizzo si revoca
  * subito e la richiesta si rifiuta (400), in ogni rotta, anche in quelle che non la usano. Gli altri indirizzi passano
- * senza niente: il controllo è una stringa, la revoca solo quando serve.
+ * senza niente: il controllo è una stringa, la revoca solo quando serve. Fuori dal proxy restano i percorsi OAuth della fase 2
+ * del connettore (`/api/oauth/*`, `/api/mcp/connettore/*`, docs/connettore/OAUTH-FASE2.md §17): lì le chiavi le cerca e le
+ * revoca il connettore stesso (`gateConnectorRequest`).
  */
 function apiUrlGuard(req: NextRequest): NextResponse {
   const leaked = leakedKeysInUrl(req.url);
@@ -129,5 +131,5 @@ export function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/login", "/register", "/install/slack", "/api/:path*"],
+  matcher: ["/dashboard/:path*", "/login", "/register", "/install/slack", "/api/((?!oauth/|mcp/connettore/).*)"],
 };
