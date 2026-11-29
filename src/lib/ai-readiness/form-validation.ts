@@ -20,6 +20,11 @@ export function validateSurveyPayload(params: {
   }
   for (const question of params.template.questions) {
     if (!question.required) continue;
+    if (params.payload.answers[question.id] == null && question.answerType === "text") {
+      // (RB-3) Una domanda libera obbligatoria: si scrive, non si seleziona.
+      errors[`question__${question.id}`] = "Scrivi una risposta.";
+      continue;
+    }
     if (params.payload.answers[question.id] == null) {
       // Solo le domande con allowUnsure mostrano davvero l'opzione «Non so»:
       // promettergliela altrove lascia il rispondente a cercare un pulsante
