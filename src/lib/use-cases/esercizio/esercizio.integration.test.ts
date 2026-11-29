@@ -617,3 +617,232 @@ test("la card «Agente fermo»: solo mentre è fermo e il caso non è chiuso; la
   assert.deepEqual((await q(`SELECT kind FROM use_case_alerts WHERE use_case_id = $1`, [ids.uc1])).map((r) => r.kind), ["lentezza"]);
   await resetExercise();
 });
+
+// ─── Le correzioni della revisione ───────────────────────────────────
+
+/** L'ok ai sub-responsabili del workspace, per le e-mail con il finto mailer (la tabella è in sola aggiunta: una volta). */
+async function ackSubprocessors(): Promise<void> {
+  const { SUBPROCESSORS_VERSION } = await import("../../uc/legal/subprocessors.ts");
+  await q(
+    `INSERT INTO uc_subprocessor_acks (workspace_id, list_version, statement_text, declared_by_user_id, declared_by_role)
+     SELECT $1::uuid, $2, 'Autorizzazione di prova', $3::uuid, 'function_lead'
+     WHERE NOT EXISTS (SELECT 1 FROM uc_subprocessor_acks WHERE workspace_id = $1::uuid AND list_version = $2)`,
+    [ids.ws, SUBPROCESSORS_VERSION, ids.client],
+  );
+}
+const MAIL_ENV = { UC_ENABLED: "true", RESEND_API_KEY: "re_prova", UC_EMAIL_FROM: "Unbundle <notifiche@example.test>", NEXT_PUBLIC_APP_URL: "https://app.example.test", UC_LS_EMAIL_DOMAINS: "ls.test" };
+const UNREAD = "Registrato; l'agente non lo legge ancora.";
+
+test("(revisione) l'agente che non ha mai letto lo stato (modello 1.6.0): «Ferma» e i gradini registrati, e lo dicono la pagina, lo storico, la campanella e l'e-mail; letto lo stato, no", opts, async () => {
+  await clearKeys();
+  await resetExercise();
+  await ackSubprocessors();
+  const t = T1();
+  const sent: { to: string; subject: string; text: string }[] = [];
+  const mailer = { send: async (email: { to: string; subject: string; text: string; html: string }) => (sent.push(email), { ok: true as const }) };
+  const { listUseCaseBellRows } = await import("../../db/queries/use-case-notifications.ts");
+  const bellRow = async (kind: string) => (await listUseCaseBellRows({ userId: ids.lead, workspaceId: ids.ws, limit: 20, days: 7, now: new Date() })).find((b) => b.kind === kind);
+  const unreadOf = async (kind: string) =>
+    (await q(`SELECT unread_by_agent FROM use_case_agent_events WHERE use_case_id = $1 AND kind = $2 ORDER BY created_at DESC LIMIT 1`, [ids.uc1, kind]))[0]?.unread_by_agent;
+
+  // Mai letto: «Ferma» resta registrato; l'agente non lo vede.
+  const stopped = await ex.stopAgent(exec, t, actor("dev"), { why: "Prezzi vecchi" }, LS);
+  assert.ok(stopped.ok && stopped.value.agentReads === false, "registrato, l'agente non legge ancora");
+  assert.equal(await unreadOf("fermato"), true);
+  const read = await ex.readExercise(exec, t, { roles: ["ls_lead"], readOnly: false });
+  assert.equal(read?.view.notReadYet, true, "la riga «non legge ancora» nella sezione");
+  assert.equal(read?.view.history[0]?.unread, true, "lo storico: «registrato; l'agente non lo legge ancora»");
+  assert.equal((await bellRow("agente_fermo"))?.agentUnaware, true);
+  await dispatch.dispatchDue({ caseId: ids.case1, executor: exec, env: MAIL_ENV, mailer });
+  assert.ok(sent.length > 0);
+  for (const m of sent) assert.ok(m.text.includes(UNREAD) && !m.text.includes("non agisce più") && !/entro un minuto/.test(m.text), m.text);
+  // Riaccendere: registrato anche lui.
+  sent.splice(0);
+  const restarted = await ex.restartAgent(exec, t, actor("lead"), { why: "Listino aggiornato", boardOk: null, version: Number((await state()).version) }, LS);
+  assert.ok(restarted.ok && restarted.value.agentReads === false);
+  assert.equal(await unreadOf("riacceso"), true);
+  await dispatch.dispatchDue({ caseId: ids.case1, executor: exec, env: MAIL_ENV, mailer });
+  assert.ok(sent.length > 0 && sent.every((m) => m.text.includes(UNREAD)));
+
+  // L'agente legge lo stato: da qui «Ferma» vale, senza la riga «registrato».
+  const key = await issue();
+  assert.equal((await call(routes.stato.GET, `agente/stato?caso=${CODE.uc1}`, { key })).status, 200);
+  afterQueue().splice(0);
+  sent.splice(0);
+  const again = await ex.stopAgent(exec, t, actor("dev"), { why: "Di nuovo prezzi vecchi" }, LS);
+  assert.ok(again.ok && again.value.agentReads === true);
+  assert.equal(await unreadOf("fermato"), false);
+  const after = await ex.readExercise(exec, t, { roles: ["ls_lead"], readOnly: false });
+  assert.equal(after?.view.notReadYet, false);
+  assert.equal(after?.view.history[0]?.unread, false);
+  assert.equal((await bellRow("agente_fermo"))?.agentUnaware, false);
+  await dispatch.dispatchDue({ caseId: ids.case1, executor: exec, env: MAIL_ENV, mailer });
+  assert.ok(sent.length > 0);
+  for (const m of sent) assert.ok(m.text.includes("non agisce più") && !m.text.includes(UNREAD), m.text);
+  afterQueue().splice(0);
+});
+
+test("(revisione) G2: solo le evals di main dalla CI con i modelli veri; quelle dalla CLI o con i modelli finti non aprono il gate", opts, async () => {
+  const gates = await import("../../db/queries/use-case-esercizio-gates.ts");
+  const t2 = { workspaceId: ids.ws, useCaseId: ids.uc2 };
+  await q(`DELETE FROM use_case_eval_runs WHERE use_case_id = $1`, [ids.uc2]);
+  const evalRun = async (source: "cli" | "ci", fake: boolean, minutesAgo: number) => {
+    const [run] = await q(
+      `INSERT INTO use_case_eval_runs (use_case_id, workspace_id, kind, level, branch, commit_sha, cases_total, source, fake_models, created_at)
+       VALUES ($1, $2, 'evals', 'pull_request', 'main', $3, 28, $4, $5, now() - make_interval(mins => $6)) RETURNING id`,
+      [ids.uc2, ids.ws, randomBytes(20).toString("hex"), source, fake, minutesAgo],
+    );
+    await q(
+      `INSERT INTO use_case_eval_results (run_id, use_case_id, workspace_id, model, current, quality, passed, total, thresholds_met)
+       VALUES ($1, $2, $3, 'anthropic/claude-haiku-5-5', true, 0.96, 27, 28, true)`,
+      [run.id, ids.uc2, ids.ws],
+    );
+    return String(run.id);
+  };
+  const approve = () =>
+    gates.approveG2(exec, { ...t2, caseId: ids.case2, dossierStatus: "in_sviluppo", roles: ["ls_lead"], readOnly: false, actorUserId: ids.lead });
+  try {
+    await evalRun("cli", false, 40);
+    assert.equal(await gates.g2Evals(exec, t2), null, "dalla CLI di una persona: no");
+    const refused = await approve();
+    assert.equal(refused.ok ? null : refused.code, "evals");
+    await evalRun("ci", true, 30);
+    assert.equal(await gates.g2Evals(exec, t2), null, "dalla CI con i modelli finti: no");
+    const ci = await evalRun("ci", false, 20);
+    await evalRun("cli", false, 10);
+    assert.equal((await gates.g2Evals(exec, t2))?.runId, ci, "l'ultima della CI con i modelli veri, anche con una della CLI dopo");
+    const approved = await approve();
+    assert.ok(approved.ok, approved.ok ? "" : approved.code);
+    assert.equal((await q(`SELECT status FROM uc_cases WHERE id = $1`, [ids.case2]))[0].status, "backtest");
+    const [gate] = await q(`SELECT gate_key, decision, computed FROM uc_gate_reviews WHERE case_id = $1`, [ids.case2]);
+    assert.deepEqual([gate.gate_key, gate.decision, (gate.computed as Row).evals], ["G2", "approvato", ci]);
+  } finally {
+    await q(`DELETE FROM uc_gate_reviews WHERE case_id = $1`, [ids.case2]);
+    await q(`UPDATE uc_cases SET status = 'in_sviluppo' WHERE id = $1`, [ids.case2]);
+    await q(`DELETE FROM use_case_eval_runs WHERE use_case_id = $1`, [ids.uc2]);
+  }
+});
+
+test("(revisione) D5 a ogni controllo: ai gradini 3-4, con un allarme critico aperto (già aperto, o diventato critico), si torna al 2; senza, no", opts, async () => {
+  const { alertTodoText } = await import("./view.ts");
+  const t = T1();
+  const runs = (n: number, errors: number, minutesAgo: number) =>
+    q(
+      `INSERT INTO use_case_agent_runs (workspace_id, use_case_id, outcome, duration_ms, occurred_at)
+       SELECT $1, $2, CASE WHEN g <= $4 THEN 'errore' ELSE 'fatto' END, 1000, now() - make_interval(mins => $5) - make_interval(secs => g) FROM generate_series(1, $3) g`,
+      [ids.ws, ids.uc1, n, errors, minutesAgo],
+    );
+  const events = async () => (await q(`SELECT kind, side, from_step, to_step, note, unread_by_agent FROM use_case_agent_events WHERE use_case_id = $1 ORDER BY created_at`, [ids.uc1]));
+
+  // Un allarme critico già aperto (arrivato con un ok, o prima del gradino 3): il controllo lo vede e riporta al 2.
+  await resetExercise(ids.uc1, "stabilizzazione");
+  await q(`INSERT INTO use_case_agent_state (use_case_id, workspace_id, step) VALUES ($1, $2, '3_da_solo_con_soglia')`, [ids.uc1, ids.ws]);
+  await q(`INSERT INTO use_case_alerts (workspace_id, use_case_id, kind, severity, judge, facts) VALUES ($1, $2, 'giudice_critico', 'critico', 'fonte_prezzo', '{"valore": 1}')`, [ids.ws, ids.uc1]);
+  const first = await check.runExerciseCheck(exec, t, { lsDomains: LS, force: true });
+  assert.deepEqual([first.opened, first.fellBackTo], [0, "2_approva_una_persona"]);
+  assert.deepEqual([(await state()).step, (await state()).active], ["2_approva_una_persona", true], "al gradino 2, mai fermo");
+  assert.deepEqual(await events(), [
+    {
+      kind: "sceso_da_solo",
+      side: "unbundle",
+      from_step: "3_da_solo_con_soglia",
+      to_step: "2_approva_una_persona",
+      note: alertTodoText({ kind: "giudice_critico", facts: { valore: 1 }, judge: "fonte_prezzo" }),
+      unread_by_agent: true,
+    },
+  ]);
+  assert.deepEqual(await bellTo("gradino_nuovo"), sorted("lead", "dev", "outside", "board", "client"));
+  const second = await check.runExerciseCheck(exec, t, { lsDomains: LS, force: true });
+  assert.equal(second.fellBackTo, null, "al gradino 2 niente da fare");
+  assert.equal((await events()).length, 1);
+
+  // Un allarme «da guardare» che diventa critico in questo controllo: al 2 anche lui.
+  await resetExercise(ids.uc1, "stabilizzazione");
+  await q(`INSERT INTO use_case_agent_state (use_case_id, workspace_id, step) VALUES ($1, $2, '4_da_solo')`, [ids.uc1, ids.ws]);
+  await q(`INSERT INTO use_case_alerts (workspace_id, use_case_id, kind, severity, facts) VALUES ($1, $2, 'errori', 'da_guardare', '{"valore": 0.03}')`, [ids.ws, ids.uc1]);
+  await runs(50, 4, 30);
+  const escalated = await check.runExerciseCheck(exec, t, { lsDomains: LS, force: true });
+  assert.deepEqual([escalated.opened, escalated.fellBackTo], [0, "2_approva_una_persona"]);
+  assert.deepEqual((await q(`SELECT severity, status FROM use_case_alerts WHERE use_case_id = $1`, [ids.uc1]))[0], { severity: "critico", status: "aperto" });
+  assert.equal((await state()).step, "2_approva_una_persona");
+  assert.deepEqual((await events()).map((e) => [e.kind, e.from_step]), [["sceso_da_solo", "4_da_solo"]]);
+
+  // Solo un allarme da guardare: resta al gradino 3.
+  await resetExercise(ids.uc1, "stabilizzazione");
+  await q(`INSERT INTO use_case_agent_state (use_case_id, workspace_id, step) VALUES ($1, $2, '3_da_solo_con_soglia')`, [ids.uc1, ids.ws]);
+  await q(`INSERT INTO use_case_alerts (workspace_id, use_case_id, kind, severity, facts) VALUES ($1, $2, 'costo', 'da_guardare', '{"valore": 40, "soglia": 30}')`, [ids.ws, ids.uc1]);
+  const calm = await check.runExerciseCheck(exec, t, { lsDomains: LS, force: true });
+  assert.equal(calm.fellBackTo, null);
+  assert.equal((await state()).step, "3_da_solo_con_soglia");
+  assert.deepEqual(await events(), []);
+  await resetExercise();
+});
+
+test("(revisione) per salire contano gli esiti del gradino di adesso; l'ultimo allarme critico conta da quando si è chiuso, uno aperto adesso", opts, async () => {
+  await resetExercise(ids.uc1, "stabilizzazione");
+  const t = T1();
+  const now = new Date();
+  await q(`INSERT INTO use_case_agent_state (use_case_id, workspace_id, step, step_since) VALUES ($1, $2, '1_propone', now() - interval '3 days')`, [ids.uc1, ids.ws]);
+  const outcomes = (n: number, daysAgo: number) =>
+    q(
+      `INSERT INTO use_case_agent_runs (workspace_id, use_case_id, outcome, duration_ms, human_outcome, human_outcome_at, occurred_at)
+       SELECT $1, $2, 'fatto', 900, 'accettata', now() - make_interval(days => $4) - make_interval(mins => g) + interval '1 minute', now() - make_interval(days => $4) - make_interval(mins => g)
+       FROM generate_series(1, $3) g`,
+      [ids.ws, ids.uc1, n, daysAgo],
+    );
+  await outcomes(30, 5);
+  await outcomes(12, 1);
+  // Il gradino di partenza, mai cambiato: da sempre.
+  assert.equal((await ex.loadExerciseFacts(exec, t, now)).weeks[0].outcomes, 42);
+  // Dopo un ok (o una discesa): solo dal suo inizio.
+  await q(`INSERT INTO use_case_agent_events (workspace_id, use_case_id, kind, from_step, to_step, side, actor_user_id) VALUES ($1, $2, 'approvato', '0_ombra', '1_propone', 'cliente', $3)`, [
+    ids.ws,
+    ids.uc1,
+    ids.board,
+  ]);
+  const facts = await ex.loadExerciseFacts(exec, t, now);
+  assert.deepEqual([facts.weeks.length, facts.weeks[0].outcomes, facts.weeks[0].clean], [8, 12, 12]);
+  // Nessun allarme critico: null. Chiuso due giorni fa: da quando si è chiuso, non da quando si è aperto.
+  assert.equal(facts.lastCriticalAt, null);
+  await q(
+    `INSERT INTO use_case_alerts (workspace_id, use_case_id, kind, severity, status, opened_at, closed_at, closed_how) VALUES ($1, $2, 'errori', 'critico', 'chiuso', now() - interval '30 days', now() - interval '2 days', 'rientrato')`,
+    [ids.ws, ids.uc1],
+  );
+  const closed = (await ex.loadExerciseFacts(exec, t, now)).lastCriticalAt;
+  assert.ok(closed && Math.abs(closed.getTime() - (Date.now() - 2 * 86_400_000)) < 120_000, String(closed));
+  // Uno aperto da 40 giorni conta adesso: nessuna calma finché è aperto.
+  await q(`INSERT INTO use_case_alerts (workspace_id, use_case_id, kind, severity, opened_at, facts) VALUES ($1, $2, 'silenzio', 'critico', now() - interval '40 days', '{"valore": 200}')`, [ids.ws, ids.uc1]);
+  assert.equal((await ex.loadExerciseFacts(exec, t, now)).lastCriticalAt?.getTime(), now.getTime());
+  await resetExercise();
+});
+
+test("(revisione) «Pronto per il gradino»: solo dal collaudo in poi e senza una richiesta aperta; una volta per gradino", opts, async () => {
+  await resetExercise(ids.uc1, "in_sviluppo");
+  const t = T1();
+  await q(`INSERT INTO use_case_agent_state (use_case_id, workspace_id) VALUES ($1, $2)`, [ids.uc1, ids.ws]);
+  // 120 esiti in ombra uguali alle persone: le misure per il gradino 1 ci sono.
+  await q(
+    `INSERT INTO use_case_agent_runs (workspace_id, use_case_id, outcome, duration_ms, human_outcome, human_outcome_at, occurred_at)
+     SELECT $1, $2, 'fatto', 900, 'uguale', now() - make_interval(mins => g) + interval '30 seconds', now() - make_interval(mins => g) FROM generate_series(1, 120) g`,
+    [ids.ws, ids.uc1],
+  );
+  const notified = async () => (await q(`SELECT ready_notified_step FROM use_case_agent_state WHERE use_case_id = $1`, [ids.uc1]))[0].ready_notified_step;
+  // In sviluppo: le misure ci sono, ma non si chiede ancora.
+  await check.runExerciseCheck(exec, t, { lsDomains: LS, force: true });
+  assert.deepEqual([await bellTo("gradino_pronto"), await notified()], [[], null]);
+  const early = await ex.readExercise(exec, t, { roles: ["ls_lead"], readOnly: false });
+  assert.deepEqual([early?.view.readiness.ready, early?.view.readyToAsk], [true, false]);
+  // In collaudo: al responsabile, una volta.
+  await q(`UPDATE uc_cases SET status = 'collaudo' WHERE id = $1`, [ids.case1]);
+  await check.runExerciseCheck(exec, t, { lsDomains: LS, force: true });
+  assert.deepEqual([await bellTo("gradino_pronto"), await notified()], [[ids.lead], "1_propone"]);
+  // Con una richiesta aperta, niente «pronto» (anche rimettendo a zero il promemoria).
+  assert.ok((await ex.requestStep(exec, t, actor("lead"), { to: "1_propone", why: "In ombra uguale alle persone", version: Number((await state()).version) }, LS)).ok);
+  await q(`DELETE FROM use_case_notifications WHERE use_case_id = $1 AND kind = 'gradino_pronto'`, [ids.uc1]);
+  await q(`UPDATE use_case_agent_state SET ready_notified_step = NULL WHERE use_case_id = $1`, [ids.uc1]);
+  await check.runExerciseCheck(exec, t, { lsDomains: LS, force: true });
+  assert.deepEqual([await bellTo("gradino_pronto"), await notified()], [[], null]);
+  const asked = await ex.readExercise(exec, t, { roles: ["ls_lead"], readOnly: false });
+  assert.equal(asked?.view.readyToAsk, false);
+  await resetExercise();
+});

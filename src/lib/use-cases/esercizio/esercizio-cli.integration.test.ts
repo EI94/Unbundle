@@ -2,6 +2,7 @@ import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import * as nodeModule from "node:module";
+import { EXERCISE_REFUSALS, EXERCISE_TEXT } from "./text.ts";
 /** `module.registerHooks` di Node 24 (i tipi di @types/node del progetto non lo hanno ancora). */
 type ResolveResult = { url: string; shortCircuit?: boolean };
 const { registerHooks } = nodeModule as unknown as {
@@ -11,7 +12,8 @@ const { registerHooks } = nodeModule as unknown as {
 // L'esercizio dalla CLI, dalla CI e dalla fabbrica sul database del pacchetto (rilascio 8.3a, RILASCIO-8.3a-CONTRATTO.md §3.6,
 // §4, §6; RILASCIO-8.3-SPEC.md §4.2):
 // - `GET /api/cli/esercizio`: tutto «Esercizio» a chi legge il progetto, il blocco di testo, lo stato della chiave (mai la
-//   chiave); `POST`: le azioni con `Idempotency-Key`, i rifiuti con il loro stato, le impostazioni solo da main;
+//   chiave; la chiave e la prova mai ai ruoli del cliente); `POST`: le azioni con `Idempotency-Key`, i rifiuti con il loro
+//   stato, le impostazioni mai (solo dalla CI); chi rivede un giudizio non resta nel registro dell'idempotenza;
 // - `POST /api/ci/impostazioni`: la CI di main scrive le impostazioni del caso registrato;
 // - i giudici accesi con il tetto e l'ok del titolare, attivi finché la spesa del mese sta sotto il tetto; la revisione;
 // - l'Agent Factory («Da fare per te», la coda), la riga del brief, «Collega l'agente» a chi gestisce la chiave;
@@ -222,17 +224,28 @@ test("GET /api/cli/esercizio: tutto «Esercizio» a chi legge il progetto, il te
   const lead = await cliGet("lead");
   assert.equal(lead.status, 200, lead.text);
   assert.equal(lead.json.caso, CODE.uc1);
-  assert.ok(String(lead.json.testo).startsWith(`${CODE.uc1} · acceso · gradino 0 di 4 (in ombra) · nessun allarme\nUltimi 7 giorni: 30 esecuzioni`), String(lead.json.testo));
+  // L'agente non ha mai letto lo stato: la riga che lo dice, subito sotto lo stato.
+  assert.ok(
+    String(lead.json.testo).startsWith(`${CODE.uc1} · acceso · gradino 0 di 4 (in ombra) · nessun allarme\n${EXERCISE_TEXT.notReadYet}\nUltimi 7 giorni: 30 esecuzioni`),
+    String(lead.json.testo),
+  );
   assert.deepEqual(lead.json.chiave, { stato: "mai_usata", prefisso: created.value.prefix, scade: created.value.expiresAt.toISOString(), ultimoUso: null });
   assert.ok(!lead.text.includes(created.value.key));
   assert.deepEqual(lead.json.puoi, { fermare: true, riaccendere: true, chiedere: true, approvare: false, chiedereModifica: false, scendere: true, chiudereAllarmi: true, rivedereGiudizi: true });
   const watcher = await cliGet("watcher");
   assert.equal(watcher.status, 200, "l'osservatore legge");
   assert.ok(Object.values(watcher.json.puoi as Row).every((v) => v === false), "e non fa niente");
+  // Come la pagina: ai ruoli del cliente né lo stato della chiave né la prova al 10 %.
+  for (const person of ["watcher", "board"] as const) {
+    const client = await cliGet(person);
+    assert.deepEqual([client.json.chiave, client.json.prova], [null, null], person);
+    assert.ok(!client.text.includes(created.value.prefix), `${person}: nemmeno il prefisso`);
+  }
+  assert.notEqual((await cliGet("outside")).json.chiave, null, "chi costruisce da fuori vede lo stato della chiave");
   assert.deepEqual((await cliGet("board", CODE.uc2)).status, 404, "un caso dove non ha un ruolo: come uno che non c'è");
 });
 
-test("POST /api/cli/esercizio: le azioni con Idempotency-Key, ripetute una volta; i rifiuti con il loro stato; le impostazioni solo da main", opts, async () => {
+test("POST /api/cli/esercizio: le azioni con Idempotency-Key, ripetute una volta; i rifiuti con il loro stato; le impostazioni mai, solo dalla CI", opts, async () => {
   await reset();
   assert.deepEqual([(await cliPost("board", { azione: "ferma", perche: "Prezzi vecchi" }, null)).status], [400], "senza Idempotency-Key");
   const key = newIdem();
@@ -254,14 +267,15 @@ test("POST /api/cli/esercizio: le azioni con Idempotency-Key, ripetute una volta
   assert.deepEqual([outside.status, codeOf(outside)], [403, "esterno"]);
   const unknown = await cliPost("lead", { azione: "spegni" });
   assert.deepEqual([unknown.status, codeOf(unknown)], [400, "azione"]);
-  // Le impostazioni: chi costruisce, da main; l'ultimo invio vale.
-  const settings = { azione: "impostazioni", commit: SHA, versioneModello: "1.9.0", profilo: "codice", gradini: { riserva: "1_propone", obiettivo: "2_approva_una_persona" } };
-  const branch = await cliPost("dev", { ...settings, ramo: "feat/prova" });
-  assert.deepEqual([branch.status, codeOf(branch)], [400, "dati_non_validi"]);
-  assert.equal((await cliPost("board", { ...settings, ramo: "main" })).status, 403, "le manda chi costruisce");
-  assert.equal((await cliPost("dev", { ...settings, ramo: "main" })).status, 200);
-  const [saved] = await q(`SELECT commit_sha, source, fallback_step, target_step FROM use_case_agent_settings WHERE use_case_id = $1`, [ids.uc1]);
-  assert.deepEqual(saved, { commit_sha: SHA, source: "cli", fallback_step: "1_propone", target_step: "2_approva_una_persona" });
+  // Le impostazioni (soglie, «critico», profilo, tracce, limiti): solo dalla CI di main, con la chiave della CI. Dalla CLI
+  // nessuno, nemmeno chi costruisce e nemmeno con `ramo: main`: 403 con il testo che porta alla CI.
+  const settings = { azione: "impostazioni", commit: SHA, versioneModello: "1.9.0", profilo: "codice", gradini: { riserva: "1_propone", obiettivo: "2_approva_una_persona" }, allarmi: { errori: 0.5 } };
+  for (const person of ["lead", "dev", "outside", "board"] as const) {
+    const refused = await cliPost(person, { ...settings, ramo: "main" });
+    assert.deepEqual([refused.status, codeOf(refused)], [403, "solo_ci"], person);
+    assert.equal((refused.json.errore as Row).messaggio, EXERCISE_REFUSALS.solo_ci);
+  }
+  assert.equal((await q(`SELECT count(*)::int AS n FROM use_case_agent_settings WHERE use_case_id = $1`, [ids.uc1]))[0].n, 0, "niente scritto");
   afterQueue().splice(0);
 });
 
@@ -321,6 +335,18 @@ test("i giudici: accesi con il tetto e l'ok del titolare; attivi finché la spes
   const again = await ex.reviewJudgment(exec, T1(), dev, { judgmentId: judgment.id, right: true });
   assert.equal(again.ok ? null : again.code, "gia_rivisto");
   assert.deepEqual((await q(`SELECT agrees, agreement_source FROM use_case_judgments WHERE id = $1`, [judgment.id]))[0], { agrees: false, agreement_source: "revisione" });
+  // Dalla CLI: la revisione con `Idempotency-Key`, ripetuta una volta; nel registro dell'idempotenza mai chi l'ha fatta (D9).
+  await q(`INSERT INTO use_case_judgments (workspace_id, use_case_id, run_ref, judge, passed, model, cost_usd) VALUES ($1, $2, 'run_00000002', 'fonte_prezzo', true, 'anthropic/claude-haiku-5-5', 0)`, [ids.ws, ids.uc1]);
+  const [second] = await q(`SELECT id FROM use_case_judgments WHERE use_case_id = $1 AND run_ref = 'run_00000002'`, [ids.uc1]);
+  const once = newIdem();
+  const reviewed = await cliPost("dev", { azione: "giudica", giudizio: second.id, ragione: true }, once);
+  assert.deepEqual([reviewed.status, reviewed.json], [200, { fatto: true, azione: "giudica" }], reviewed.text);
+  assert.deepEqual((await cliPost("dev", { azione: "giudica", giudizio: second.id, ragione: true }, once)).json, { fatto: true, azione: "giudica", ripetuta: true });
+  const registry = await q(`SELECT principal_key, result FROM use_case_mcp_requests WHERE workspace_id = $1 AND tool = 'esercizio.giudica'`, [ids.ws]);
+  assert.equal(registry.length, 1);
+  assert.equal(registry[0].principal_key, `esercizio-giudica:${ids.uc1}`, "il caso, non la persona né il suo token");
+  assert.ok(!JSON.stringify(registry).includes(ids.dev), "mai chi ha rivisto");
+  assert.deepEqual((await q(`SELECT agrees, agreement_source FROM use_case_judgments WHERE id = $1`, [second.id]))[0], { agrees: true, agreement_source: "revisione" });
   assert.ok((await ex.switchJudges(exec, T1(), lead, { on: false, capUsd: null, sample: null, ownerOk: null })).ok);
   assert.deepEqual(await stato(), { attivi: false, campione: 0.1 });
   afterQueue().splice(0);
@@ -347,7 +373,10 @@ test("l'Agent Factory e il brief: «Da fare per te» di chi guarda, la coda dei 
   assert.equal(forLead.todos.find((t) => t.kind === "allarme")?.text, "Errori in aumento: 8 % delle ultime 50 esecuzioni.");
   assert.deepEqual(forLead.byCase.get(ids.uc1)?.line.active, false);
   assert.equal(forLead.byCase.get(ids.uc1)?.rodaggio, false, "in collaudo, non ancora in rodaggio");
-  assert.deepEqual(forLead.queue, [{ code: CODE.uc1, useCaseId: ids.uc1, text: "Il giudice «fonte prezzo» è d'accordo con le persone 5 volte su 10: rivedi la rubrica." }]);
+  assert.deepEqual(forLead.queue, [
+    { key: `giudice:${ids.uc1}:fonte_prezzo`, code: CODE.uc1, useCaseId: ids.uc1, text: "Il giudice «fonte prezzo» è d'accordo con le persone 5 volte su 10: rivedi la rubrica." },
+  ]);
+  assert.equal(forLead.more, 0, "sotto il massimo nessun «e altri»");
   const forDev = await todosOf("dev", true);
   assert.deepEqual(forDev.todos.map((t) => t.kind), ["allarme"], "chi sviluppa: l'allarme, non il fermo né la chiave");
   const forBoard = await todosOf("board", false);
@@ -414,6 +443,13 @@ test("l'MCP dell'agente: `report_run`, `esito` e `stato` con la chiave del caso,
   };
   const init = await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "prova", version: "1.0.0" } } });
   assert.equal(init.status, 200);
+  // Un batch JSON-RPC: 400, niente scritto (il limite della chiave conta una richiesta, una chiamata).
+  const batch = await rpc([
+    { jsonrpc: "2.0", id: 90, method: "tools/call", params: { name: "report_run", arguments: { esito: "fatto", durata_ms: 10, quando: new Date().toISOString() } } },
+    { jsonrpc: "2.0", id: 91, method: "tools/call", params: { name: "report_run", arguments: { esito: "fatto", durata_ms: 10, quando: new Date().toISOString() } } },
+  ]);
+  assert.deepEqual([batch.status, (batch.json.errore as Row | undefined)?.codice], [400, "batch"]);
+  assert.equal((await q(`SELECT count(*)::int AS n FROM use_case_agent_runs WHERE use_case_id = $1`, [ids.uc1]))[0].n, 0);
   const list = await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
   assert.deepEqual(((list.json.result as Row).tools as Row[]).map((t) => t.name).sort(), ["esito", "report_run", "stato"]);
   const toolCall = (id: number, name: string, args: Row) => rpc({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
