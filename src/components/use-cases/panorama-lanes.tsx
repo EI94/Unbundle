@@ -9,6 +9,7 @@ import { agentLabel, NO_AGENT_PARAM, type AgentPalette } from "@/lib/use-cases/a
 import type { CostBandInfo } from "@/lib/use-cases/cost-bands";
 import { FIGURE_SEPARATOR, formatInteger } from "@/lib/use-cases/format";
 import { keepTogether } from "@/lib/use-cases/line-breaks";
+import { EXERCISE_CARD_TEXT } from "@/lib/use-cases/esercizio/text";
 import type { ReferentStateKey } from "@/lib/use-cases/referent/use-case-state";
 import {
   LANE_PREVIEW,
@@ -311,7 +312,7 @@ export function PanoramaLanes({
               const dossier = cardOf(item.id);
               return dossier ? (
                 <li key={item.id} data-slot="lane-card" data-id={item.id} data-lane="in_realizzazione" className="min-w-0">
-                  <DossierCard card={dossier} agentStopped={stoppedOf(item.id)} className="h-full gap-2 px-3 py-2.5 ring-input" />
+                  <DossierCard card={dossier} agentStopped={stoppedOf(item.id) ? EXERCISE_CARD_TEXT.stopped : null} className="h-full gap-2 px-3 py-2.5 ring-input" />
                 </li>
               ) : (
                 <LaneCard

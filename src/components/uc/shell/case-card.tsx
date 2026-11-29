@@ -6,7 +6,6 @@ import { ProgressToGate } from "@/components/uc/ui/progress-to-gate";
 import { StatusDot } from "@/components/uc/ui/status-dot";
 import { cn } from "@/lib/utils";
 import { REALIZATION_TEXT, type DossierCardView } from "@/lib/uc/views/realization";
-import { EXERCISE_CARD_TEXT } from "@/lib/use-cases/esercizio/text";
 
 /**
  * La card di un dossier in realizzazione (DESIGN §3.1): colonna «In
@@ -20,7 +19,7 @@ import { EXERCISE_CARD_TEXT } from "@/lib/use-cases/esercizio/text";
  * `uc-nav.ts`): nessuna lettura qui. Niente template, versione, «% verde» né
  * «G1».
  */
-export function DossierCard({ card, agentStopped = false, className }: { card: DossierCardView; agentStopped?: boolean; className?: string }) {
+export function DossierCard({ card, agentStopped = null, className }: { card: DossierCardView; agentStopped?: string | null; className?: string }) {
   const body = (
     <>
       <p className="line-clamp-2 text-sm font-semibold break-words">
@@ -33,8 +32,8 @@ export function DossierCard({ card, agentStopped = false, className }: { card: D
         {card.title}
       </p>
       <StatusDot tone={card.statusTone} label={card.statusLabel} />
-      {/* (Rilascio 8.3a, §4.2) Solo mentre l'agente è fermo, per chi vede la card: nient'altro. */}
-      {agentStopped && <StatusDot tone="rosso" label={EXERCISE_CARD_TEXT.stopped} />}
+      {/* (Rilascio 8.3a, §4.2) «Agente fermo», solo mentre l'agente è fermo: il testo lo dà chi monta la card (la Panoramica). */}
+      {agentStopped ? <StatusDot tone="rosso" label={agentStopped} /> : null}
       {card.progress && <ProgressToGate size="sm" ok={card.progress.ok} required={card.progress.required} inReview={card.progress.inReview} />}
       {(card.context || card.href) && (
         <p className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">

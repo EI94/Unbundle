@@ -24,7 +24,7 @@ import { judgeCalibration } from "../../use-cases/esercizio/measures.ts";
 import { exerciseView, alertTodoText, type ExerciseFacts } from "../../use-cases/esercizio/view.ts";
 import { ALERTS_RETENTION_MONTHS, CHECK_THROTTLE_SECONDS, RUNS_RETENTION_MONTHS, type Step } from "../../use-cases/esercizio/vocab.ts";
 import { runAgentKeysSweep } from "./use-case-agent-keys.ts";
-import { EXERCISE_FORMAT, RUN_COUNTS, countsOf, loadExerciseFacts, scopeFor } from "./use-case-esercizio.ts";
+import { EXERCISE_FORMAT, RUN_COUNTS, countsOf, loadExerciseFacts, scopeFor, stateLockSql, stopStatements } from "./use-case-esercizio.ts";
 import { EXERCISE_AUDIENCE, exerciseEmailSql, exerciseNoticeSql, romeDaySql, type ExerciseTarget } from "./use-case-esercizio-notify.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
 
@@ -160,20 +160,11 @@ export async function runExerciseCheck(executor: UcExecutor, target: ExerciseTar
   const scope = await scopeFor(executor, opts.lsDomains);
   const statements: UcStatement[] = [];
 
-  // 1. Un caso sospeso o chiuso ferma l'agente (da Unbundle).
+  // 1. Un caso sospeso o chiuso ferma l'agente (da Unbundle), con le stesse istruzioni di «Ferma l'agente»: lo storico, la
+  // campanella e l'e-mail (solo per il sospeso) se era ancora acceso dopo il lock.
   if ((facts.dossierStatus === "sospeso" || facts.dossierStatus === "chiuso") && facts.active) {
-    const eventId = randomUUID();
     const note = facts.dossierStatus === "sospeso" ? "Lo use case è sospeso." : "Lo use case è chiuso.";
-    statements.push(
-      toStatement(ucSql`UPDATE use_case_agent_state SET active = false, stopped_at = now(), stopped_side = 'unbundle', stopped_note = ${cast(note, "text")},
-  version = version + 1, updated_at = now() WHERE use_case_id = ${cast(target.useCaseId, "uuid")} AND workspace_id = ${cast(target.workspaceId, "uuid")} AND active`),
-      toStatement(ucSql`INSERT INTO use_case_agent_events (id, workspace_id, use_case_id, kind, side, note)
-VALUES (${cast(eventId, "uuid")}, ${cast(target.workspaceId, "uuid")}, ${cast(target.useCaseId, "uuid")}, 'fermato', 'unbundle', ${cast(note, "text")})`),
-      exerciseNoticeSql(target, "agente_fermo", EXERCISE_AUDIENCE.team, scope, null, now),
-    );
-    if (facts.dossierStatus === "sospeso") {
-      statements.push(exerciseEmailSql(target, "agente_fermo", EXERCISE_AUDIENCE.team, scope, null, { eventId: cast(eventId, "uuid") }, cast(eventId, "text")));
-    }
+    statements.push(...stopStatements(target, { eventId: randomUUID(), side: "unbundle", note, actorUserId: null, scope, now, email: facts.dossierStatus === "sospeso" }));
     out.stopped = true;
   }
 
@@ -228,15 +219,18 @@ WHERE id = ${cast(existing.id, "uuid")} AND status = 'aperto'`),
     }
     // 3. Ai gradini 3-4 un allarme critico riporta l'agente al gradino 2 (D5).
     if (fallTo && fallNote) {
-      const eventId = randomUUID();
+      const eventId = cast(randomUUID(), "uuid");
+      const here = ucSql`use_case_id = ${cast(target.useCaseId, "uuid")} AND workspace_id = ${cast(target.workspaceId, "uuid")} AND step IN ('3_da_solo_con_soglia', '4_da_solo')`;
+      const fresh = ucSql`EXISTS (SELECT 1 FROM use_case_agent_events fe WHERE fe.id = ${eventId})`;
+      // Dopo il lock, sullo stato di adesso: lo storico solo se l'agente è ancora al gradino 3 o 4 (una persona può averlo già
+      // fatto scendere), poi il gradino.
       statements.push(
-        toStatement(ucSql`UPDATE use_case_agent_state SET step = ${cast(fallTo, "text")}, step_since = now(), requested_step = NULL, requested_at = NULL, requested_note = NULL,
-  ready_notified_step = NULL, version = version + 1, updated_at = now()
-WHERE use_case_id = ${cast(target.useCaseId, "uuid")} AND workspace_id = ${cast(target.workspaceId, "uuid")} AND step IN ('3_da_solo_con_soglia', '4_da_solo')`),
         toStatement(ucSql`INSERT INTO use_case_agent_events (id, workspace_id, use_case_id, kind, from_step, to_step, side, note)
-VALUES (${cast(eventId, "uuid")}, ${cast(target.workspaceId, "uuid")}, ${cast(target.useCaseId, "uuid")}, 'sceso_da_solo', ${cast(facts.step, "text")}, ${cast(fallTo, "text")}, 'unbundle', ${cast(fallNote, "text")})`),
-        exerciseNoticeSql(target, "gradino_nuovo", EXERCISE_AUDIENCE.team, scope, null, now),
-        exerciseEmailSql(target, "gradino_cambiato", EXERCISE_AUDIENCE.team, scope, null, { eventId: cast(eventId, "uuid") }, cast(eventId, "text")),
+SELECT ${eventId}, workspace_id, use_case_id, 'sceso_da_solo', step, ${cast(fallTo, "text")}, 'unbundle', ${cast(fallNote, "text")} FROM use_case_agent_state WHERE ${here}`),
+        toStatement(ucSql`UPDATE use_case_agent_state SET step = ${cast(fallTo, "text")}, step_since = now(), requested_step = NULL, requested_at = NULL, requested_note = NULL,
+  ready_notified_step = NULL, version = version + 1, updated_at = now() WHERE ${here}`),
+        exerciseNoticeSql(target, "gradino_nuovo", EXERCISE_AUDIENCE.team, scope, null, now, fresh),
+        exerciseEmailSql(target, "gradino_cambiato", EXERCISE_AUDIENCE.team, scope, null, { eventId }, ucSql`(${eventId})::text`, fresh),
       );
       out.fellBackTo = fallTo;
     }
@@ -263,8 +257,10 @@ VALUES (${cast(eventId, "uuid")}, ${cast(target.workspaceId, "uuid")}, ${cast(ta
   }
 
   if (statements.length > 0) {
-    const results = await executor.batch(statements);
-    out.emails = results.reduce((sum, rows, i) => sum + (/^INSERT INTO uc_notifications/.test(statements[i].text) ? rows.length : 0), 0);
+    // Il lock dello stato per primo: le azioni delle persone e il controllo cambiano lo stato uno alla volta.
+    const batch = [stateLockSql(target), ...statements];
+    const results = await executor.batch(batch);
+    out.emails = results.reduce((sum, rows, i) => sum + (/^INSERT INTO uc_notifications/.test(batch[i].text) ? rows.length : 0), 0);
   }
   return out;
 }

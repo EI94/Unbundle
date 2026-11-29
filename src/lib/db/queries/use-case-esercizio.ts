@@ -379,6 +379,43 @@ const DOSSIER_OPEN = (target: ExerciseTarget) =>
 const NO_CRITICAL = (target: ExerciseTarget) =>
   ucSql`NOT EXISTS (SELECT 1 FROM use_case_alerts ca WHERE ca.workspace_id = ${cast(target.workspaceId, "uuid")} AND ca.use_case_id = ${cast(target.useCaseId, "uuid")} AND ca.status = 'aperto' AND ca.severity = 'critico')`;
 
+const STATE_LOCK_PREFIX = "unbundle:use-case-esercizio-state:";
+
+/**
+ * L'advisory lock dello stato di un caso, per tutta la transazione: le azioni delle persone e il controllo cambiano lo stato
+ * uno alla volta, e ogni istruzione dopo il lock legge lo stato di adesso. Così «ferma» e «riaccendi» insieme: vince «ferma».
+ */
+export function stateLockSql(target: ExerciseTarget): UcStatement {
+  return toStatement(ucSql`SELECT pg_advisory_xact_lock(hashtext(${cast(`${STATE_LOCK_PREFIX}${target.useCaseId.toLowerCase()}`, "text")}))`);
+}
+
+/**
+ * «Ferma l'agente», per una persona o per Unbundle (un caso sospeso o chiuso), dopo il lock dello stato. «Ferma» vince sempre:
+ * lo stato diventa fermo comunque e la versione sale (un «riaccendi» calcolato prima non passa più); lo storico, la campanella
+ * e l'e-mail solo se l'agente era acceso adesso. La riga dello storico è la terza istruzione: vuota, l'agente era già fermo.
+ */
+export function stopStatements(
+  target: ExerciseTarget,
+  s: { eventId: string; side: Side; note: string; actorUserId: string | null; scope: BuilderScope; now: Date; email: boolean },
+): UcStatement[] {
+  const event = cast(s.eventId, "uuid");
+  const fresh = ucSql`EXISTS (SELECT 1 FROM use_case_agent_events fe WHERE fe.id = ${event})`;
+  const actor = s.side === "unbundle" ? null : s.actorUserId;
+  return [
+    stateLockSql(target),
+    ensureStateSql(target),
+    toStatement(ucSql`INSERT INTO use_case_agent_events (id, workspace_id, use_case_id, kind, side, note, actor_user_id) SELECT ${event}, workspace_id, use_case_id, 'fermato', ${cast(s.side, "text")}, ${cast(s.note, "text")}, ${cast(actor, "uuid")}
+FROM use_case_agent_state WHERE ${STATE(target)} AND active RETURNING id`),
+    toStatement(ucSql`UPDATE use_case_agent_state SET active = false,
+  stopped_at = CASE WHEN active THEN now() ELSE stopped_at END,
+  stopped_side = CASE WHEN active THEN ${cast(s.side, "text")} ELSE stopped_side END,
+  stopped_note = CASE WHEN active THEN ${cast(s.note, "text")} ELSE stopped_note END,
+  version = version + 1, updated_at = now() WHERE ${STATE(target)}`),
+    exerciseNoticeSql(target, "agente_fermo", EXERCISE_AUDIENCE.team, s.scope, s.actorUserId, s.now, fresh),
+    ...(s.email ? [exerciseEmailSql(target, "agente_fermo", EXERCISE_AUDIENCE.team, s.scope, s.actorUserId, { eventId: event }, cast(s.eventId, "text"), fresh)] : []),
+  ];
+}
+
 /** Esegue il batch: un CAS che non passa (`uc:conflitto`, `uc:allarme_critico`) diventa il rifiuto, mai un errore della pagina. */
 async function run(executor: UcExecutor, statements: UcStatement[]): Promise<Result<UcRow[][]>> {
   const r = await runUcBatch(executor, statements);
@@ -406,25 +443,16 @@ export async function stopAgent(executor: UcExecutor, target: ExerciseTarget, ac
   const prep = await prepare(executor, target, actor);
   if (!prep.ok) return prep;
   const { facts, abilities } = prep.value;
-  const check = checkStop(abilities, stateFactsOf(facts), input.why);
+  // Fermo o acceso lo decide l'SQL dopo il lock, sullo stato di adesso: una pagina vecchia non perde mai un «ferma».
+  const check = checkStop(abilities, { ...stateFactsOf(facts), active: true }, input.why);
   if (!check.ok) return refuse(check.code);
-  const side = sideOf(actor.roles);
-  const eventId = randomUUID();
   const scope = await scopeFor(executor, lsDomains);
-  const r = await run(executor, [
-    ensureStateSql(target),
-    toStatement(
-      requireRows(
-        ucSql`UPDATE use_case_agent_state SET active = false, stopped_at = now(), stopped_side = ${cast(side, "text")}, stopped_note = ${cast(check.value.note, "text")},
-  version = version + 1, updated_at = now() WHERE ${STATE(target)} AND active RETURNING use_case_id`,
-        1,
-      ),
-    ),
-    eventSql(target, { id: eventId, kind: "fermato", side, note: check.value.note, actorUserId: actor.userId }),
-    exerciseNoticeSql(target, "agente_fermo", EXERCISE_AUDIENCE.team, scope, actor.userId, now),
-    exerciseEmailSql(target, "agente_fermo", EXERCISE_AUDIENCE.team, scope, actor.userId, { eventId: cast(eventId, "uuid") }, cast(eventId, "text")),
-  ]);
+  const r = await run(
+    executor,
+    stopStatements(target, { eventId: randomUUID(), side: sideOf(actor.roles), note: check.value.note, actorUserId: actor.userId, scope, now, email: true }),
+  );
   if (!r.ok) return r;
+  if (r.value[2].length === 0) return refuse("gia_fermo");
   return ok({ dossierId: facts.dossierId });
 }
 
@@ -446,6 +474,7 @@ export async function restartAgent(
   const eventId = randomUUID();
   const scope = await scopeFor(executor, lsDomains);
   const r = await run(executor, [
+    stateLockSql(target),
     toStatement(
       requireRows(
         ucSql`UPDATE use_case_agent_state SET active = true, stopped_at = NULL, stopped_side = NULL, stopped_note = NULL, version = version + 1, updated_at = now()
@@ -481,6 +510,7 @@ export async function requestStep(
   const eventId = randomUUID();
   const scope = await scopeFor(executor, lsDomains);
   const r = await run(executor, [
+    stateLockSql(target),
     toStatement(
       requireRows(
         ucSql`UPDATE use_case_agent_state SET requested_step = ${cast(check.value.to, "text")}, requested_at = now(), requested_note = ${cast(check.value.note, "text")},
@@ -528,6 +558,7 @@ export async function approveStep(
   const request = facts.history.find((e) => e.kind === "chiesto" && e.toStep === check.value.to);
   const g3 = facts.dossierStatus === "collaudo" && facts.dossierId ? g3Statements({ ...target, caseId: facts.dossierId, actorUserId: actor.userId, boardSigned: side === "cliente", note: check.value.note, step: check.value.to, now }) : [];
   const r = await run(executor, [
+    stateLockSql(target),
     toStatement(
       requireRows(
         ucSql`UPDATE use_case_agent_state SET step = requested_step, step_since = now(), requested_step = NULL, requested_at = NULL, requested_note = NULL,
@@ -557,6 +588,7 @@ export async function askStepChange(executor: UcExecutor, target: ExerciseTarget
   if (typeof input.version !== "number" || input.version !== facts.version) return refuse("conflitto");
   const scope = await scopeFor(executor, lsDomains);
   const r = await run(executor, [
+    stateLockSql(target),
     toStatement(
       requireRows(
         ucSql`UPDATE use_case_agent_state SET requested_step = NULL, requested_at = NULL, requested_note = NULL, version = version + 1, updated_at = now()
@@ -581,6 +613,7 @@ export async function stepDown(executor: UcExecutor, target: ExerciseTarget, act
   const eventId = randomUUID();
   const scope = await scopeFor(executor, lsDomains);
   const r = await run(executor, [
+    stateLockSql(target),
     ensureStateSql(target),
     toStatement(
       requireRows(
@@ -651,6 +684,7 @@ export async function switchJudges(executor: UcExecutor, target: ExerciseTarget,
     : raw("judges_on = false");
   const note = v.on ? `Accesi, tetto ${v.capUsd} USD al mese${v.sample === null ? "" : `, campione ${v.sample}`}. Ok del titolare: ${v.note}` : "Spenti.";
   const r = await run(executor, [
+    stateLockSql(target),
     ensureStateSql(target),
     toStatement(requireRows(ucSql`UPDATE use_case_agent_state SET ${set}, version = version + 1, updated_at = now() WHERE ${STATE(target)} RETURNING use_case_id`, 1)),
     eventSql(target, { id: randomUUID(), kind: "giudici", side: "team", note, actorUserId: actor.userId }),

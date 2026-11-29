@@ -390,7 +390,11 @@ test("fermare e riaccendere: la matrice dei permessi, il lato, la versione; la c
   assert.deepEqual(await mailsTo("agente_fermo"), team);
   const [payload] = await q(`SELECT payload FROM uc_notifications WHERE workspace_id = $1 AND template_key = 'agente_fermo' LIMIT 1`, [ids.ws]);
   assert.deepEqual(Object.keys(payload.payload as Row).sort(), ["eventId", "useCase"], "nella coda solo id");
-  assert.equal((await ex.stopAgent(exec, t, actor("dev"), { why: "Di nuovo" }, LS)).ok, false, "già fermo");
+  // Già fermo: «L'agente è già fermo», nessuna riga nello storico; la versione sale (un «riaccendi» di prima non passa).
+  const twice = await ex.stopAgent(exec, t, actor("dev"), { why: "Di nuovo" }, LS);
+  assert.equal(twice.ok ? null : twice.code, "gia_fermo");
+  assert.equal((await state()).version, 3);
+  assert.equal((await q(`SELECT count(*)::int AS n FROM use_case_agent_events WHERE use_case_id = $1`, [ids.uc1]))[0].n, 1);
   // Riaccendere: il responsabile; fermato dal cliente, con l'ok dell'AI Board; con la versione della pagina.
   for (const [who, code] of [["dev", "permesso_negato"], ["outside", "esterno"], ["board", "permesso_negato"]] as const) {
     const r = await ex.restartAgent(exec, t, actor(who), { why: "Sistemato", boardOk: "Bianca, oggi alle 10", version: 2 }, LS);
@@ -400,13 +404,43 @@ test("fermare e riaccendere: la matrice dei permessi, il lato, la versione; la c
   assert.equal(noOk.ok ? null : noOk.code, "ok_obbligatorio");
   const stale = await ex.restartAgent(exec, t, actor("lead"), { why: "Sistemato", boardOk: "Bianca, oggi alle 10", version: 1 }, LS);
   assert.equal(stale.ok ? null : stale.code, "conflitto");
-  const restarted = await ex.restartAgent(exec, t, actor("lead"), { why: "Listino aggiornato", boardOk: "Bianca, oggi alle 10", version: 2 }, LS);
+  const fromBefore = await ex.restartAgent(exec, t, actor("lead"), { why: "Listino aggiornato", boardOk: "Bianca, oggi alle 10", version: 2 }, LS);
+  assert.equal(fromBefore.ok ? null : fromBefore.code, "conflitto", "la pagina di prima del secondo «ferma»");
+  const restarted = await ex.restartAgent(exec, t, actor("lead"), { why: "Listino aggiornato", boardOk: "Bianca, oggi alle 10", version: 3 }, LS);
   assert.ok(restarted.ok);
-  assert.deepEqual(await state(), { active: true, step: "0_ombra", version: 3, stopped_side: null, stopped_note: null, requested_step: null });
+  assert.deepEqual(await state(), { active: true, step: "0_ombra", version: 4, stopped_side: null, stopped_note: null, requested_step: null });
   assert.deepEqual(await bellTo("agente_acceso"), sorted("dev", "outside", "board", "client"), "mai il responsabile che ha riacceso");
   // «Ferma» non vuole la versione: vale anche da una pagina vecchia.
   assert.ok((await ex.stopAgent(exec, t, actor("outside"), { why: "Errori strani" }, LS)).ok, "anche chi costruisce da fuori ferma");
   assert.equal((await state()).stopped_side, "team");
+  // «Ferma» e «riaccendi» insieme: vince «ferma», in qualunque ordine arrivino.
+  for (let round = 0; round < 6; round++) {
+    const version = Number((await state()).version);
+    const [again, stop] = await Promise.all([
+      ex.restartAgent(exec, t, actor("lead"), { why: "Sistemato", boardOk: null, version }, LS),
+      ex.stopAgent(exec, t, actor("dev"), { why: "Ancora errori" }, LS),
+    ]);
+    assert.equal((await state()).active, false, `giro ${round}: vince «ferma»`);
+    // O il riacceso è arrivato prima e «ferma» lo ha fermato, o «ferma» è arrivato prima e il riacceso non passa.
+    assert.ok((again.ok && stop.ok) || (!again.ok && again.code === "conflitto" && !stop.ok && stop.code === "gia_fermo"), `giro ${round}: ${JSON.stringify([again, stop])}`);
+  }
+});
+
+test("senza la 0046 pronta (il self-heal non è ancora passato) l'agente riceve 503 con Retry-After, poi tutto torna", opts, async () => {
+  await clearKeys();
+  await resetExercise();
+  const key = await issue();
+  await q(`DROP INDEX use_case_agent_runs_received_idx`);
+  try {
+    const stato = await call(routes.stato.GET, `agente/stato?caso=${CODE.uc1}`, { key });
+    assert.deepEqual([stato.status, codeOf(stato), stato.headers.get("retry-after")], [503, "non_disponibile", "60"]);
+    assert.equal((await call(routes.esecuzioni.POST, "agente/esecuzioni", { method: "POST", key, body: todayBody() })).status, 503);
+    assert.equal(await ex.readExercise(exec, T1(), { roles: ["ls_lead"], readOnly: false }), null, "la pagina: «Non ancora disponibile»");
+  } finally {
+    await (await import("../../db/ensure-schema.ts")).runEsercizioDdl();
+  }
+  assert.equal((await call(routes.stato.GET, `agente/stato?caso=${CODE.uc1}`, { key })).status, 200);
+  afterQueue().splice(0);
 });
 
 test("i gradini: uno chiesto alla volta; due «ok» insieme, ne vince uno; il primo ok in collaudo firma il G3 e porta «In rodaggio»", opts, async () => {
