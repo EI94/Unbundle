@@ -23,6 +23,10 @@
     {
       "path": "/api/cron/contesto",
       "schedule": "0 2 * * *"
+    },
+    {
+      "path": "/api/cron/esercizio",
+      "schedule": "30 6 * * *"
     }
   ],
   "git": {
@@ -41,7 +45,8 @@
       "feat/9b-ai": false,
       "feat/9b-riepilogo": false,
       "feat/9b-persone": false,
-      "feat/casi-senza-ai": false
+      "feat/casi-senza-ai": false,
+      "feat/rilascio-8-3a": false
     }
   }
 }

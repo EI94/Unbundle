@@ -17,8 +17,8 @@ import { notBuilderMessage } from "@/lib/use-cases/cli/case-errors";
  *   case», `caseOnlyContextOf`: la CLI lavora nel repository del caso), la revisione del progetto aperto. Ogni testo
  *   passa dai nomi da nascondere.
  * - POST `azione`: `apri` (una versione nuova, con le scelte dell'ultima), `scelta` (un argomento: diventa anche
- *   una decisione), `dettagli` (framework, strumenti nuovi, stima), `invia` (in approvazione, con la revisione
- *   vista). Le stesse regole della pagina «Progetto dell'agente».
+ *   una decisione), `dettagli` (framework, strumenti nuovi, stima; (8.3a) la ricetta con la copia dei passi, o null per
+ *   «nessuna»), `invia` (in approvazione, con la revisione vista). Le stesse regole della pagina «Progetto dell'agente».
  */
 export const runtime = "nodejs";
 
@@ -41,7 +41,17 @@ export async function GET(request: Request): Promise<Response> {
   return cliJson({
     caso: c.useCase.code,
     progetto: project
-      ? { versione: project.version, stato: project.status, revisione: project.revision, framework: project.framework, strumentiNuovi: project.newTools.map((t) => ({ nome: hide(t.nome), perche: t.perche ? hide(t.perche) : null })), ore: project.estimateHours, euroAlMese: project.monthlyCostEur }
+      ? {
+          versione: project.version,
+          stato: project.status,
+          revisione: project.revision,
+          framework: project.framework,
+          strumentiNuovi: project.newTools.map((t) => ({ nome: hide(t.nome), perche: t.perche ? hide(t.perche) : null })),
+          ore: project.estimateHours,
+          euroAlMese: project.monthlyCostEur,
+          // (8.3a) La ricetta scelta, con la copia dei passi; null per «nessuna».
+          ricetta: project.recipe ? { chiave: project.recipe.key, versione: project.recipe.version, nome: project.recipe.name, passi: project.recipe.steps } : null,
+        }
       : null,
     argomenti: SETUP_TOPICS.map((t) => ({
       chiave: t,
@@ -82,7 +92,7 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (action === "dettagli") {
     return runCliWrite(request, opened.value, "setup.dettagli", b, async () => {
-      const r = await saveProjectDetails(executor, c.actor, c.target, { framework: b.framework, newTools: b.strumentiNuovi, estimateHours: b.ore, monthlyCostEur: b.euroAlMese });
+      const r = await saveProjectDetails(executor, c.actor, c.target, { framework: b.framework, newTools: b.strumentiNuovi, estimateHours: b.ore, monthlyCostEur: b.euroAlMese, recipe: b.ricetta });
       return r.ok ? { ok: true, value: { versione: r.value.version } } : r;
     });
   }

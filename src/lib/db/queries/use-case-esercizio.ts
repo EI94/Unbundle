@@ -659,6 +659,32 @@ export async function switchJudges(executor: UcExecutor, target: ExerciseTarget,
   return ok({ dossierId: facts.dossierId });
 }
 
+// ─── La riga del brief ───────────────────────────────────────────────
+
+/**
+ * La riga «In esercizio» del brief di `unbundle context` (§4.2): solo per un caso con l'agente al lavoro (una riga di stato o
+ * una sintesi). Null senza la 0046 o senza agente. Una lettura sola, mai una persona.
+ */
+export async function exerciseBriefFacts(executor: UcExecutor, target: ExerciseTarget): Promise<{ active: boolean; step: Step; openAlerts: AlertKind[] } | null> {
+  if (!(await esercizioStoreReady(executor))) return null;
+  const ws = cast(target.workspaceId, "uuid");
+  const uc = cast(target.useCaseId, "uuid");
+  const [rows] = await executor.batch([
+    toStatement(ucSql`SELECT s.active, s.step, c.status AS dossier_status,
+  (SELECT coalesce(array_agg(a.kind ORDER BY a.opened_at), '{}'::text[]) FROM use_case_alerts a WHERE a.workspace_id = ${ws} AND a.use_case_id = ${uc} AND a.status = 'aperto') AS alerts
+FROM use_case_agent_state s LEFT JOIN uc_cases c ON c.portfolio_use_case_id = s.use_case_id AND c.workspace_id = s.workspace_id
+WHERE s.workspace_id = ${ws} AND s.use_case_id = ${uc}`),
+  ]);
+  const row = rows[0];
+  if (!row) return null;
+  const status = text(row.dossier_status);
+  return {
+    active: row.active === true && status !== "sospeso" && status !== "chiuso",
+    step: stepOr(row.step, FIRST_STEP) as Step,
+    openAlerts: (Array.isArray(row.alerts) ? row.alerts : []).filter((k): k is AlertKind => (ALERT_KINDS as readonly unknown[]).includes(k)),
+  };
+}
+
 // ─── Le impostazioni di agent.yaml ───────────────────────────────────
 
 /** Scrive le impostazioni di `agent.yaml` di main (dalla CI o da una persona): l'ultimo invio vale. */

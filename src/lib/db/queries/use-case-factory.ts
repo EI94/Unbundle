@@ -37,6 +37,8 @@ import { AGENT_CONTEXT_TEXT, type AgentContext } from "@/lib/context/work/agent-
 import { contextStoreState } from "@/lib/db/queries/context-store";
 import { loadAgentContext } from "@/lib/db/queries/context-work";
 import { withSupersession } from "@/lib/use-cases/factory/decisions";
+import { parseRecipe, recipeFromRow, type ProjectRecipe } from "@/lib/use-cases/esercizio/inputs";
+import { esercizioStoreReady, recipeAssignments } from "@/lib/db/queries/use-case-esercizio";
 import {
   aiBoardOkRule,
   AI_BOARD_NOTE_MIN,
@@ -132,6 +134,8 @@ export interface ProjectView {
   changeRequest: string | null;
   changeRequestedAt: string | null;
   updatedAt: string;
+  /** (8.3a) La ricetta scelta nell'impostazione, con la copia dei passi; null per «nessuna» o senza la 0046. */
+  recipe: ProjectRecipe | null;
 }
 
 export interface DecisionView {
@@ -191,11 +195,16 @@ function projectFrom(row: UcRow): ProjectView {
     changeRequest: text(row.change_request),
     changeRequestedAt: iso(row.change_requested_at),
     updatedAt: iso(row.updated_at) ?? "",
+    recipe: recipeFromRow({ key: row.recipe_key, version: row.recipe_version, name: row.recipe_name, steps: row.recipe_steps }),
   };
 }
 
+/**
+ * Le colonne del progetto. (8.3a) La ricetta si legge dalla riga intera (`to_jsonb(p)`): senza la 0046 le sue colonne non ci
+ * sono e valgono null, senza una sonda in più a ogni pagina.
+ */
 const PROJECT_COLUMNS = raw(
-  "id, version, status, revision, topics, framework, new_tools, estimate_hours, monthly_cost_eur, standard_version, catalog_version, package_version, submitted_at, approved_at, ai_board_ok_at, ai_board_note, change_request, change_requested_at, updated_at",
+  "id, version, status, revision, topics, framework, new_tools, estimate_hours, monthly_cost_eur, standard_version, catalog_version, package_version, submitted_at, approved_at, ai_board_ok_at, ai_board_note, change_request, change_requested_at, updated_at, to_jsonb(p) ->> 'recipe_key' AS recipe_key, to_jsonb(p) ->> 'recipe_version' AS recipe_version, to_jsonb(p) ->> 'recipe_name' AS recipe_name, to_jsonb(p) -> 'recipe_steps' AS recipe_steps",
 );
 
 /** Tutto quello che la scheda «Impostazione» e `unbundle context` mostrano di uno use case. */
@@ -206,7 +215,7 @@ export async function readFactory(executor: UcExecutor, target: FactoryTarget, a
   const [packages, latest, projects, decisions] = await executor.batch([
     toStatement(ucSql`SELECT version, source, created_at, content_hash FROM use_case_packages WHERE workspace_id = ${ws} AND use_case_id = ${uc} ORDER BY version DESC LIMIT 50`),
     toStatement(ucSql`SELECT version, files, created_at, source FROM use_case_packages WHERE workspace_id = ${ws} AND use_case_id = ${uc} ORDER BY version DESC LIMIT 1`),
-    toStatement(ucSql`SELECT ${PROJECT_COLUMNS} FROM use_case_projects WHERE workspace_id = ${ws} AND use_case_id = ${uc} AND status IN ('in_corso', 'da_approvare', 'approvato') ORDER BY version DESC`),
+    toStatement(ucSql`SELECT ${PROJECT_COLUMNS} FROM use_case_projects p WHERE workspace_id = ${ws} AND use_case_id = ${uc} AND status IN ('in_corso', 'da_approvare', 'approvato') ORDER BY version DESC`),
     toStatement(ucSql`SELECT id, decided_on::text AS decided_on, topic_key, topic, choice, reason, rejected, source, project_version, author_role, created_at
 FROM use_case_decisions WHERE workspace_id = ${ws} AND use_case_id = ${uc} ORDER BY decided_on DESC, created_at DESC LIMIT 200`),
   ]);
@@ -469,10 +478,14 @@ export async function startProject(executor: UcExecutor, actor: FactoryActor, ta
   const uc = cast(target.useCaseId, "uuid");
   const [open] = await executor.batch([toStatement(ucSql`SELECT version FROM use_case_projects WHERE workspace_id = ${ws} AND use_case_id = ${uc} AND ${OPEN}`)]);
   if (open[0]) return ok({ version: Number(open[0].version), created: false });
+  // (8.3a) La versione nuova porta anche la ricetta dell'ultima, quando la 0046 c'è.
+  const recipe = (await esercizioStoreReady(executor))
+    ? { columns: raw(", recipe_key, recipe_version, recipe_name, recipe_steps"), values: raw(", p.recipe_key, p.recipe_version, p.recipe_name, p.recipe_steps") }
+    : { columns: raw(""), values: raw("") };
   const done = await batchOrConflict(executor, [
-    toStatement(ucSql`INSERT INTO use_case_projects (use_case_id, workspace_id, version, topics, framework, new_tools, estimate_hours, monthly_cost_eur, standard_version, catalog_version, updated_by_user_id)
+    toStatement(ucSql`INSERT INTO use_case_projects (use_case_id, workspace_id, version, topics, framework, new_tools, estimate_hours, monthly_cost_eur, standard_version, catalog_version, updated_by_user_id${recipe.columns})
 SELECT u.id, u.workspace_id, coalesce(p.version, 0) + 1, coalesce(p.topics, '{}'::jsonb), p.framework, coalesce(p.new_tools, '[]'::jsonb), p.estimate_hours, p.monthly_cost_eur,
-       p.standard_version, p.catalog_version, ${cast(userOf(actor), "uuid")}
+       p.standard_version, p.catalog_version, ${cast(userOf(actor), "uuid")}${recipe.values}
 FROM use_cases u
 LEFT JOIN LATERAL (SELECT * FROM use_case_projects x WHERE x.use_case_id = u.id ORDER BY x.version DESC LIMIT 1) p ON true
 WHERE u.id = ${uc} AND u.workspace_id = ${ws}
@@ -550,11 +563,18 @@ export async function saveProjectDetails(
   executor: UcExecutor,
   actor: FactoryActor,
   target: FactoryTarget,
-  input: { framework?: unknown; newTools?: unknown; estimateHours?: unknown; monthlyCostEur?: unknown; standardVersion?: unknown; catalogVersion?: unknown; packageVersion?: unknown },
+  input: { framework?: unknown; newTools?: unknown; estimateHours?: unknown; monthlyCostEur?: unknown; standardVersion?: unknown; catalogVersion?: unknown; packageVersion?: unknown; recipe?: unknown },
 ): Promise<Result<{ version: number }>> {
   if (!mayWrite(actor)) return fail("permesso_negato", DENIED);
   const L = FACTORY_LIMITS;
   const sets: ReturnType<typeof ucSql>[] = [];
+  // (8.3a) La ricetta scelta, con la copia dei passi (null: «nessuna»). Solo con la 0046.
+  if (input.recipe !== undefined) {
+    const recipe = parseRecipe(input.recipe);
+    if (!recipe.ok) return fail("dati_non_validi", recipe.message);
+    if (!(await esercizioStoreReady(executor))) return fail("non_disponibile", "La ricetta nel progetto non è ancora disponibile: riprova tra qualche minuto.");
+    sets.push(recipeAssignments(recipe.value));
+  }
   if (input.framework !== undefined) {
     const f = input.framework === null ? null : FACTORY_FRAMEWORKS.find((x) => x === input.framework);
     if (input.framework !== null && !f) return fail("dati_non_validi", "Il framework non è nel catalogo.");

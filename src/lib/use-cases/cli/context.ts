@@ -16,6 +16,8 @@ import { loadAgentContext } from "@/lib/db/queries/context-work";
 import { cliCaseExtras, namesToHide, readFactory } from "@/lib/db/queries/use-case-factory";
 import { listTasks, tasksStoreReady } from "@/lib/db/queries/use-case-tasks";
 import { tasksBriefLine } from "@/lib/use-cases/factory/tasks";
+import { exerciseBriefFacts } from "@/lib/db/queries/use-case-esercizio";
+import { exerciseBriefLine } from "@/lib/use-cases/esercizio/text";
 import type { UcExecutor } from "@/lib/db/uc-executor";
 import { packageContextDelta, redactAgentContext } from "@/lib/use-cases/factory/package";
 import { canWriteFactory } from "@/lib/use-cases/factory/permissions";
@@ -75,7 +77,7 @@ export async function loadCliContext(executor: UcExecutor, c: CliCase, input: { 
   // (8.0d, D7) I soli fatti legati al caso per «Solo questo use case», e per chiunque legga un caso che costruisce
   // qualcuno «Solo questo use case» (`caseOnlyContextOf`); per tutti gli altri la lettura resta quella di sempre.
   const caseOnlyReader = (contextLayer || contextLine) && (await caseOnlyContextOf(executor, c)) ? ({ caseOnly: true } as const) : {};
-  const [extras, names, tasks, agent] = await Promise.all([
+  const [extras, names, tasks, agent, exercise] = await Promise.all([
     cliCaseExtras(executor, c.target, { canSeeNeeds: c.canSeeNeeds }),
     namesToHide(executor, c.target),
     tasksStoreReady(executor).then((ready) => (ready ? listTasks(executor, c.target) : [])),
@@ -86,6 +88,8 @@ export async function loadCliContext(executor: UcExecutor, c: CliCase, input: { 
       : contextLine
         ? loadAgentContext({ workspaceId: c.target.workspaceId, useCaseId: c.target.useCaseId, ...caseOnlyReader })
         : Promise.resolve(null),
+    // (8.3a) La riga dell'esercizio, solo nel brief e solo per un caso con l'agente al lavoro.
+    input.layer === null ? exerciseBriefFacts(executor, c.target).catch(() => null) : Promise.resolve(null),
   ]);
   if (contextLayer && agent === null) return { ok: false, code: "non_disponibile" };
   // Le novità del brief: le righe di CONTESTO.md che il prossimo «Aggiorna il pacchetto» cambierebbe; senza pacchetto,
@@ -105,6 +109,7 @@ export async function loadCliContext(executor: UcExecutor, c: CliCase, input: { 
     proposedQuestions: extras.proposals?.length ?? 0,
     repos: extras.repos,
     tasksLine: tasksBriefLine(tasks, viewerId),
+    exerciseLine: exercise ? exerciseBriefLine(exercise) : null,
     contextDelta,
     contextLayer: knowsContext,
     namesToHide: names,
