@@ -293,6 +293,9 @@ const ROUTE_CLASSES: ReadonlyArray<{ name: string; path: RegExp; check: RegExp; 
   { name: "MCP del team", path: /^src\/app\/api\/mcp\/use-case\/route\.ts$/, check: /\bhandleTeamMcpRequest\b/ },
   { name: "MCP dei dossier", path: /^src\/app\/api\/mcp\/casi\/cases\//, check: /\bhandleCaseRead\(/ },
   { name: "connettore", path: /^src\/app\/api\/mcp\/connettore\//, check: /\bhandleConnectorRequest\b/ },
+  // (8.3a, revisione di sicurezza) I percorsi OAuth della fase 2 (OAUTH-FASE2.md §3, §17), fuori dal proxy: l'ingresso cerca i
+  // token nell'indirizzo e li revoca; il segnaposto di oggi poi risponde 404, senza leggere niente per una persona.
+  { name: "OAuth del connettore (l'ingresso che cerca i token)", path: /^src\/app\/api\/oauth\//, check: /\b(?:oauthPlaceholderResponse|screenOauthRequest)\(/ },
   { name: "MCP del portafoglio", path: /^src\/app\/api\/mcp\/portfolio\/(?:submissions|requirements)\/route\.ts$/, check: /\b(?:handlePortfolioSubmissionPost|authenticateWorkspaceIntegrationToken)\(/ },
   { name: "file degli MCP", path: /^src\/app\/api\/mcp\/(?:casi|portfolio)\/(?:server|skill)\/route\.ts$/, check: /\breadFile\(/ },
   { name: "link del referente (dossier)", path: /^src\/app\/api\/r\/\[token\]\//, check: /\bhandlePublic\(/ },
