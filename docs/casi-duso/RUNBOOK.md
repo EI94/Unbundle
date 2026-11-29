@@ -985,9 +985,9 @@ La Parte A di `docs/ai-readiness/AREE-PREDEFINITE.md` (RF-1…RF-8, D1-D6 decise
 
 **Dopo il deploy, a mano (lo fa Lateral Space, §7 della specifica):** sulla rilevazione del cliente, «Usa aree predefinite» acceso, le aree inserite, «Un'altra area» spento, l'area libera del referente segnata «Trasversale»; il link per tutti già distribuito mostra solo le aree dell'elenco; la risposta del referente resta nei risultati generali.
 
-### 10.29 Rilascio 8.3a: «Esercizio» (0046)
+### 10.29 Rilascio 8.3a: «Esercizio» (0045)
 
-Specifica: `docs/rilascio-8/RILASCIO-8.3-SPEC.md` (§4.2, §5); il contratto con il modello dell'Agent Factory: `docs/rilascio-8/RILASCIO-8.3a-CONTRATTO.md`. La 0045 e `ENSURE_VERSION` 39 sono di un altro rilascio, che esce prima (§10.27): la 8.3a prende la 0046 e il 40.
+Specifica: `docs/rilascio-8/RILASCIO-8.3-SPEC.md` (§4.2, §5); il contratto con il modello dell'Agent Factory: `docs/rilascio-8/RILASCIO-8.3a-CONTRATTO.md`. La 8.3a prende la 0045 e `ENSURE_VERSION` 39: la 8.0d-2 (§10.27) e le aree (§10.28) sono uscite senza migrazione.
 
 L'agente lavora sul lavoro vero e Unbundle lo vede: ogni esecuzione manda una **sintesi** (solo numeri e codici, mai testi) con la **chiave dell'agente**, di sola scrittura, una per caso. Le persone fermano, riaccendono e fanno salire l'agente di un gradino alla volta (0 «In ombra» … 4 «Da solo»); Unbundle apre gli allarmi e, ai gradini 3-4, con un allarme critico riporta l'agente al gradino 2 (mai lo ferma). Il modello di oggi (1.6.0) manda già le sintesi: basta la chiave nel progetto Vercel dell'agente. Stato, battito, esiti, giudizi e i comandi della CLI arrivano con il modello 1.N (A8, fuori da questo rilascio).
 
@@ -1009,13 +1009,13 @@ L'agente lavora sul lavoro vero e Unbundle lo vede: ogni esecuzione manda una **
 - **I giudici partono spenti** (D8): li accende il responsabile con il tetto del mese in USD e l'ok del titolare scritto (chi e quando); oltre il tetto del mese lo stato li dice spenti all'agente.
 - **I log** dicono solo codici, nelle aree `agente`, `agente-mcp`, `esercizio`, `esercizio/cron`: mai la chiave, mai il corpo.
 
-**Migrazione 0046 (la applica l'app, al primo avvio dopo il deploy):**
+**Migrazione 0045 (la applica l'app, al primo avvio dopo il deploy):**
 
-1. `ENSURE_VERSION` 40. Al primo avvio a freddo il self-heal trova falsa la sonda della 0046 e applica gli stessi statement di `drizzle/0046_esercizio.sql` (`ESERCIZIO_DDL`), in una transazione con l'advisory lock del file e `lock_timeout` 3s: si ferma se mancano la 0030 o la 0024; poi le sette tabelle nuove con le loro chiavi esterne (`use_case_agent_keys`, `use_case_agent_state`, `use_case_agent_settings`, `use_case_agent_runs`, `use_case_agent_events`, `use_case_alerts`, `use_case_judgments`) e i loro indici; poi le quattro colonne della ricetta in `use_case_projects`, con il loro vincolo cercato per nome; per ultimo, sotto il lock della 0025, gli otto tipi nuovi della campanella (`allarme`, `agente_fermo`, `agente_acceso`, `gradino_pronto`, `gradino_chiesto`, `gradino_nuovo`, `gradino_modifica`, `prova_finita`). Non scrive dati, non cambia colonne, non restringe niente; il DDL uc (0018) non cambia.
-2. Il self-heal della 0046 non parte da un'anteprima (`VERCEL_ENV=preview`): le anteprime usano il database di produzione.
-3. Subito dopo il deploy: aprire una pagina, poi `use-case-admin doctor` deve dire `migrazione0046: true` (oppure, in sola lettura, `SELECT <ESERCIZIO_PROBE_SQL>` da `src/lib/db/use-case-hub-esercizio-ddl.ts` dà `true`).
-4. Se la sonda resta `false` (nel log «0046 self-heal failed…»): `/api/agente/*` e `/api/ci/impostazioni` rispondono 503, «Esercizio» dice «Non ancora disponibile»; il resto dell'app funziona e il self-heal riprova al massimo ogni 5 minuti. Solo allora, a mano: `psql --no-psqlrc --single-transaction --set=ON_ERROR_STOP=1 -f drizzle/0046_esercizio.sql`. Mai drizzle-kit, mai `db:push`.
-5. Prima del deploy: un restore point su Neon (la 0046 è additiva).
+1. `ENSURE_VERSION` 39. Al primo avvio a freddo il self-heal trova falsa la sonda della 0045 e applica gli stessi statement di `drizzle/0045_esercizio.sql` (`ESERCIZIO_DDL`), in una transazione con l'advisory lock del file e `lock_timeout` 3s: si ferma se mancano la 0030 o la 0024; poi le sette tabelle nuove con le loro chiavi esterne (`use_case_agent_keys`, `use_case_agent_state`, `use_case_agent_settings`, `use_case_agent_runs`, `use_case_agent_events`, `use_case_alerts`, `use_case_judgments`) e i loro indici; poi le quattro colonne della ricetta in `use_case_projects`, con il loro vincolo cercato per nome; per ultimo, sotto il lock della 0025, gli otto tipi nuovi della campanella (`allarme`, `agente_fermo`, `agente_acceso`, `gradino_pronto`, `gradino_chiesto`, `gradino_nuovo`, `gradino_modifica`, `prova_finita`). Non scrive dati, non cambia colonne, non restringe niente; il DDL uc (0018) non cambia.
+2. Il self-heal della 0045 non parte da un'anteprima (`VERCEL_ENV=preview`): le anteprime usano il database di produzione.
+3. Subito dopo il deploy: aprire una pagina, poi `use-case-admin doctor` deve dire `migrazione0045: true` (oppure, in sola lettura, `SELECT <ESERCIZIO_PROBE_SQL>` da `src/lib/db/use-case-hub-esercizio-ddl.ts` dà `true`).
+4. Se la sonda resta `false` (nel log «0045 self-heal failed…»): `/api/agente/*` e `/api/ci/impostazioni` rispondono 503, «Esercizio» dice «Non ancora disponibile»; il resto dell'app funziona e il self-heal riprova al massimo ogni 5 minuti. Solo allora, a mano: `psql --no-psqlrc --single-transaction --set=ON_ERROR_STOP=1 -f drizzle/0045_esercizio.sql`. Mai drizzle-kit, mai `db:push`.
+5. Prima del deploy: un restore point su Neon (la 0045 è additiva).
 
 **Ritorno indietro:**
 
@@ -1033,7 +1033,7 @@ L'agente lavora sul lavoro vero e Unbundle lo vede: ogni esecuzione manda una **
 
 **Dopo il deploy, a mano** (su un caso di prova, in un workspace di prova, con il dossier «In prova»):
 
-1. `doctor`: `migrazione0046: true`. Il «Progetto dell'agente» del caso ha «Esercizio» con «Ancora nessuna esecuzione…» e, al responsabile, «Collega l'agente».
+1. `doctor`: `migrazione0045: true`. Il «Progetto dell'agente» del caso ha «Esercizio» con «Ancora nessuna esecuzione…» e, al responsabile, «Collega l'agente».
 2. «Collega l'agente»: la chiave si vede una volta (ricaricando non c'è più). Dal terminale, con la chiave in una variabile e mai nell'indirizzo: `curl -sS -X POST -H "Authorization: Bearer $UNBUNDLE_RUNS_KEY" -H "Content-Type: application/json" -d '{"caso":"XX-0049","versione":"1.0.0","esito":"fatto","durata_ms":1200,"costo_eur":null,"modelli":{},"token":{"ingresso":0,"uscita":0},"traccia":null,"quando":"<adesso, ISO>"}' <origine>/api/agente/esecuzioni` risponde `{"ricevuta":true}` e «Esercizio» dice 1 esecuzione; `GET <origine>/api/agente/stato?caso=XX-0049` con la stessa intestazione risponde acceso, gradino 0.
 3. «Ferma l'agente» con il perché: la campanella al team e all'AI Board, l'e-mail (con l'ok ai sub-responsabili); lo stato risponde «fermo»; la card dello use case dice «Agente fermo» e l'Agent Factory «fermo». «Riaccendi l'agente»: tutto torna.
 4. «Revoca la chiave»: la stessa chiamata risponde 401. Con un account del cliente: «Esercizio» senza la prova al 10 % e senza la chiave; con chi costruisce da fuori: niente «Chiedi», «Approva», «Riaccendi».

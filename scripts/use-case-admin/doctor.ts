@@ -29,7 +29,7 @@
  * (0043) `migrazione0043`: la sonda della 0043 («Solo questo use case»: il valore `esterno_caso` dell'enum dei ruoli e il caso
  * degli inviti), come la 0042.
  * (0044) `migrazione0044`: la sonda della 0044 (le email dell'AI Readiness: la scelta della persona e la coda), come la 0043.
- * (0046) `migrazione0046`: la sonda della 0046 (rilascio 8.3a «Esercizio»: la chiave dell'agente, lo stato, lo storico, le
+ * (0045) `migrazione0045`: la sonda della 0045 (rilascio 8.3a «Esercizio»: la chiave dell'agente, lo stato, lo storico, le
  * impostazioni, le sintesi, gli allarmi, i giudizi, la ricetta nel progetto e gli otto tipi della campanella), come la 0044.
  */
 import { parseLsDomains } from "../../src/lib/uc/lateral-space.ts";
@@ -156,7 +156,7 @@ export const command: AdminCommand = {
     const m0042 = (await ctx.db.read(`SELECT ${CI_KEYS_PROBE_SQL} AS ok`))[0]?.ok === true;
     const m0043 = (await ctx.db.read(`SELECT ${CASE_ONLY_PROBE_SQL} AS ok`))[0]?.ok === true;
     const m0044 = (await ctx.db.read(`SELECT ${AIR_EMAIL_PROBE_SQL} AS ok`))[0]?.ok === true;
-    const m0046 = (await ctx.db.read(`SELECT ${ESERCIZIO_PROBE_SQL} AS ok`))[0]?.ok === true;
+    const m0045 = (await ctx.db.read(`SELECT ${ESERCIZIO_PROBE_SQL} AS ok`))[0]?.ok === true;
     const lsDomains = parseLsDomains(ctx.lsEmailDomains);
     const declarers = new Map<string, boolean>();
     for (const ws of perWorkspace) {
@@ -212,7 +212,7 @@ export const command: AdminCommand = {
       migrazione0042: m0042,
       migrazione0043: m0043,
       migrazione0044: m0044,
-      migrazione0046: m0046,
+      migrazione0045: m0045,
     };
     return result.green ? done(output) : stopped(output);
   },

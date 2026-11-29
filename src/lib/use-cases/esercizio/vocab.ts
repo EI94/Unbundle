@@ -1,7 +1,7 @@
 /**
  * Il vocabolario dell'esercizio (rilascio 8.3a, docs/rilascio-8/RILASCIO-8.3-SPEC.md §2, §4.2; il contratto in
  * docs/rilascio-8/RILASCIO-8.3a-CONTRATTO.md): i gradini del catalogo, gli esiti, i lati, gli eventi dello storico, gli
- * allarmi e le soglie predefinite. Una sola fonte: da qui i CHECK della 0046 (`use-case-hub-esercizio-ddl.ts`), i controlli
+ * allarmi e le soglie predefinite. Una sola fonte: da qui i CHECK della 0045 (`use-case-hub-esercizio-ddl.ts`), i controlli
  * del server e i testi.
  *
  * - **Una scala sola (D3):** i cinque gradini del catalogo del modello (`catalogo/catalogo.yaml`), gli stessi in Unbundle,

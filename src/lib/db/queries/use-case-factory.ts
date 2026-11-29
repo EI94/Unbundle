@@ -134,7 +134,7 @@ export interface ProjectView {
   changeRequest: string | null;
   changeRequestedAt: string | null;
   updatedAt: string;
-  /** (8.3a) La ricetta scelta nell'impostazione, con la copia dei passi; null per «nessuna» o senza la 0046. */
+  /** (8.3a) La ricetta scelta nell'impostazione, con la copia dei passi; null per «nessuna» o senza la 0045. */
   recipe: ProjectRecipe | null;
 }
 
@@ -200,7 +200,7 @@ function projectFrom(row: UcRow): ProjectView {
 }
 
 /**
- * Le colonne del progetto. (8.3a) La ricetta si legge dalla riga intera (`to_jsonb(p)`): senza la 0046 le sue colonne non ci
+ * Le colonne del progetto. (8.3a) La ricetta si legge dalla riga intera (`to_jsonb(p)`): senza la 0045 le sue colonne non ci
  * sono e valgono null, senza una sonda in più a ogni pagina.
  */
 const PROJECT_COLUMNS = raw(
@@ -478,7 +478,7 @@ export async function startProject(executor: UcExecutor, actor: FactoryActor, ta
   const uc = cast(target.useCaseId, "uuid");
   const [open] = await executor.batch([toStatement(ucSql`SELECT version FROM use_case_projects WHERE workspace_id = ${ws} AND use_case_id = ${uc} AND ${OPEN}`)]);
   if (open[0]) return ok({ version: Number(open[0].version), created: false });
-  // (8.3a) La versione nuova porta anche la ricetta dell'ultima, quando la 0046 c'è.
+  // (8.3a) La versione nuova porta anche la ricetta dell'ultima, quando la 0045 c'è.
   const recipe = (await esercizioStoreReady(executor))
     ? { columns: raw(", recipe_key, recipe_version, recipe_name, recipe_steps"), values: raw(", p.recipe_key, p.recipe_version, p.recipe_name, p.recipe_steps") }
     : { columns: raw(""), values: raw("") };
@@ -564,7 +564,7 @@ export async function saveProjectDetails(
   if (!mayWrite(actor)) return fail("permesso_negato", DENIED);
   const L = FACTORY_LIMITS;
   const sets: ReturnType<typeof ucSql>[] = [];
-  // (8.3a) La ricetta scelta, con la copia dei passi (null: «nessuna»). Solo con la 0046.
+  // (8.3a) La ricetta scelta, con la copia dei passi (null: «nessuna»). Solo con la 0045.
   if (input.recipe !== undefined) {
     const recipe = parseRecipe(input.recipe);
     if (!recipe.ok) return fail("dati_non_validi", recipe.message);

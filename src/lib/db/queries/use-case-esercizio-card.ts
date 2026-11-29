@@ -12,7 +12,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * della pagina): la card dice «Agente fermo», solo mentre è fermo. Il caso chiuso non conta (l'agente non torna); il caso
  * sospeso sì (Unbundle l'ha fermato). Nessun altro fatto esce: né il perché, né chi, né i numeri.
  *
- * Id in minuscolo; null senza la 0046 o con un guasto: la card resta com'era.
+ * Id in minuscolo; null senza la 0045 o con un guasto: la card resta com'era.
  */
 export async function listStoppedAgents(workspaceId: string, useCaseIds: readonly string[]): Promise<string[] | null> {
   const ids = useCaseIds.filter((id) => UUID_RE.test(id));

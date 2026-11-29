@@ -90,7 +90,7 @@ test("la coda delle notifiche rifiuta una chiave dell'agente come chiave di dedu
   assert.throws(() => enqueueSql({ ...spec, dedupeKey: newAgentKey() }), /deduplica/);
 });
 
-test("le rotte dell'agente: ogni metodo passa dalle difese; `openAgent` nell'ordine difese, 0046, chiave, limiti, area", () => {
+test("le rotte dell'agente: ogni metodo passa dalle difese; `openAgent` nell'ordine difese, 0045, chiave, limiti, area", () => {
   const kit = read("src/lib/use-cases/esercizio/route-kit.ts");
   assert.match(kit, /const TOKEN_PREFIXES = \[\.\.\.DEFAULT_TOKEN_PREFIXES, CLI_TOKEN_PREFIX, CLI_DEVICE_CODE_PREFIX\];/);
   const screen = kit.slice(kit.indexOf("export async function screenAgentRequest("), kit.indexOf("export async function agentMethodNotAllowed("));

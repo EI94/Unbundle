@@ -232,7 +232,7 @@ async function readContextDelta(executor: UcExecutor, target: FactoryTarget, cod
 
 /**
  * (8.3a) «Esercizio»: i fatti, la vista e le abilità di chi guarda; a chi costruisce anche la chiave dell'agente. null senza
- * la 0046; una lettura che non riesce non fa cadere la pagina (la sezione dice «Non ancora disponibile»).
+ * la 0045; una lettura che non riesce non fa cadere la pagina (la sezione dice «Non ancora disponibile»).
  */
 async function readExerciseSection(
   executor: UcExecutor,

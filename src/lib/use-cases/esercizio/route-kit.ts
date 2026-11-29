@@ -6,7 +6,7 @@ import "server-only";
  * - **Nessuna chiave nell'indirizzo**, a ogni metodo: una chiave dell'agente (o della CI) trovata lì si revoca subito
  *   (`esposta`), un token della CLI si segna esposto; 400 `chiave_nell_indirizzo`.
  * - **Niente browser** (`Origin`), **solo JSON**, **al massimo 64 KB**.
- * - **La 0046 pronta**, altrimenti 503 `non_disponibile` (durante il self-heal, o se è fallito).
+ * - **La 0045 pronta**, altrimenti 503 `non_disponibile` (durante il self-heal, o se è fallito).
  * - **La chiave** (`authenticateAgentKey`): né revocata né scaduta, altrimenti 401 `chiave`, senza dire perché.
  * - **I limiti per chiave**: 1.200 letture e 3.600 scritture l'ora (429, con `Retry-After`).
  * - **L'area accesa** per il workspace della chiave: spenta, il caso per l'agente non c'è (404); le tabelle dei dossier che
@@ -98,7 +98,7 @@ export interface OpenedAgent {
 }
 
 /**
- * Apre una richiesta dell'agente: le difese, lo schema, la 0046, la chiave, il limite della chiave, l'area. Il caso del corpo
+ * Apre una richiesta dell'agente: le difese, lo schema, la 0045, la chiave, il limite della chiave, l'area. Il caso del corpo
  * (o della query) lo controlla la rotta con `sameCase`.
  */
 export async function openAgent(request: Request, input: { method: "GET" | "POST"; write: boolean }): Promise<{ ok: true; value: OpenedAgent } | { ok: false; response: Response }> {

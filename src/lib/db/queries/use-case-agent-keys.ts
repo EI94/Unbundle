@@ -290,7 +290,7 @@ FROM k JOIN use_cases u ON u.id = k.use_case_id AND u.workspace_id = k.workspace
 
 /**
  * Le chiavi dell'agente trovate in un indirizzo (`findTokenInUrl`): si revocano subito (`esposta`), solo se erano vive. Gli
- * altri token si ignorano. Senza la 0046 non fa niente.
+ * altri token si ignorano. Senza la 0045 non fa niente.
  */
 export async function revokeExposedAgentKeys(executor: UcExecutor, candidates: readonly string[]): Promise<{ revoked: number }> {
   const keys = agentKeyCandidates(candidates);

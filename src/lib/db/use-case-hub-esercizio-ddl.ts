@@ -1,8 +1,8 @@
 /**
- * Rilascio 8.3a «Esercizio»: DDL del self-heal della 0046 (docs/rilascio-8/RILASCIO-8.3-SPEC.md §4.2 «Dati»; il contratto
+ * Rilascio 8.3a «Esercizio»: DDL del self-heal della 0045 (docs/rilascio-8/RILASCIO-8.3-SPEC.md §4.2 «Dati»; il contratto
  * in docs/rilascio-8/RILASCIO-8.3a-CONTRATTO.md).
  *
- * Sono gli stessi statement di `drizzle/0046_esercizio.sql`, nello stesso ordine, dopo le due righe di apertura del file
+ * Sono gli stessi statement di `drizzle/0045_esercizio.sql`, nello stesso ordine, dopo le due righe di apertura del file
  * (`lock_timeout` e l'advisory lock {@link ESERCIZIO_ADVISORY_LOCK}, che il self-heal prende da sé in `runEsercizioDdl`):
  * 1. il controllo che ci siano la 0030 (il progetto) e la 0024 (la campanella degli use case);
  * 2. prima le tabelle nuove con le chiavi esterne (aspettano solo un istante `workspaces`, `use_cases`, `users`):
@@ -59,10 +59,10 @@ import {
 
 // ─── Vocabolario ─────────────────────────────────────────────────────
 
-/** La chiave dell'advisory lock della 0046: la stessa nel file e in `runEsercizioDdl`. */
+/** La chiave dell'advisory lock della 0045: la stessa nel file e in `runEsercizioDdl`. */
 export const ESERCIZIO_ADVISORY_LOCK = "unbundle:use-case-esercizio-ddl";
 
-/** Errore della 0046 su un database senza la 0030 o senza la campanella degli use case. */
+/** Errore della 0045 su un database senza la 0030 o senza la campanella degli use case. */
 export const MISSING_FACTORY_FOR_ESERCIZIO_MESSAGE = "esercizio: mancano la 0030 o la 0024. Applica prima drizzle/0030_agent_factory.sql e drizzle/0024_use_case_referents.sql.";
 
 /**
@@ -72,9 +72,9 @@ export const MISSING_FACTORY_FOR_ESERCIZIO_MESSAGE = "esercizio: mancano la 0030
 export const ESERCIZIO_NOTICE_KINDS = ["allarme", "agente_fermo", "agente_acceso", "gradino_pronto", "gradino_chiesto", "gradino_nuovo", "gradino_modifica", "prova_finita"] as const;
 export type EsercizioNoticeKind = (typeof ESERCIZIO_NOTICE_KINDS)[number];
 
-/** I tipi della campanella dopo la 0046: quelli della 0041 (la 0042-0044 non ne aggiungono) più gli otto dell'esercizio. */
-export const USE_CASE_NOTIFICATION_KINDS_0046 = [...USE_CASE_NOTIFICATION_KINDS_0041, ...ESERCIZIO_NOTICE_KINDS] as const;
-export type UseCaseNoticeKind0046 = (typeof USE_CASE_NOTIFICATION_KINDS_0046)[number];
+/** I tipi della campanella dopo la 0045: quelli della 0041 (la 0042-0044 non ne aggiungono) più gli otto dell'esercizio. */
+export const USE_CASE_NOTIFICATION_KINDS_0045 = [...USE_CASE_NOTIFICATION_KINDS_0041, ...ESERCIZIO_NOTICE_KINDS] as const;
+export type UseCaseNoticeKind0045 = (typeof USE_CASE_NOTIFICATION_KINDS_0045)[number];
 
 /** L'id di un'esecuzione mandato dall'agente: lo stesso per sintesi, esiti e giudizi. */
 export const RUN_REF_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -112,7 +112,7 @@ const addProjectConstraintIfMissing = (name: string, definition: string) => `  I
     ALTER TABLE use_case_projects ADD CONSTRAINT ${name} ${definition};
   END IF;`;
 
-/** I vincoli con nome che la 0046 aggiunge a `use_case_projects`, nell'ordine del blocco `DO`. */
+/** I vincoli con nome che la 0045 aggiunge a `use_case_projects`, nell'ordine del blocco `DO`. */
 export const RECIPE_PROJECT_CONSTRAINTS: readonly { name: string; definition: string }[] = Object.freeze([
   {
     name: "use_case_projects_recipe_check",
@@ -126,12 +126,12 @@ export const RECIPE_PROJECT_CONSTRAINTS: readonly { name: string; definition: st
 export const RECIPE_PROJECT_COLUMNS = ["recipe_key", "recipe_version", "recipe_name", "recipe_steps"] as const;
 
 /**
- * Le colonne dello storico aggiunte dopo la prima stesura della 0046 (la revisione della 8.3a): anche con `ADD COLUMN IF NOT
+ * Le colonne dello storico aggiunte dopo la prima stesura della 0045 (la revisione della 8.3a): anche con `ADD COLUMN IF NOT
  * EXISTS`, perché un database di prova o di un ramo con la prima stesura ha già la tabella senza. La sonda le cerca.
  */
 export const EVENTS_ADDED_COLUMNS = ["unread_by_agent"] as const;
 
-/** Le tabelle nuove della 0046, nell'ordine del file. */
+/** Le tabelle nuove della 0045, nell'ordine del file. */
 export const ESERCIZIO_TABLES = [
   "use_case_agent_keys",
   "use_case_agent_state",
@@ -142,7 +142,7 @@ export const ESERCIZIO_TABLES = [
   "use_case_judgments",
 ] as const;
 
-/** Gli statement della 0046 dopo le due righe di apertura, nell'ordine del file. */
+/** Gli statement della 0045 dopo le due righe di apertura, nell'ordine del file. */
 export const ESERCIZIO_DDL: readonly string[] = Object.freeze([
   `DO $$ BEGIN
   IF to_regclass('public.use_case_projects') IS NULL OR to_regclass('public.use_case_notifications') IS NULL THEN
@@ -334,13 +334,13 @@ END $$;`,
   `DO $$ BEGIN
 ${RECIPE_PROJECT_CONSTRAINTS.map((c) => addProjectConstraintIfMissing(c.name, c.definition)).join("\n")}
 END $$;`,
-  // I tipi della campanella: lo stesso blocco della 0025, sotto il suo advisory lock (l'ordine è sempre 0046 poi 0025), per
+  // I tipi della campanella: lo stesso blocco della 0025, sotto il suo advisory lock (l'ordine è sempre 0045 poi 0025), per
   // ultimo.
   `SELECT pg_advisory_xact_lock(hashtext('${ALERTS_ADVISORY_LOCK}'));`,
-  notificationKindsWideningDdl(USE_CASE_NOTIFICATION_KINDS_0046),
+  notificationKindsWideningDdl(USE_CASE_NOTIFICATION_KINDS_0045),
 ]);
 
-// ─── Ritorno indietro (RUNBOOK §10.28) ───────────────────────────────
+// ─── Ritorno indietro (RUNBOOK §10.29) ───────────────────────────────
 
 /**
  * Prima del Promote del deploy di prima (e di nuovo subito dopo): il codice di prima non conosce gli otto tipi nuovi della
@@ -351,7 +351,7 @@ export const ESERCIZIO_ROLLBACK_SWEEP_SQL = `DELETE FROM use_case_notifications 
 
 // ─── Sonda ───────────────────────────────────────────────────────────
 
-/** Gli indici della 0046, per nome (oltre alle chiavi primarie e ai vincoli UNIQUE). */
+/** Gli indici della 0045, per nome (oltre alle chiavi primarie e ai vincoli UNIQUE). */
 export const ESERCIZIO_INDEXES = [
   "use_case_agent_keys_use_case_idx",
   "use_case_agent_keys_replaces_idx",
@@ -459,9 +459,9 @@ export const ESERCIZIO_NAMED_CONSTRAINTS: readonly string[] = Object.freeze([
 const mentions = (value: string, oid: string) => `position('''${value}''' IN pg_get_constraintdef(${oid})) > 0`;
 
 /**
- * Vera solo con tutto il DDL della 0046: le sette tabelle, i loro indici e vincoli con nome, le quattro colonne della ricetta
+ * Vera solo con tutto il DDL della 0045: le sette tabelle, i loro indici e vincoli con nome, le quattro colonne della ricetta
  * con il loro vincolo, le colonne aggiunte allo storico (`unread_by_agent`), la campanella con gli otto tipi nuovi. Per `ensureDbSchema()`, `esercizioStoreReady()` e il doctor
- * (`migrazione0046`). Finché è falsa `/api/agente/*` e `/api/ci/impostazioni` rispondono 503, la sezione «Esercizio» dice
+ * (`migrazione0045`). Finché è falsa `/api/agente/*` e `/api/ci/impostazioni` rispondono 503, la sezione «Esercizio» dice
  * «Non ancora disponibile» e nessuna lettura chiede le tabelle nuove.
  */
 export const ESERCIZIO_PROBE_SQL = `(

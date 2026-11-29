@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 
-// Schema della 0046 sul database di prova dell'hub («Esercizio», rilascio 8.3a, RILASCIO-8.3-SPEC.md §4.2 «Migrazione»): il
+// Schema della 0045 sul database di prova dell'hub («Esercizio», rilascio 8.3a, RILASCIO-8.3-SPEC.md §4.2 «Migrazione»): il
 // file due volte e il self-heal due volte non cambiano niente; la sonda falsa, poi vera (in una transazione annullata); un
 // self-heal fallito non ferma l'app e da un'anteprima non parte; i vincoli tengono quello che promettono (un allarme aperto
 // per caso, tipo e giudice; un esito per esecuzione; un giudizio per esecuzione e giudice; una richiesta alla volta; chi ha
@@ -33,7 +33,7 @@ let q: (text: string, params?: unknown[]) => Promise<Row[]>;
 let ddl: typeof import("./use-case-hub-esercizio-ddl.ts");
 let ensure: typeof import("./ensure-schema.ts");
 
-const migration = readFileSync(new URL("../../../drizzle/0046_esercizio.sql", import.meta.url), "utf8");
+const migration = readFileSync(new URL("../../../drizzle/0045_esercizio.sql", import.meta.url), "utf8");
 const suffix = randomBytes(3).toString("hex");
 const ids = { org: randomUUID(), ws: randomUUID(), useCase: randomUUID(), other: randomUUID(), user: randomUUID() };
 const HASH = (c: string) => c.repeat(64);
@@ -73,10 +73,10 @@ before(async () => {
   ensure = await import("./ensure-schema.ts");
   await ensure.ensureDbSchema();
   ddl = await import("./use-case-hub-esercizio-ddl.ts");
-  await q(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'Organizzazione di prova 0046', $2)`, [ids.org, `org-0046-${suffix}`]);
-  await q(`INSERT INTO workspaces (id, organization_id, name) VALUES ($1, $2, 'Workspace di prova 0046')`, [ids.ws, ids.org]);
-  await q(`INSERT INTO use_cases (id, workspace_id, title, code) VALUES ($1, $3, 'Scheda di prova 0046', 'XX-0046'), ($2, $3, 'Altra scheda 0046', 'XX-0047')`, [ids.useCase, ids.other, ids.ws]);
-  await q(`INSERT INTO users (id, email, name) VALUES ($1, $2, 'Persona di prova 0046')`, [ids.user, `prova-0046-${suffix}@example.test`]);
+  await q(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'Organizzazione di prova 0045', $2)`, [ids.org, `org-0045-${suffix}`]);
+  await q(`INSERT INTO workspaces (id, organization_id, name) VALUES ($1, $2, 'Workspace di prova 0045')`, [ids.ws, ids.org]);
+  await q(`INSERT INTO use_cases (id, workspace_id, title, code) VALUES ($1, $3, 'Scheda di prova 0045', 'XX-0045'), ($2, $3, 'Altra scheda 0045', 'XX-0047')`, [ids.useCase, ids.other, ids.ws]);
+  await q(`INSERT INTO users (id, email, name) VALUES ($1, $2, 'Persona di prova 0045')`, [ids.user, `prova-0045-${suffix}@example.test`]);
 });
 
 after(async () => {
@@ -86,7 +86,7 @@ after(async () => {
   await q(`DELETE FROM users WHERE id = $1`, [ids.user]);
 });
 
-test("lo schema della 0046 c'è; il file due volte e il self-heal due volte non cambiano niente", opts, async () => {
+test("lo schema della 0045 c'è; il file due volte e il self-heal due volte non cambiano niente", opts, async () => {
   const [row] = await q(`SELECT current_database() AS db`);
   assert.equal(row.db, process.env.UC_TEST_PG_DB);
   assert.equal(await probe(), true);
@@ -103,8 +103,8 @@ test("lo schema della 0046 c'è; il file due volte e il self-heal due volte non 
   assert.equal(check.convalidated, true);
 });
 
-test("su un database senza la 0046 la sonda è falsa, il DDL la rende vera (in una transazione annullata); senza la fabbrica si ferma", opts, async () => {
-  const marker = `prova-0046-annullata-${suffix}`;
+test("su un database senza la 0045 la sonda è falsa, il DDL la rende vera (in una transazione annullata); senza la fabbrica si ferma", opts, async () => {
+  const marker = `prova-0045-annullata-${suffix}`;
   const text = [
     `DROP TABLE use_case_judgments, use_case_alerts, use_case_agent_events, use_case_agent_runs, use_case_agent_settings, use_case_agent_state, use_case_agent_keys CASCADE;`,
     `ALTER TABLE use_case_projects DROP CONSTRAINT use_case_projects_recipe_check;`,
@@ -116,13 +116,13 @@ test("su un database senza la 0046 la sonda è falsa, il DDL la rende vera (in u
   ].join("\n");
   await assert.rejects(q(text), (error: unknown) => String((error as { message?: unknown })?.message ?? error).includes(marker));
   assert.equal(await probe(), true, "annullata: tutto come prima");
-  // Senza la fabbrica (0030) la 0046 si ferma con il suo messaggio, prima di creare qualcosa.
+  // Senza la fabbrica (0030) la 0045 si ferma con il suo messaggio, prima di creare qualcosa.
   const missing = [`ALTER TABLE use_case_projects RENAME TO use_case_projects_x;`, ...ddl.ESERCIZIO_DDL].join("\n");
   await assert.rejects(q(missing), (error: unknown) => String((error as { message?: unknown })?.message ?? error).includes(ddl.MISSING_FACTORY_FOR_ESERCIZIO_MESSAGE));
   assert.equal(await probe(), true);
 });
 
-test("(revisione) un database con la prima stesura della 0046 (lo storico senza unread_by_agent): la sonda è falsa; il file e il self-heal aggiungono la colonna", opts, async () => {
+test("(revisione) un database con la prima stesura della 0045 (lo storico senza unread_by_agent): la sonda è falsa; il file e il self-heal aggiungono la colonna", opts, async () => {
   const column = async () =>
     (await q(`SELECT data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'use_case_agent_events' AND column_name = 'unread_by_agent'`))[0];
   const expected = { data_type: "boolean", is_nullable: "NO", column_default: "false" };
@@ -143,7 +143,7 @@ test("(revisione) un database con la prima stesura della 0046 (lo storico senza 
   await q(`DELETE FROM use_case_agent_events WHERE id = $1`, [kept.id]);
 });
 
-test("un self-heal della 0046 che fallisce non ferma l'app; da un'anteprima non parte", opts, async () => {
+test("un self-heal della 0045 che fallisce non ferma l'app; da un'anteprima non parte", opts, async () => {
   // Un'istanza nuova del modulo per ogni prova: quella di `before()` ha già fatto il suo giro e non lo rifà.
   const fresh = async (tag: string) => (await import(new URL(`./ensure-schema.ts?esercizio=${tag}-${suffix}`, import.meta.url).href)) as typeof import("./ensure-schema.ts");
   const errors: string[] = [];
@@ -155,13 +155,13 @@ test("un self-heal della 0046 che fallisce non ferma l'app; da un'anteprima non 
     assert.equal(await probe(), false);
     process.env.VERCEL_ENV = "preview";
     await (await fresh("anteprima")).ensureDbSchema();
-    assert.equal(await probe(), false, "da un'anteprima la 0046 non parte");
+    assert.equal(await probe(), false, "da un'anteprima la 0045 non parte");
     delete process.env.VERCEL_ENV;
     // Il self-heal non riesce (la colonna dell'indice ha un altro nome): l'errore resta nel log, l'app va avanti.
     await q(`ALTER TABLE use_case_agent_runs RENAME COLUMN occurred_at TO occurred_at_prova`);
     await (await fresh("guasto")).ensureDbSchema();
     assert.equal(await probe(), false);
-    assert.ok(errors.some((line) => line.includes("0046 self-heal failed")), "l'errore nel log");
+    assert.ok(errors.some((line) => line.includes("0045 self-heal failed")), "l'errore nel log");
   } finally {
     console.error = original;
     if (env === undefined) delete process.env.VERCEL_ENV;
@@ -235,11 +235,11 @@ test("i vincoli: chiavi, stato, esecuzioni, storico, allarmi, giudizi; uno per c
   for (const table of ddl.ESERCIZIO_TABLES) {
     assert.equal((await q(`SELECT count(*)::int AS n FROM ${table} WHERE use_case_id = $1`, [ids.useCase]))[0].n, 0, table);
   }
-  await q(`INSERT INTO use_cases (id, workspace_id, title, code) VALUES ($1, $2, 'Scheda di prova 0046', 'XX-0046')`, [ids.useCase, ids.ws]);
+  await q(`INSERT INTO use_cases (id, workspace_id, title, code) VALUES ($1, $2, 'Scheda di prova 0045', 'XX-0045')`, [ids.useCase, ids.ws]);
 });
 
 test("la ricetta nel progetto: il codice di prima scrive senza; con la ricetta tutte e quattro insieme; la campanella e il ritorno indietro", opts, async () => {
-  // Le colonne di prima della 0046, come le scrive `startProject` del codice di prima.
+  // Le colonne di prima della 0045, come le scrive `startProject` del codice di prima.
   const [project] = await q(`INSERT INTO use_case_projects (use_case_id, workspace_id, version) VALUES ($1, $2, 1) RETURNING recipe_key, recipe_version, recipe_name, recipe_steps`, [ids.useCase, ids.ws]);
   assert.deepEqual(project, { recipe_key: null, recipe_version: null, recipe_name: null, recipe_steps: null }, "il codice di prima non scrive la ricetta");
   await rejects(`UPDATE use_case_projects SET recipe_key = 'rispondi' WHERE use_case_id = $1`, [ids.useCase], "use_case_projects_recipe_check");

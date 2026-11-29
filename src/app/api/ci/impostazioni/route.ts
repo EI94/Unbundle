@@ -10,7 +10,7 @@ import { parseAgentSettings } from "@/lib/use-cases/esercizio/inputs";
  * `agent.yaml` di main (ricetta, profilo, gradini, soglie, allarmi, giudici, benefici, tracce) che la CI manda a ogni unione
  * che tocca un caso, con la chiave della CI (`Authorization: Bearer ub_ci_…`) e `Idempotency-Key:
  * gh-<esecuzione>-<caso>-impostazioni`. Il caso: registrato sul repository della chiave e nel suo workspace, aperto. Le
- * difese e gli errori sono quelli di `/api/ci/evals`; senza la 0046, 503. L'ultimo invio vale.
+ * difese e gli errori sono quelli di `/api/ci/evals`; senza la 0045, 503. L'ultimo invio vale.
  */
 export const runtime = "nodejs";
 

@@ -453,7 +453,7 @@ async function run(executor: UcExecutor, statements: UcStatement[]): Promise<Res
   return refuse("conflitto");
 }
 
-/** Le letture che servono a un'azione: i fatti e le abilità di chi agisce. Null senza la 0046 o senza il caso. */
+/** Le letture che servono a un'azione: i fatti e le abilità di chi agisce. Null senza la 0045 o senza il caso. */
 async function prepare(executor: UcExecutor, target: ExerciseTarget, actor: ExerciseActor): Promise<Result<{ facts: ExerciseFacts; abilities: ExerciseAbilities }>> {
   if (!(await esercizioStoreReady(executor))) return refuse("non_disponibile");
   const facts = await loadExerciseFacts(executor, target);
@@ -726,7 +726,7 @@ export async function switchJudges(executor: UcExecutor, target: ExerciseTarget,
 
 /**
  * La riga «In esercizio» del brief di `unbundle context` (§4.2): solo per un caso con l'agente al lavoro (una riga di stato o
- * una sintesi). Null senza la 0046 o senza agente. Una lettura sola, mai una persona.
+ * una sintesi). Null senza la 0045 o senza agente. Una lettura sola, mai una persona.
  */
 export async function exerciseBriefFacts(executor: UcExecutor, target: ExerciseTarget): Promise<{ active: boolean; step: Step; openAlerts: AlertKind[] } | null> {
   if (!(await esercizioStoreReady(executor))) return null;

@@ -19,7 +19,7 @@ import { loadSubprocessorAck } from "./uc-subprocessors.ts";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
-/** I fatti di un'e-mail dell'esercizio; null se la riga non è leggibile (niente caso, niente 0046, niente persona). */
+/** I fatti di un'e-mail dell'esercizio; null se la riga non è leggibile (niente caso, niente 0045, niente persona). */
 export async function exerciseMailFacts(
   executor: UcExecutor,
   i: { workspaceId: string; caseId: string | null; recipientUserId: string | null; template: ExerciseEmailTemplate; payload: Record<string, unknown>; lsDomains: readonly string[] },

@@ -51,7 +51,7 @@ chiave dell'agente, `report_run` e G2. La 8.3a li porta (WP0), con i campi della
 - **Limiti per chiave:** 1.200 letture e 3.600 scritture l'ora (429 `troppe_richieste`, con `Retry-After`).
 - **Difese di ogni rotta:** mai la chiave nell'indirizzo (400 `chiave_nell_indirizzo`, e la chiave si revoca); niente
   `Origin` (403 `origine`); solo JSON (415 `json`); al massimo 64 KB (413 `troppo_grande`); 503 `non_disponibile` finché la
-  migrazione 0046 non è pronta (durante il self-heal, o se è fallito).
+  migrazione 0045 non è pronta (durante il self-heal, o se è fallito).
 - **Idempotenza:** per chiave naturale, non con l'intestazione `Idempotency-Key` (il volume di un agente riempirebbe il
   registro della CLI): una sintesi con `id` una volta per caso; un esito il primo; un giudizio uno per esecuzione e giudice;
   il battito si ripete senza danni. Una ripetizione risponde come la prima, con `ripetuta: true`.

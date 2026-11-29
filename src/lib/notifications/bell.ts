@@ -18,7 +18,7 @@
 import type { UcBellItem } from "../uc/notify/bell.ts";
 import { formatRelativeIt } from "../uc/views/format.ts";
 import type { FollowUpReason } from "../db/use-case-hub-referents-ddl.ts";
-import type { UseCaseNoticeKind0046 as UseCaseNoticeKind } from "../db/use-case-hub-esercizio-ddl.ts";
+import type { UseCaseNoticeKind0045 as UseCaseNoticeKind } from "../db/use-case-hub-esercizio-ddl.ts";
 import { ESERCIZIO_NOTICE_KINDS } from "../db/use-case-hub-esercizio-ddl.ts";
 import { TASK_NOTICE_KINDS } from "../db/use-case-hub-tasks-ddl.ts";
 import { GITHUB_NOTICE_KINDS } from "../db/use-case-hub-github-ddl.ts";

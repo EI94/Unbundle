@@ -126,7 +126,7 @@ export function agentKeyExpiringSoon(k: Pick<AgentKeyRow, "revokedAt" | "expires
 
 /**
  * Lo stato della chiave di un caso, per la riga «Chiave dell'agente» di «Esercizio» e per «Da fare per te»:
- * - `non_disponibile`: la 0046 non è pronta;
+ * - `non_disponibile`: la 0045 non è pronta;
  * - `non_collegata`: nessuna chiave viva, e l'ultima non è scaduta né bloccata;
  * - `mai_usata` / `usata`: una chiave viva;
  * - `in_scadenza`: una chiave viva che scade entro 14 giorni;

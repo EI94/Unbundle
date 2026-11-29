@@ -8,7 +8,7 @@
  * Modulo puro: import relativi `.ts`.
  */
 import type { FollowUpReason } from "../db/use-case-hub-referents-ddl.ts";
-import type { UseCaseNoticeKind0046 as UseCaseNoticeKind } from "../db/use-case-hub-esercizio-ddl.ts";
+import type { UseCaseNoticeKind0045 as UseCaseNoticeKind } from "../db/use-case-hub-esercizio-ddl.ts";
 
 export const USE_CASE_NOTICE_TEXT = Object.freeze({
   titles: Object.freeze({

@@ -1,5 +1,5 @@
 /**
- * La sonda della 0046 («Esercizio», rilascio 8.3a) per i moduli dell'esercizio: la stessa di `ensureDbSchema` e del doctor.
+ * La sonda della 0045 («Esercizio», rilascio 8.3a) per i moduli dell'esercizio: la stessa di `ensureDbSchema` e del doctor.
  * Falsa (o un guasto della sonda): `/api/agente/*` e `/api/ci/impostazioni` rispondono 503, la sezione «Esercizio» dice «Non
  * ancora disponibile» e nessuna lettura chiede le tabelle nuove.
  *

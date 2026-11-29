@@ -46,7 +46,7 @@ import { ESERCIZIO_ADVISORY_LOCK, ESERCIZIO_DDL, ESERCIZIO_PROBE_SQL } from "./u
  */
 
 /** Incrementa ad ogni modifica a `runOnce`: così i worker warm ri-eseguono il catch-up. */
-const ENSURE_VERSION = 40;
+const ENSURE_VERSION = 39;
 
 let ensurePromise: Promise<void> | null = null;
 let ensureVersionApplied = 0;
@@ -767,9 +767,9 @@ async function runOnce(): Promise<void> {
   await runAirEmailDdlSafely();
 
   // «Esercizio» (rilascio 8.3a): la chiave dell'agente, lo stato, lo storico, le impostazioni, le sintesi delle esecuzioni,
-  // gli allarmi, i giudizi, la ricetta nel progetto e gli otto tipi nuovi della campanella (drizzle/0046_esercizio.sql).
-  // Dopo la 0044 (e la 0045 di un altro rilascio, quando c'è), ma dipende solo dalla 0030 e dalla 0024 (allarga il CHECK dei
-  // tipi della campanella sotto il lock della 0025). Non blocca il resto dell'app: senza la 0046 `/api/agente/*` e
+  // gli allarmi, i giudizi, la ricetta nel progetto e gli otto tipi nuovi della campanella (drizzle/0045_esercizio.sql).
+  // Dopo la 0044, ma dipende solo dalla 0030 e dalla 0024 (allarga il CHECK dei
+  // tipi della campanella sotto il lock della 0025). Non blocca il resto dell'app: senza la 0045 `/api/agente/*` e
   // `/api/ci/impostazioni` rispondono 503, la sezione «Esercizio» dice che non è ancora disponibile e nessuna lettura chiede
   // le tabelle nuove (`esercizioStoreReady`).
   await runEsercizioDdlSafely();
@@ -1094,12 +1094,12 @@ async function runAirEmailDdlSafely(): Promise<void> {
   }
 }
 
-/** Dopo un errore della 0046, come la 0024: un nuovo tentativo al massimo ogni 5 minuti per processo. */
+/** Dopo un errore della 0045, come la 0024: un nuovo tentativo al massimo ogni 5 minuti per processo. */
 let esercizioDdlFailedAt: number | null = null;
 
 /**
- * La 0046 senza far fallire `ensureDbSchema()`, come `runUseCaseReferentsDdlSafely`. Mai da un'anteprima di Vercel, come la
- * 0044: le anteprime usano il database di produzione, e la 0046 la applica solo il deploy di produzione (o il file a mano).
+ * La 0045 senza far fallire `ensureDbSchema()`, come `runUseCaseReferentsDdlSafely`. Mai da un'anteprima di Vercel, come la
+ * 0044: le anteprime usano il database di produzione, e la 0045 la applica solo il deploy di produzione (o il file a mano).
  * Senza, l'anteprima serve come prima: nessun esercizio.
  */
 async function runEsercizioDdlSafely(): Promise<void> {
@@ -1109,7 +1109,7 @@ async function runEsercizioDdlSafely(): Promise<void> {
     esercizioDdlFailedAt = null;
   } catch (err) {
     esercizioDdlFailedAt = Date.now();
-    console.error("[db/ensure-schema] 0046 self-heal failed, the app keeps serving without «Esercizio» (apply drizzle/0046 by hand):", err);
+    console.error("[db/ensure-schema] 0045 self-heal failed, the app keeps serving without «Esercizio» (apply drizzle/0045 by hand):", err);
   }
 }
 
@@ -1483,7 +1483,7 @@ export async function runAirEmailDdl(statements: readonly string[] = AIR_EMAIL_D
 }
 
 /**
- * Applica il DDL della 0046 in una sola transazione, con lo stesso advisory lock del file e `lock_timeout` di 3s, come la
+ * Applica il DDL della 0045 in una sola transazione, con lo stesso advisory lock del file e `lock_timeout` di 3s, come la
  * 0044. Dentro, prima di allargare la campanella, prende anche il lock della 0025 (sempre dopo il suo, come la 0041). In
  * produzione la applica questo self-heal, al primo avvio dopo il deploy; il file a mano resta la strada di riserva.
  */
@@ -1753,7 +1753,7 @@ export async function ensureDbSchema(): Promise<void> {
       airEmailDdlFailedAt = Date.now();
       ensurePromise = ensurePromise.then(runAirEmailDdlSafely);
     }
-    // La 0046 era fallita (non fatale): come la 0024, un tentativo alla volta, dopo la pausa.
+    // La 0045 era fallita (non fatale): come la 0024, un tentativo alla volta, dopo la pausa.
     if (esercizioDdlFailedAt !== null && Date.now() - esercizioDdlFailedAt >= REFERENTS_DDL_RETRY_MS) {
       esercizioDdlFailedAt = Date.now();
       ensurePromise = ensurePromise.then(runEsercizioDdlSafely);

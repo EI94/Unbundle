@@ -148,7 +148,7 @@ function judgeFactsOf(f: ExerciseFacts): JudgeFacts[] {
 const alertKey = (kind: string, judge: string | null) => `${kind}:${judge ?? ""}`;
 
 /**
- * Il controllo di un caso. `force`: il cron (sempre); altrimenti al più una volta al minuto. Senza la 0046 o senza la riga
+ * Il controllo di un caso. `force`: il cron (sempre); altrimenti al più una volta al minuto. Senza la 0045 o senza la riga
  * dello stato non fa niente.
  */
 export async function runExerciseCheck(executor: UcExecutor, target: ExerciseTarget, opts: { lsDomains: readonly string[]; force?: boolean; now?: Date }): Promise<CheckOutcome> {

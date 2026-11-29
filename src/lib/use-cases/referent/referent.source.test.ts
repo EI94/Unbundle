@@ -125,7 +125,7 @@ const TABLE_FILES = new Set([
   // della colonna e le istruzioni che la leggono e la scrivono, con la coda).
   "src/lib/db/ai-readiness-email-ddl.ts",
   "src/lib/ai-readiness/email-sql.ts",
-  // (0046, rilascio 8.3a) «Esercizio»: il CHECK della campanella allargato con gli otto tipi dell'esercizio (la sonda e la
+  // (0045, rilascio 8.3a) «Esercizio»: il CHECK della campanella allargato con gli otto tipi dell'esercizio (la sonda e la
   // pulizia del ritorno indietro) e le loro righe in campanella, nella transazione dell'azione o del controllo.
   "src/lib/db/use-case-hub-esercizio-ddl.ts",
   "src/lib/db/queries/use-case-esercizio-notify.ts",

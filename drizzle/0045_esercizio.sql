@@ -25,8 +25,8 @@
 -- di prima ignora tabelle, colonne e tipi nuovi. Tutto si cancella con lo use case (ON DELETE CASCADE).
 -- Scritta a mano, idempotente. In produzione la applica il self-heal dell'app al primo avvio dopo il deploy (mai da
 -- un'anteprima): gli stessi statement, nello stesso ordine, sono in src/lib/db/use-case-hub-esercizio-ddl.ts
--- (ensureDbSchema, dopo la 0044 e la 0045, ENSURE_VERSION 40). Solo come strada di riserva, a mano (mai drizzle-kit, mai db:push):
---   psql --no-psqlrc --single-transaction --set=ON_ERROR_STOP=1 -f drizzle/0046_esercizio.sql
+-- (ensureDbSchema, dopo la 0044, ENSURE_VERSION 39). Solo come strada di riserva, a mano (mai drizzle-kit, mai db:push):
+--   psql --no-psqlrc --single-transaction --set=ON_ERROR_STOP=1 -f drizzle/0045_esercizio.sql
 
 SELECT set_config('lock_timeout', '3s', true);
 SELECT pg_advisory_xact_lock(hashtext('unbundle:use-case-esercizio-ddl'));

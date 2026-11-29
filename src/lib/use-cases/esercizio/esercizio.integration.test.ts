@@ -196,7 +196,7 @@ before(async () => {
   for (const name of ["esecuzioni", "stato", "esiti", "giudizi", "battito"] as const) {
     routes[name] = (await import(`../../../app/api/agente/${name}/route.ts`)) as unknown as { GET: Handler; POST: Handler };
   }
-  assert.equal(await ex.esercizioStoreReady(exec), true, "la 0046 c'è");
+  assert.equal(await ex.esercizioStoreReady(exec), true, "la 0045 c'è");
 
   await q(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'Organizzazione di prova esercizio', $2)`, [ids.org, `org-esercizio-${suffix}`]);
   await q(`INSERT INTO workspaces (id, organization_id, name) VALUES ($1, $3, 'Cliente di prova esercizio'), ($2, $3, 'Altro cliente di prova esercizio')`, [ids.ws, ids.wsB, ids.org]);
@@ -426,7 +426,7 @@ test("fermare e riaccendere: la matrice dei permessi, il lato, la versione; la c
   }
 });
 
-test("senza la 0046 pronta (il self-heal non è ancora passato) l'agente riceve 503 con Retry-After, poi tutto torna", opts, async () => {
+test("senza la 0045 pronta (il self-heal non è ancora passato) l'agente riceve 503 con Retry-After, poi tutto torna", opts, async () => {
   await clearKeys();
   await resetExercise();
   const key = await issue();

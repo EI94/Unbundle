@@ -77,7 +77,7 @@ import type { AgentQuestionChannel, AgentQuestionStatus, BuildHarness, BuildOutc
 import type { FactoryRepoKind, TaskNoteKind, TaskSource, TaskStatus } from "./use-case-hub-tasks-ddl.ts";
 import type { GithubDeliveryOutcome, PullRequestState } from "./use-case-hub-github-ddl.ts";
 import type { ProposalSource, ProposalStatus } from "./use-case-hub-proposals-ddl.ts";
-import type { UseCaseNoticeKind0046 } from "./use-case-hub-esercizio-ddl.ts";
+import type { UseCaseNoticeKind0045 } from "./use-case-hub-esercizio-ddl.ts";
 import type { EvalGroup, EvalRunKind } from "../use-cases/factory/benchmark.ts";
 import type { Lane, NoteStatus, OpOutcome, Origin, StepStatus, Stream } from "../mappatura/vocab.ts";
 import type { WorkspaceTeamRole } from "./use-case-hub-team-ddl.ts";
@@ -2022,7 +2022,7 @@ export const useCaseNotifications = pgTable(
     workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
     useCaseId: uuid("use_case_id").notNull().references(() => useCases.id, { onDelete: "cascade" }),
     recipientUserId: uuid("recipient_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-    kind: varchar("kind", { length: 16 }).$type<UseCaseNoticeKind0046>().notNull(),
+    kind: varchar("kind", { length: 16 }).$type<UseCaseNoticeKind0045>().notNull(),
     romeDay: date("rome_day", { mode: "string" }).notNull(),
     answers: smallint("answers").notNull().default(0),
     unknowns: smallint("unknowns").notNull().default(0),

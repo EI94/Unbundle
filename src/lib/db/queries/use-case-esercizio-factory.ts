@@ -56,7 +56,7 @@ const EMPTY: ExerciseLineFacts = { byCase: new Map(), todos: [], queue: [], more
 
 /**
  * L'esercizio dei casi della pagina. `cases`: id e codice; `viewer`: chi guarda, i casi dove costruisce (`builderOf`) e i
- * domini di Lateral Space (per la chiave dell'agente). Senza la 0046, niente.
+ * domini di Lateral Space (per la chiave dell'agente). Senza la 0045, niente.
  */
 export async function loadExerciseLine(
   executor: UcExecutor,

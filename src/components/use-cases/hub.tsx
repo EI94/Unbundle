@@ -164,7 +164,7 @@ export interface UseCaseHubData {
   referentReview: Record<string, ReferentReview> | null;
   /**
    * (Rilascio 8.3a, §4.2) Gli use case con l'agente fermo (id in minuscolo), per chi vede le card delle corsie: la card dice
-   * «Agente fermo», solo mentre è fermo. null fuori dalle corsie, senza la 0046 o con un guasto.
+   * «Agente fermo», solo mentre è fermo. null fuori dalle corsie, senza la 0045 o con un guasto.
    */
   stoppedAgents: readonly string[] | null;
   /**

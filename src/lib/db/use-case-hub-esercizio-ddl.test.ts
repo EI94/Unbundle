@@ -17,15 +17,15 @@ import {
   RECIPE_PROJECT_CONSTRAINTS,
   RELEASE_RE,
   RUN_REF_RE,
-  USE_CASE_NOTIFICATION_KINDS_0046,
+  USE_CASE_NOTIFICATION_KINDS_0045,
 } from "./use-case-hub-esercizio-ddl.ts";
 import { ALERT_KINDS, EVENT_KINDS, EXERCISE_LIMITS, HUMAN_OUTCOMES, RUN_OUTCOMES, STEPS } from "../use-cases/esercizio/vocab.ts";
 
-// Migrazione 0046 e self-heal: «Esercizio» (rilascio 8.3a, docs/rilascio-8/RILASCIO-8.3-SPEC.md §4.2). Le prove sul database
-// stanno in src/lib/db/use-case-hub-esercizio.integration.test.ts. ENSURE_VERSION 40 (la 0045 e il 39 sono di un altro
+// Migrazione 0045 e self-heal: «Esercizio» (rilascio 8.3a, docs/rilascio-8/RILASCIO-8.3-SPEC.md §4.2). Le prove sul database
+// stanno in src/lib/db/use-case-hub-esercizio.integration.test.ts. ENSURE_VERSION 39 (la 8.0d-2 e le aree sono uscite senza migrazione
 // rilascio, che esce prima).
 
-const migration = readFileSync(new URL("../../../drizzle/0046_esercizio.sql", import.meta.url), "utf8");
+const migration = readFileSync(new URL("../../../drizzle/0045_esercizio.sql", import.meta.url), "utf8");
 const ensureSchema = readFileSync(new URL("./ensure-schema.ts", import.meta.url), "utf8");
 const doctor = readFileSync(new URL("../../../scripts/use-case-admin/doctor.ts", import.meta.url), "utf8");
 const runbook = readFileSync(new URL("../../../docs/casi-duso/RUNBOOK.md", import.meta.url), "utf8");
@@ -56,7 +56,7 @@ const ddlColumns = (statement: string) =>
     .map((line) => line.trim().match(/^([a-z_][a-z0-9_]*) (uuid|varchar|char|timestamptz|boolean|integer|smallint|bigint|numeric|jsonb)\b/)?.[1])
     .filter((n): n is string => Boolean(n));
 
-test("0046: le due righe di apertura, poi gli statement del self-heal nello stesso ordine, e nient'altro", () => {
+test("0045: le due righe di apertura, poi gli statement del self-heal nello stesso ordine, e nient'altro", () => {
   const body = normalize(migration);
   assert.ok(body.startsWith(normalize(PRELUDE.join("\n"))), "il file comincia con lock_timeout e l'advisory lock");
   assert.equal(ESERCIZIO_ADVISORY_LOCK, "unbundle:use-case-esercizio-ddl");
@@ -68,8 +68,8 @@ test("0046: le due righe di apertura, poi gli statement del self-heal nello stes
   }
   const rest = [...PRELUDE, ...ESERCIZIO_DDL].reduce((text, statement) => text.replace(normalize(statement), ""), body);
   assert.equal(rest.trim(), "");
-  assert.match(migration, /psql --no-psqlrc --single-transaction --set=ON_ERROR_STOP=1 -f drizzle\/0046_esercizio\.sql/);
-  assert.match(migration, /ENSURE_VERSION 40/);
+  assert.match(migration, /psql --no-psqlrc --single-transaction --set=ON_ERROR_STOP=1 -f drizzle\/0045_esercizio\.sql/);
+  assert.match(migration, /ENSURE_VERSION 39/);
 });
 
 test("solo aggiunte: prima le tabelle con le chiavi esterne, poi il progetto, per ultima la campanella; niente di più stretto", () => {
@@ -95,7 +95,7 @@ test("solo aggiunte: prima le tabelle con le chiavi esterne, poi il progetto, pe
     "ALTER TABLE use_case_projects ADD COLUMN IF NOT EXISTS recipe_steps jsonb;",
   ]);
   // (Revisione) La colonna dello storico anche con ADD COLUMN IF NOT EXISTS, subito dopo la tabella e con lo stesso tipo: un
-  // database con la prima stesura della 0046 la riceve.
+  // database con la prima stesura della 0045 la riceve.
   const events = ESERCIZIO_DDL.findIndex((s) => s.startsWith("CREATE TABLE IF NOT EXISTS use_case_agent_events ("));
   assert.equal(ESERCIZIO_DDL[events + 1], alters[0]);
   assert.ok(ESERCIZIO_DDL[events].includes("\n  unread_by_agent boolean NOT NULL DEFAULT false,\n"));
@@ -106,7 +106,7 @@ test("solo aggiunte: prima le tabelle con le chiavi esterne, poi il progetto, pe
   const bellLock = ESERCIZIO_DDL.findIndex((s) => s === "SELECT pg_advisory_xact_lock(hashtext('unbundle:use-case-alerts-ddl'));");
   assert.ok(lastTable < firstProject && firstProject < bellLock && bellLock === ESERCIZIO_DDL.length - 2);
   assert.match(ESERCIZIO_DDL[ESERCIZIO_DDL.length - 1], /ALTER TABLE use_case_notifications DROP CONSTRAINT IF EXISTS use_case_notifications_kind_check;/);
-  // Il vincolo della ricetta si aggiunge solo se il suo nome non c'è: la 0046 due volte non cambia niente.
+  // Il vincolo della ricetta si aggiunge solo se il suo nome non c'è: la 0045 due volte non cambia niente.
   const recipe = ESERCIZIO_DDL.find((s) => s.includes("use_case_projects_recipe_check")) ?? "";
   for (const c of RECIPE_PROJECT_CONSTRAINTS) {
     assert.ok(recipe.includes(`IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.use_case_projects'::regclass AND conname = '${c.name}') THEN`), c.name);
@@ -181,9 +181,9 @@ test("i CHECK sono il vocabolario: gradini, esiti, eventi, allarmi; un allarme a
 test("la campanella: gli otto tipi nuovi, al massimo 16 caratteri, dopo quelli della 0041", () => {
   assert.deepEqual([...ESERCIZIO_NOTICE_KINDS], ["allarme", "agente_fermo", "agente_acceso", "gradino_pronto", "gradino_chiesto", "gradino_nuovo", "gradino_modifica", "prova_finita"]);
   for (const kind of ESERCIZIO_NOTICE_KINDS) assert.ok(kind.length <= 16, kind);
-  assert.deepEqual([...USE_CASE_NOTIFICATION_KINDS_0046], [...USE_CASE_NOTIFICATION_KINDS_0041, ...ESERCIZIO_NOTICE_KINDS]);
+  assert.deepEqual([...USE_CASE_NOTIFICATION_KINDS_0045], [...USE_CASE_NOTIFICATION_KINDS_0041, ...ESERCIZIO_NOTICE_KINDS]);
   const widening = ESERCIZIO_DDL[ESERCIZIO_DDL.length - 1];
-  for (const kind of USE_CASE_NOTIFICATION_KINDS_0046) assert.ok(widening.includes(`'${kind}'`), kind);
+  for (const kind of USE_CASE_NOTIFICATION_KINDS_0045) assert.ok(widening.includes(`'${kind}'`), kind);
   assert.equal(ESERCIZIO_ROLLBACK_SWEEP_SQL, `DELETE FROM use_case_notifications WHERE kind IN (${ESERCIZIO_NOTICE_KINDS.map((k) => `'${k}'`).join(", ")});`);
 });
 
@@ -191,7 +191,7 @@ test("la sonda copre ogni tabella, indice, vincolo con nome, colonna della ricet
   for (const name of ESERCIZIO_TABLES) assert.ok(ESERCIZIO_PROBE_SQL.includes(`to_regclass('public.${name}') IS NOT NULL`), name);
   for (const name of ESERCIZIO_INDEXES) assert.ok(ESERCIZIO_PROBE_SQL.includes(`to_regclass('public.${name}') IS NOT NULL`), name);
   for (const column of RECIPE_PROJECT_COLUMNS) assert.ok(ESERCIZIO_PROBE_SQL.includes(`'${column}'`), column);
-  // (Revisione) Un database con la prima stesura della 0046 (lo storico senza `unread_by_agent`) non passa la sonda.
+  // (Revisione) Un database con la prima stesura della 0045 (lo storico senza `unread_by_agent`) non passa la sonda.
   assert.ok(
     ESERCIZIO_PROBE_SQL.includes(
       `WHERE table_schema = 'public' AND table_name = 'use_case_agent_events' AND column_name IN ('unread_by_agent')\n  ) = ${EVENTS_ADDED_COLUMNS.length}\n`,
@@ -205,8 +205,8 @@ test("la sonda copre ogni tabella, indice, vincolo con nome, colonna della ricet
   assert.match(ESERCIZIO_PROBE_SQL, new RegExp(`\\) = ${ESERCIZIO_NAMED_CONSTRAINTS.length}\\n`));
 });
 
-test("il self-heal: dopo la 0044, mai da un'anteprima, non fatale, riprova dopo 5 minuti, nella sonda; ENSURE_VERSION 40", () => {
-  assert.equal(Number(ensureSchema.match(/const ENSURE_VERSION = (\d+);/)?.[1]), 40);
+test("il self-heal: dopo la 0044, mai da un'anteprima, non fatale, riprova dopo 5 minuti, nella sonda; ENSURE_VERSION 39", () => {
+  assert.equal(Number(ensureSchema.match(/const ENSURE_VERSION = (\d+);/)?.[1]), 39);
   const runOnce = topLevelFunction(ensureSchema, "async function runOnce(): Promise<void> {");
   assert.ok(runOnce.indexOf("await runAirEmailDdlSafely();") < runOnce.indexOf("await runEsercizioDdlSafely();"), "dopo la 0044");
   assert.ok(runOnce.trimEnd().endsWith("await runEsercizioDdlSafely();\n}"), "per ultima");
@@ -221,21 +221,21 @@ test("il self-heal: dopo la 0044, mai da un'anteprima, non fatale, riprova dopo 
   assert.match(ensureSchema, /AND \$\{sql\.raw\(ESERCIZIO_PROBE_SQL\)\}/);
 });
 
-test("use-case-admin doctor dice migrazione0046, solo da leggere", () => {
+test("use-case-admin doctor dice migrazione0045, solo da leggere", () => {
   assert.match(doctor, /import \{ ESERCIZIO_PROBE_SQL \} from "\.\.\/\.\.\/src\/lib\/db\/use-case-hub-esercizio-ddl\.ts";/);
-  assert.match(doctor, /const m0046 = \(await ctx\.db\.read\(`SELECT \$\{ESERCIZIO_PROBE_SQL\} AS ok`\)\)\[0\]\?\.ok === true;/);
-  assert.match(doctor, /migrazione0046: m0046,/);
+  assert.match(doctor, /const m0045 = \(await ctx\.db\.read\(`SELECT \$\{ESERCIZIO_PROBE_SQL\} AS ok`\)\)\[0\]\?\.ok === true;/);
+  assert.match(doctor, /migrazione0045: m0045,/);
 });
 
-test("RUNBOOK §10.28: la 0046 dal self-heal, la sonda, a mano solo di riserva, il ritorno indietro con la pulizia della campanella", () => {
-  const start = runbook.indexOf("### 10.28 ");
-  assert.notEqual(start, -1, "manca §10.28");
+test("RUNBOOK §10.29: la 0045 dal self-heal, la sonda, a mano solo di riserva, il ritorno indietro con la pulizia della campanella", () => {
+  const start = runbook.indexOf("### 10.29 ");
+  assert.notEqual(start, -1, "manca §10.29");
   const next = runbook.indexOf("\n### ", start + 1);
   const section = runbook.slice(start, next === -1 ? undefined : next);
-  assert.match(section, /0046/);
-  assert.match(section, /`ENSURE_VERSION` 40/);
-  assert.match(section, /`migrazione0046: true`/);
-  assert.match(section, /psql --no-psqlrc --single-transaction --set=ON_ERROR_STOP=1 -f drizzle\/0046_esercizio\.sql/);
+  assert.match(section, /0045/);
+  assert.match(section, /`ENSURE_VERSION` 39/);
+  assert.match(section, /`migrazione0045: true`/);
+  assert.match(section, /psql --no-psqlrc --single-transaction --set=ON_ERROR_STOP=1 -f drizzle\/0045_esercizio\.sql/);
   assert.ok(section.includes(ESERCIZIO_ROLLBACK_SWEEP_SQL), "la pulizia della campanella, come nella specifica");
   assert.match(section, /Mai drizzle-kit, mai `db:push`/);
   assert.match(section, /AGENT_FACTORY_SPENTO=1/);
