@@ -12,7 +12,7 @@ import {
   blockedMoveChoices,
   readingGroup,
   respondentMoveCheck,
-  groupMoveCheck,
+  regroupingReveals,
   moveRevealsScore,
   areaThresholdWarning,
   areasActive,
@@ -427,20 +427,66 @@ test("(owner's rule: block when it reveals) «Cambia area» after the answer: re
   assert.equal(blocked.has("q"), false);
   assert.equal(blockedMoveChoices(people, off, 5).size, 0, "spente si scrive: decide il server");
   assert.equal(AREA_ERRORS.reveals, "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Si può spostare chi non ha ancora risposto.");
-  assert.equal(AREA_ERRORS.revealsGroup(3), "Ora non si può: il punteggio di un'area cambierebbe solo per queste 3 persone e si capirebbe il loro.");
+  assert.equal(AREA_ERRORS.revealsChange("match", 3), "Ora non si può: il punteggio di un'area cambierebbe solo per queste 3 persone e si capirebbe il loro. Si può farne una nuova area o segnarla «Trasversale».");
+  assert.equal(AREA_ERRORS.revealsChange("options", 1), "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
+  assert.equal(AREA_ERRORS.revealsChange("delete_move", 2), "Ora non si può: il punteggio di un'area cambierebbe solo per queste 2 persone e si capirebbe il loro. Si può eliminarla verso «Da abbinare».");
+  assert.ok(AREA_ERRORS.revealsChange("options", 1, false).endsWith("Le aree predefinite restano accese per questa rilevazione."));
+  assert.ok(AREA_ERRORS.revealsChange("rename", 1, false).endsWith("L'area tiene il nome di adesso; quello nuovo si può usare dalla prossima rilevazione."));
+  assert.ok(AREA_ERRORS.revealsChange("rename", 1, true).endsWith("Si può scegliere un altro nome."));
 });
 
-test("(owner's rule) groups moved together: moved ≥ threshold goes; 1 ≤ moved < threshold into an area that shows is refused; a rename with the areas on moves nobody", () => {
-  const on = cfg(["Vendite", "Finanza", "Logistica"]);
+test("(owner's rule) one check for every regrouping: the switch, renames and group moves compare any group seen before with any group seen after", () => {
   const many = (prefix: string, unit: string | null, n: number, answered = true) => Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, unit, answered }));
-  const people = [...many("v", "Vendite", 6), ...many("f", "Finanza", 2), ...many("u", "Ufficio", 3), ...many("u", "UFFICIO", 1, false), ...many("b", "Big", 5)];
-  const group = (fromKey: string, toName: string, after = on) => groupMoveCheck({ people, fromKey, toName, before: on, after, threshold: 5 });
-  assert.deepEqual(group("ufficio", "Vendite"), { ok: false, reason: "reveals", people: 3 }, "abbinare 3 persone a Vendite (6): no");
-  assert.deepEqual(group("ufficio", "Logistica"), { ok: true }, "a un'area sotto soglia sì");
-  assert.deepEqual(group("big", "Vendite"), { ok: true }, "5 persone insieme: la differenza è una media di almeno la soglia");
-  assert.deepEqual(group("finanza", "Vendite", cfg(["Vendite", "Logistica"])), { ok: false, reason: "reveals", people: 2 }, "eliminare Finanza (2) verso Vendite: no");
-  assert.deepEqual(group("finanza", "Logistica", cfg(["Vendite", "Logistica"])), { ok: true }, "verso un'area sotto soglia: sì");
-  const renamed = { ...on, list: on.list.map((a) => (a.id === "area0000" ? { ...a, name: "Commerciale" } : a)) };
-  assert.deepEqual(group("vendite", "Commerciale", renamed), { ok: true }, "rinominare con le aree accese: la stessa area");
-  assert.deepEqual(group("nessuno", "Vendite"), { ok: true }, "nessuno da spostare");
+  const same = (p: { unit: string | null }) => p.unit;
+  const check = (people: ReturnType<typeof many>, before: ReadinessAreasConfig, after: ReadinessAreasConfig, unitAfter: (p: { id: string; unit: string | null }) => string | null = same, threshold = 5) =>
+    regroupingReveals({ people, unitAfter, before, after, threshold });
+  const sales = (more: Partial<ReadinessAreasConfig> = {}) => cfg(["Sales"], more);
+  const variants = [...many("s", "Sales", 10), ...many("x", "SALES", 1)];
+  // C. Accendere: il team «Sales» (10, la grafia esatta) prima, l'area «Sales» (11) dopo: la differenza è una persona.
+  assert.deepEqual(check(variants, sales({ enabled: false }), sales()), { ok: false, people: 1 });
+  assert.deepEqual(check(variants, sales(), sales({ enabled: false })), { ok: false, people: 1 }, "spegnere: l'area «Sales» (11) prima, il team «Sales» (10) dopo");
+  assert.deepEqual(check(many("s", "Sales", 10), sales({ enabled: false }), sales()), { ok: true }, "con le grafie esatte: lo stesso gruppo");
+  // A. Rinominare con le aree spente: «Sales» (10) e «SALES» (1) diventano «Vendite» (11).
+  const off = sales({ enabled: false });
+  const renamedOff = { ...off, list: [{ id: "area0000", name: "Vendite" }] };
+  assert.deepEqual(check(variants, off, renamedOff, (p) => (normalizeAreaName(p.unit) === "sales" ? "Vendite" : p.unit)), { ok: false, people: 1 });
+  assert.deepEqual(check(many("s", "Sales", 10), off, renamedOff, (p) => (p.unit === "Sales" ? "Vendite" : p.unit)), { ok: true }, "senza grafie diverse: lo stesso gruppo con un altro nome");
+  // B. Rinominare con le aree accese con un nome che qualcuno ha scritto: l'area resta, ma chi ha scritto «Vendite» entra.
+  const typed = [...many("s", "Sales", 10), ...many("t", "Vendite", 1)];
+  const renamedOn = { ...sales(), list: [{ id: "area0000", name: "Vendite" }] };
+  assert.deepEqual(check(typed, sales(), renamedOn, (p) => (p.unit === "Sales" ? "Vendite" : p.unit)), { ok: false, people: 1 });
+  assert.deepEqual(check(typed, sales({ transversal: [] }), { ...renamedOn, list: [{ id: "area0000", name: "Commerciale" }] }, (p) => (p.unit === "Sales" ? "Commerciale" : p.unit)), { ok: true }, "un altro nome: nessuno entra");
+  const marked = [...many("s", "Sales", 10), ...many("t", "Vendite", 2)];
+  assert.deepEqual(check(marked, sales({ transversal: ["vendite"] }), { ...renamedOn, transversal: ["vendite"] }, (p) => (p.unit === "Sales" ? "Vendite" : p.unit)), { ok: false, people: 2 }, "anche un nome segnato «Trasversale»");
+  // L'unione: «Sales» 5 + «SALES» 5 + «sales» 1 prima, l'area «Sales» 11 dopo: sommando i due team si legge l'undicesima.
+  const union = [...many("s", "Sales", 5), ...many("x", "SALES", 5), ...many("l", "sales", 1)];
+  assert.deepEqual(check(union, sales({ enabled: false }), sales()), { ok: false, people: 1 });
+  assert.deepEqual(check(union, sales(), sales({ enabled: false })), { ok: false, people: 1 }, "spegnendo, nell'altro verso");
+  assert.deepEqual(check([...many("s", "Sales", 5), ...many("x", "SALES", 5), ...many("l", "sales", 5)], sales({ enabled: false }), sales()), { ok: true }, "con «sales» alla soglia: va");
+  // Un team grande diviso in due aree che si vedono, senza nessuno fuori: va; con una persona fuori, no.
+  const two = cfg(["Reparto A", "Reparto B"]);
+  const split = (n: number) => (p: { id: string; unit: string | null }) => (Number(p.id.slice(1)) < 5 ? "Reparto A" : Number(p.id.slice(1)) < 10 ? "Reparto B" : n ? null : p.unit);
+  assert.deepEqual(check(many("r", "Reparto", 10), cfg(["Reparto A", "Reparto B"], { enabled: false }), two, split(0)), { ok: true });
+  assert.deepEqual(check(many("r", "Reparto", 11), cfg(["Reparto A", "Reparto B"], { enabled: false }), two, split(1)), { ok: false, people: 1 }, "il team 11, le aree 5 + 5: l'undicesima");
+  // Il §7: accendere quando i gruppi sono sotto la soglia va.
+  assert.deepEqual(check([...many("s", "Sales", 3), ...many("x", "SALES", 1), ...many("r", "Referenti interni", 1)], sales({ enabled: false }), sales()), { ok: true });
+  // Due gruppi diversi che differiscono per almeno la soglia: va (5 entrano in un'area di 10 con un altro nome).
+  const crowd = [...many("s", "Sales", 10), ...many("f", "Folla", 5)];
+  const merged = { ...sales(), list: [{ id: "area0000", name: "Vendite" }] };
+  assert.deepEqual(check(crowd, sales(), merged, (p) => (p.unit === "Folla" || p.unit === "Sales" ? "Vendite" : p.unit)), { ok: true }, "«Sales» 10 prima, «Vendite» 15 dopo");
+  assert.deepEqual(check(crowd, sales(), merged, (p) => (p.unit === "Folla" || p.unit === "Sales" ? "Vendite" : p.unit), 6), { ok: false, people: 5 }, "con soglia 6 la stessa differenza rivela");
+  assert.deepEqual(check(variants, sales({ enabled: false }), sales(), same, 1), { ok: true }, "soglia 1: niente si rifiuta");
+  // Per una persona sola il controllo unico è la regola del menu: le stesse risposte per ogni persona e ogni scelta.
+  const on = cfg(["Vendite", "Finanza", "Logistica"]);
+  const people = [...many("v", "Vendite", 6), ...many("f", "Finanza", 5), ...many("l", "Logistica", 4), ...many("u", "Ufficio", 2), ...many("q", "Vendite", 1, false)];
+  const blocked = blockedMoveChoices(people, on, 5);
+  for (const person of people) {
+    for (const target of [null, ...on.list.map((a) => a.name)]) {
+      const value = target === null ? AREA_TRANSVERSAL : areaChoice(on.list.find((a) => a.name === target)!.id);
+      const refused = !regroupingReveals({ people, unitAfter: (p) => (p.id === person.id ? target : p.unit), before: on, after: on, threshold: 5 }).ok;
+      const sameArea = target !== null && normalizeAreaName(person.unit) === normalizeAreaName(target);
+      assert.equal(refused, !sameArea && (blocked.get(person.id) ?? []).includes(value), `${person.id} → ${target}`);
+    }
+  }
 });
+

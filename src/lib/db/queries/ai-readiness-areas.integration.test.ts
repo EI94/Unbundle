@@ -405,7 +405,7 @@ test("(owner's rule: block when it reveals) «Cambia area» after the answer, an
   assert.deepEqual(await applyD((c, s) => rules.planResolve(c, s, "piccolo", rules.areaChoice(vendite.id))), { ok: false, reason: "reveals", people: 2 }, "abbinare 2 persone a Vendite (6): no");
   assert.equal(JSON.stringify((await db.readAreas(D))!.raw), stored, "l'elenco non cambia");
   assert.equal(await allUnits(), units, "le persone non cambiano");
-  assert.equal(rules.AREA_ERRORS.revealsGroup(2), "Ora non si può: il punteggio di un'area cambierebbe solo per queste 2 persone e si capirebbe il loro.");
+  assert.equal(rules.AREA_ERRORS.revealsChange("match", 2), "Ora non si può: il punteggio di un'area cambierebbe solo per queste 2 persone e si capirebbe il loro. Si può farne una nuova area o segnarla «Trasversale».");
   const crowd = await applyD((c, s) => rules.planResolve(c, s, "folla", rules.areaChoice(vendite.id)));
   assert.ok(crowd.ok && crowd.moved === 5, "5 persone insieme: almeno la soglia, va");
   const mini = await area("Mini");
@@ -413,4 +413,63 @@ test("(owner's rule: block when it reveals) «Cambia area» after the answer, an
   assert.deepEqual(await applyD((c, s) => rules.planDelete(c, s, mini.id, grande.id)), { ok: false, reason: "reveals", people: 1 }, "eliminare Mini (1) verso Grande (10): no");
   assert.ok((await applyD((c, s) => rules.planDelete(c, s, mini.id, rules.AREA_UNMATCHED))).ok, "verso «Da abbinare»: sì");
   await q(`DELETE FROM ai_readiness_assessments WHERE id = $1`, [D]);
+});
+
+test("(owner's rule) one check in the one write: the switch, renames with the areas off and on; exact spellings, no variants and the §7 go-live go", opts, async () => {
+  const template = await air.ensureAiReadinessSystemTemplate();
+  // Una rilevazione per caso, soglia 5, con «Sales» nell'elenco: `enabled` dice se le aree sono accese.
+  const make = async (enabled: boolean, units: Array<[string, number]>) => {
+    const areas = { enabled, allowOther: false, list: [{ id: `vendite${randomBytes(3).toString("hex")}`, name: "Sales" }], transversal: [] };
+    const id = (await air.createAiReadinessAssessment({ organizationId: ids.org, workspaceId: ids.ws, templateId: template.id, name: "Rilevazione del controllo", status: "open", aggregationThreshold: 5, scoringConfig: { areas } })).id;
+    for (const [unit, n] of units) for (let i = 0; i < n; i++) await person(unit, { assessment: id });
+    return id;
+  };
+  const write = async (assessmentId: string, decide: (c: import("../../ai-readiness/areas.ts").ReadinessAreasConfig) => import("../../ai-readiness/areas.ts").AreaPlan) => {
+    const snapshot = (await db.readAreas(assessmentId))!;
+    const plan = decide(snapshot.config);
+    assert.ok(plan.ok, JSON.stringify(plan));
+    if (!plan.ok) throw new Error("piano rifiutato");
+    return db.applyAreaPlan({ assessmentId, before: snapshot, plan });
+  };
+  const unitsOf = async (assessmentId: string) => (await q(`SELECT organization_unit FROM ai_readiness_respondents WHERE assessment_id = $1 ORDER BY organization_unit`, [assessmentId])).map((r) => r.organization_unit);
+  const rawOf = async (assessmentId: string) => JSON.stringify((await db.readAreas(assessmentId))!.raw);
+  const made: string[] = [];
+
+  // C. Accendere con «Sales» (10, la grafia esatta) e «SALES» (1): rifiutato, l'interruttore resta spento.
+  const c = await make(false, [["Sales", 10], ["SALES", 1]]);
+  made.push(c);
+  assert.deepEqual(await write(c, (cfg) => rules.planOptions(cfg, { enabled: true, allowOther: false })), { ok: false, reason: "reveals", people: 1 });
+  assert.equal((await db.readAreas(c))!.config.enabled, false);
+  // Con le grafie esatte (la persona di «SALES» scrive «Sales», o lo si fa prima che risponda): va.
+  await q(`UPDATE ai_readiness_respondents SET organization_unit = 'Sales' WHERE assessment_id = $1 AND organization_unit = 'SALES'`, [c]);
+  assert.ok((await write(c, (cfg) => rules.planOptions(cfg, { enabled: true, allowOther: false }))).ok, "le grafie esatte: lo stesso gruppo");
+
+  // A. Rinominare con le aree spente: «Sales» (10) e «SALES» (1) diventano «Vendite» (11). Rifiutato, niente cambia.
+  const a = await make(false, [["Sales", 10], ["SALES", 1]]);
+  made.push(a);
+  const beforeA = [await rawOf(a), JSON.stringify(await unitsOf(a))];
+  const salesA = (await db.readAreas(a))!.config.list[0];
+  assert.deepEqual(await write(a, (cfg) => rules.planRename(cfg, salesA.id, "Vendite")), { ok: false, reason: "reveals", people: 1 });
+  assert.deepEqual([await rawOf(a), JSON.stringify(await unitsOf(a))], beforeA, "né l'elenco né le persone");
+  // Senza grafie diverse: va.
+  const a2 = await make(false, [["Sales", 10]]);
+  made.push(a2);
+  const sales2 = (await db.readAreas(a2))!.config.list[0];
+  const renamed = await write(a2, (cfg) => rules.planRename(cfg, sales2.id, "Vendite"));
+  assert.ok(renamed.ok && renamed.moved === 10, "rinominata: le 10 persone passano a «Vendite»");
+
+  // B. Rinominare con le aree accese con il nome che una persona ha scritto: l'area resta, ma lei entra (10 → 11).
+  const b = await make(true, [["Sales", 10], ["Vendite", 1]]);
+  made.push(b);
+  const salesB = (await db.readAreas(b))!.config.list[0];
+  assert.deepEqual(await write(b, (cfg) => rules.planRename(cfg, salesB.id, "Vendite")), { ok: false, reason: "reveals", people: 1 });
+  assert.equal((await db.readAreas(b))!.config.list[0].name, "Sales");
+  assert.ok((await write(b, (cfg) => rules.planRename(cfg, salesB.id, "Commerciale"))).ok, "un altro nome: va");
+
+  // Il §7: accendere quando i gruppi sono sotto la soglia va.
+  const live = await make(false, [["Sales", 3], ["SALES", 1], ["Referenti interni", 1]]);
+  made.push(live);
+  assert.ok((await write(live, (cfg) => rules.planOptions(cfg, { enabled: true, allowOther: false }))).ok);
+  assert.equal(rules.AREA_ERRORS.revealsChange("options", 1), "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
+  await q(`DELETE FROM ai_readiness_assessments WHERE id = ANY($1::uuid[])`, [made]);
 });
