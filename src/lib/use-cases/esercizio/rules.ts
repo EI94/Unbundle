@@ -18,7 +18,7 @@
  * Modulo puro: import relativi `.ts`.
  */
 import { CASE_STATUSES, type CaseRole, type CaseStatus } from "../../uc/vocab.ts";
-import { FACTORY_BUILDER_ROLES, type FactoryRole } from "../factory/builders.ts";
+import { FACTORY_BUILDER_ROLES, LS_BUILDER_ROLES, type FactoryRole } from "../factory/builders.ts";
 import { canReadFactory } from "../factory/permissions.ts";
 import { EXERCISE_REFUSALS, type ExerciseRefusal } from "./text.ts";
 import { COWORK_MAX_STEP, EXERCISE_LIMITS, isStep, stepNumber, type Profile, type Side, type Step } from "./vocab.ts";
@@ -64,6 +64,8 @@ export interface ExerciseAbilities {
   switchJudges: boolean;
   /** Chi costruisce: vede i dettagli (rilasci, prova al 10 %, la chiave, i giudizi da rivedere). */
   builder: boolean;
+  /** Chi costruisce solo da fuori Lateral Space (`builder_esterno` senza un ruolo di Lateral Space): il rifiuto dice perché. */
+  external: boolean;
 }
 
 const NONE: ExerciseAbilities = Object.freeze({
@@ -79,6 +81,7 @@ const NONE: ExerciseAbilities = Object.freeze({
   reviewJudgments: false,
   switchJudges: false,
   builder: false,
+  external: false,
 });
 
 /** Lo use case chiuso: si legge soltanto. */
@@ -93,7 +96,8 @@ function closed(f: Pick<ExerciseCaseFacts, "dossierStatus">): boolean {
 export function exerciseAbilities(roles: readonly FactoryRole[], f: ExerciseCaseFacts): ExerciseAbilities {
   if (!canReadFactory(roles)) return NONE;
   const builder = builds(roles);
-  if (f.readOnly || closed(f)) return { ...NONE, read: true, builder };
+  const external = roles.includes("builder_esterno") && !roles.some((r) => LS_BUILDER_ROLES.includes(r as CaseRole));
+  if (f.readOnly || closed(f)) return { ...NONE, read: true, builder, external };
   const lead = has(roles, "ls_lead");
   const board = has(roles, "ai_board");
   return {
@@ -109,6 +113,7 @@ export function exerciseAbilities(roles: readonly FactoryRole[], f: ExerciseCase
     reviewJudgments: builder,
     switchJudges: lead,
     builder,
+    external,
   };
 }
 
@@ -158,7 +163,7 @@ export function checkStop(a: ExerciseAbilities, s: AgentStateFacts, why: unknown
  * sospeso si riprende prima.
  */
 export function checkRestart(a: ExerciseAbilities, s: AgentStateFacts, f: ExerciseCaseFacts, input: { why: unknown; boardOk: unknown }): Check<{ note: string }> {
-  if (!a.restart) return no(a.builder ? "esterno" : "permesso_negato");
+  if (!a.restart) return no(a.external ? "esterno" : "permesso_negato");
   if (s.active) return no("gia_acceso");
   if (f.dossierStatus === "sospeso") return no("caso_sospeso");
   if (s.stoppedSide === "cliente") {
@@ -179,7 +184,7 @@ function stepCap(profile: Profile | null): number {
 
 /** «Chiedi il gradino N»: il responsabile, un gradino alla volta, uno chiesto alla volta, con il perché. */
 export function checkStepRequest(a: ExerciseAbilities, s: AgentStateFacts, f: ExerciseCaseFacts, input: { to: unknown; why: unknown; profile: Profile | null }): Check<{ to: Step; note: string }> {
-  if (!a.requestStep) return no(a.builder ? "esterno" : "permesso_negato");
+  if (!a.requestStep) return no(a.external ? "esterno" : "permesso_negato");
   if (!isStep(input.to)) return no("gradino_non_valido");
   if (!s.active) return no("fermo");
   if (s.requestedStep !== null) return no("un_gradino_alla_volta");
@@ -202,7 +207,7 @@ export function checkStepApproval(
   f: ExerciseCaseFacts,
   input: { to: unknown; note: unknown; criticalOpen: boolean; profile: Profile | null },
 ): Check<{ to: Step; note: string | null }> {
-  if (!a.approveStep) return no(a.builder ? "esterno" : "permesso_negato");
+  if (!a.approveStep) return no(a.external ? "esterno" : "permesso_negato");
   if (!isStep(input.to)) return no("gradino_non_valido");
   if (s.requestedStep === null) return no("nessuna_richiesta");
   if (s.requestedStep !== input.to) return no("gradino_non_valido");

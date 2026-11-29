@@ -444,7 +444,7 @@ test("(rilascio 8.3a, §4.2) «Agente fermo» sulla card, per tutti i ruoli, sol
   const running = hub({ title: "Approvato acceso", targetQuarter: "2026-Q4" });
   const withDossier = hub({ title: "Con dossier", phase: "in_realizzazione", subState: "dossier", phaseLabel: "In realizzazione · In rodaggio" });
   const without = hub({ title: "Senza", phase: "in_realizzazione", subState: "senza_dossier", phaseLabel: "In realizzazione · Senza dossier" });
-  const done = hub({ title: "In uso", phase: "realizzato", subState: null, phaseLabel: "Realizzato", realizedOn: "2026-09-01" } as Partial<HubItem>);
+  const done = hub({ title: "In uso", phase: "realizzato", subState: "realizzato", phaseLabel: "Realizzato", realizedOn: "2026-09-01" });
   const dossier = {
     caseId: uuid(9101),
     useCaseId: withDossier.id,
