@@ -112,6 +112,11 @@ export type AiReadinessDashboard = {
     bottleneckPillar: string | null;
     pillarScores: Record<string, number | null>;
   }>;
+  /**
+   * (Aree predefinite) Con le aree accese, le risposte che restano fuori dalla lettura per area: «Trasversale» e «Da
+   * abbinare». Solo conteggi. Assente o null con le aree spente.
+   */
+  areaSummary?: { transversal: number; unmatched: number } | null;
 };
 
 export type AiReadinessInsightType =

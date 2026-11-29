@@ -6,6 +6,7 @@ import type {
   AiReadinessQuestion,
   AiReadinessTemplateDefinition,
 } from "./types";
+import { areasActive, placeArea, type ReadinessAreasConfig } from "./areas.ts";
 
 export const MATURITY_LEVELS: AiReadinessMaturityLevel[] = [
   {
@@ -182,6 +183,12 @@ export function aggregateScores(params: {
     pseudonymousId: string;
   }>;
   aggregationThreshold: number;
+  /**
+   * (Aree predefinite, RF-6) Con le aree accese la lettura per area segue l'elenco, nello stesso ordine, e ogni area
+   * compare anche senza risposte; «Trasversale» e «Da abbinare» restano nei risultati generali e non sono un'area.
+   * Spente: i team di prima, dal campo area scritto com'è.
+   */
+  areas?: ReadinessAreasConfig | null;
 }): AiReadinessDashboard {
   const responseScores = params.responses.map((response) => response.derivedScores);
   const aggregate = (scores: AiReadinessDerivedScores[]) => {
@@ -233,6 +240,22 @@ export function aggregateScores(params: {
   const responseByPseudo = new Map(
     params.responses.map((response) => [response.pseudonymousId, response.derivedScores])
   );
+  const unitOf = (unit: string, scores: AiReadinessDerivedScores[]) => {
+    const thresholdMet = scores.length >= params.aggregationThreshold;
+    const unitAggregate = thresholdMet ? aggregate(scores) : null;
+    return {
+      unit,
+      respondentCount: scores.length,
+      aggregationThresholdMet: thresholdMet,
+      overallScore: unitAggregate?.overallScore ?? null,
+      bottleneckPillar: unitAggregate?.bottleneckPillar ?? null,
+      pillarScores: unitAggregate?.pillarScores ?? {},
+    };
+  };
+  const scoresOf = (respondents: typeof params.respondents) =>
+    respondents.map((respondent) => responseByPseudo.get(respondent.pseudonymousId)).filter((score): score is AiReadinessDerivedScores => Boolean(score));
+  const areas = areasActive(params.areas) ? params.areas : null;
+  const placed = areas ? params.respondents.map((respondent) => ({ respondent, place: placeArea(respondent.organizationUnit, areas) })) : [];
 
   return {
     responseCount: params.responses.length,
@@ -245,23 +268,19 @@ export function aggregateScores(params: {
     aggregationThresholdMet: params.responses.length >= params.aggregationThreshold,
     pillarScores: company.pillarScores,
     sectionScores: company.sectionScores,
-    units: [...units.keys()].sort().map((unit) => {
-      const respondentPseudos = params.respondents
-        .filter((respondent) => (respondent.organizationUnit?.trim() || "Non specificata") === unit)
-        .map((respondent) => respondent.pseudonymousId);
-      const scores = respondentPseudos
-        .map((id) => responseByPseudo.get(id))
-        .filter((score): score is AiReadinessDerivedScores => Boolean(score));
-      const thresholdMet = scores.length >= params.aggregationThreshold;
-      const unitAggregate = thresholdMet ? aggregate(scores) : null;
-      return {
-        unit,
-        respondentCount: scores.length,
-        aggregationThresholdMet: thresholdMet,
-        overallScore: unitAggregate?.overallScore ?? null,
-        bottleneckPillar: unitAggregate?.bottleneckPillar ?? null,
-        pillarScores: unitAggregate?.pillarScores ?? {},
-      };
-    }),
+    units: areas
+      ? areas.list.map((area) =>
+          unitOf(area.name, scoresOf(placed.filter((p) => p.place?.kind === "area" && p.place.id === area.id).map((p) => p.respondent))),
+        )
+      : [...units.keys()].sort().map((unit) =>
+          unitOf(unit, scoresOf(params.respondents.filter((respondent) => (respondent.organizationUnit?.trim() || "Non specificata") === unit))),
+        ),
+    // Le risposte fuori dalle aree: solo i conteggi, mai un punteggio.
+    areaSummary: areas
+      ? {
+          transversal: scoresOf(placed.filter((p) => p.place?.kind === "trasversale").map((p) => p.respondent)).length,
+          unmatched: scoresOf(placed.filter((p) => p.place?.kind === "da_abbinare").map((p) => p.respondent)).length,
+        }
+      : null,
   };
 }

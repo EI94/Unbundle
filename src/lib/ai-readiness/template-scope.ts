@@ -238,7 +238,9 @@ export function applyTemplateOverrides(
       label: custom.label.trim(),
       description: custom.description?.trim() || undefined,
       answerType: custom.answerType === "text" ? "text" : "scale",
-      required: custom.required !== false && custom.answerType !== "text",
+      // (RB-3) «Obbligatoria» si salva come per le scale: una domanda libera aggiunta nasce facoltativa e diventa
+      // obbligatoria solo se chi gestisce la segna così (prima il segno si salvava ma la domanda restava facoltativa).
+      required: custom.answerType === "text" ? custom.required === true : custom.required !== false,
       min: 0,
       max: 5,
       weight: 1,

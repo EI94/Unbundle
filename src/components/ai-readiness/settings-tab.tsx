@@ -1,6 +1,7 @@
 import { READINESS_TEXT } from "@/lib/ai-readiness/dashboard-text";
 import { READINESS_ANCHORS } from "@/lib/ai-readiness/dashboard-view";
 import { Fold } from "@/components/ui-10/fold";
+import { AreasPanel, type AreasPanelView } from "./areas-panel";
 import { ShowAll } from "./show-all";
 import { ThresholdForm } from "./threshold-form";
 
@@ -17,12 +18,14 @@ export interface SettingsTabProps {
   anonymous: boolean;
   controller: string;
   exports: ReadonlyArray<{ id: string; label: string; when: string; personal: boolean }>;
+  /** (Aree predefinite) Il blocco «Aree aziendali», solo a chi gestisce; agli altri null (nessuna cifra nella pagina). */
+  areas?: AreasPanelView | null;
 }
 
 /**
  * «Impostazioni» (rilascio 10, ondata 7b, §3.9; audit «Fuori» AD-7, §7.5): la soglia e le risposte attese (due campi
  * etichettati, a chi gestisce; agli altri le due cifre), la privacy in italiano detta una volta e con calma, la
- * cronologia dei file scaricati in una piega chiusa.
+ * cronologia dei file scaricati in una piega chiusa. (Aree predefinite) A chi gestisce, il blocco «Aree aziendali».
  */
 export function SettingsTab(p: SettingsTabProps) {
   return (
@@ -37,6 +40,8 @@ export function SettingsTab(p: SettingsTabProps) {
           <p className="text-sm text-muted-foreground">{[S.readThreshold(p.threshold), p.expected ? S.readExpected(p.expected) : null].filter(Boolean).join(" · ")}</p>
         )}
       </section>
+
+      {p.manages && p.areas ? <AreasPanel workspaceId={p.workspaceId} assessmentId={p.assessmentId} view={p.areas} /> : null}
 
       <section id={READINESS_ANCHORS.privacy} aria-labelledby="privacy-titolo" className="scroll-mt-20 space-y-2">
         <h2 id="privacy-titolo" className="text-base font-semibold">

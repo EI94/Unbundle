@@ -210,7 +210,7 @@ test("the big number: the readiness index on 5 with a comma, the maturity and th
 
 test("a person: the name, or the e-mail, or «Dal link per tutti»; never the pseudonymous id", () => {
   const row = personRowView({ name: "Prova", surname: "Uno", email: "prova@esempio.it", organizationUnit: "Amministrazione", surveyTrack: "internal", inviteStatus: "completed" });
-  assert.deepEqual(row, { title: "Prova Uno", fact: "Scheda per i referenti · Amministrazione", status: { label: "Ha risposto", tone: "verde" } });
+  assert.deepEqual(row, { title: "Prova Uno", fact: "Scheda per i referenti · Amministrazione", status: { label: "Ha risposto", tone: "verde" }, area: { choice: "Amministrazione" } });
   assert.equal(personRowView({ name: null, surname: null, email: "x@esempio.it", organizationUnit: null, surveyTrack: null, inviteStatus: "invited" }).title, "x@esempio.it");
   const anonymous = personRowView({ name: null, surname: null, email: null, organizationUnit: " ", surveyTrack: "everyone", inviteStatus: "opened" });
   assert.equal(anonymous.title, "Dal link per tutti");

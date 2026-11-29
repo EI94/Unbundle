@@ -9,6 +9,7 @@ import {
 } from "@/lib/actions/ai-readiness";
 import { READINESS_TEXT } from "@/lib/ai-readiness/dashboard-text";
 import { READINESS_TRACKS, type ReadinessTrack } from "@/lib/ai-readiness/dashboard-view";
+import { AREA_TRANSVERSAL, areaChoice, type ReadinessArea } from "@/lib/ai-readiness/areas";
 import { CopyButton } from "@/components/uc/ui/copy-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -22,6 +23,7 @@ type SectionOption = { id: string; title: string; audience?: "everyone" | "inter
 type UseCaseBlockOption = { id: string; title: string; subtitle: string };
 
 const FIELD = "h-11 text-base sm:h-9 sm:text-sm";
+const SELECT = "h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-base text-foreground aria-invalid:border-destructive sm:h-9 sm:text-sm";
 const CHOICE = "flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm has-checked:border-foreground/60 has-checked:bg-muted/60";
 
 /**
@@ -29,6 +31,9 @@ const CHOICE = "flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border
  * che cosa riceve (i tre percorsi di oggi, in un `fieldset`) e l'area; nome, cognome, ruolo, anzianità e le domande da
  * includere in «Altri dettagli», chiusi. Il pulsante pieno è quello del pannello (`form={formId}`). Il link personale si
  * vede una volta, appena creato, con «Copia»: nessuna email parte da qui. L'azione è quella di oggi.
+ *
+ * (Aree predefinite, RF-5) Con le aree accese (`areas`) l'area si sceglie dall'elenco: per la «Scheda per i referenti»
+ * non è obbligatoria e parte da «Trasversale (nessuna area)»; per gli altri percorsi va scelta.
  */
 export function RespondentInviteForm({
   formId,
@@ -36,6 +41,7 @@ export function RespondentInviteForm({
   assessmentId,
   sections,
   useCaseBlocks,
+  areas = null,
   onPendingChange,
 }: {
   formId: string;
@@ -43,6 +49,8 @@ export function RespondentInviteForm({
   assessmentId: string;
   sections: readonly SectionOption[];
   useCaseBlocks: readonly UseCaseBlockOption[];
+  /** Le aree predefinite, se accese; null: l'area si scrive. */
+  areas?: readonly ReadinessArea[] | null;
   onPendingChange?: (pending: boolean) => void;
 }) {
   const action = createAiReadinessRespondentInviteAction.bind(null, workspaceId, assessmentId);
@@ -51,6 +59,7 @@ export function RespondentInviteForm({
     onPendingChange?.(pending);
   }, [onPendingChange, pending]);
   const [track, setTrack] = useState<ReadinessTrack>("internal");
+  const [unitChoice, setUnitChoice] = useState<string>(AREA_TRANSVERSAL);
   const [details, setDetails] = useState(false);
   const sectionsOf = (t: ReadinessTrack) => sections.filter((s) => (t === "internal" ? s.audience === "internal" : s.audience !== "internal")).map((s) => s.id);
   const [sectionIds, setSectionIds] = useState<string[]>(() => sectionsOf("internal"));
@@ -64,6 +73,8 @@ export function RespondentInviteForm({
   function chooseTrack(next: ReadinessTrack) {
     setTrack(next);
     setErrors({});
+    // «Trasversale» solo per la scheda dei referenti; per gli altri percorsi l'area si sceglie.
+    setUnitChoice((current) => (next === "internal" ? (current || AREA_TRANSVERSAL) : current === AREA_TRANSVERSAL ? "" : current));
     if (next === "use_case_expert") setBlockIds(useCaseBlocks.map((b) => b.id));
     else setSectionIds(sectionsOf(next));
   }
@@ -82,7 +93,9 @@ export function RespondentInviteForm({
         const data = new FormData(event.currentTarget);
         const next: Record<string, string> = {};
         if (!String(data.get("email") ?? "").trim()) next.email = V.errors.email;
-        if (String(data.get("organizationUnit") ?? "").trim().length < 2) next.organizationUnit = V.errors.unit;
+        if (areas) {
+          if (track !== "internal" && !String(data.get("organizationUnit") ?? "")) next.organizationUnit = V.errors.unitChoose;
+        } else if (String(data.get("organizationUnit") ?? "").trim().length < 2) next.organizationUnit = V.errors.unit;
         if (scopeCount === 0) {
           next.scope = V.errors.scope;
           setDetails(true);
@@ -115,8 +128,30 @@ export function RespondentInviteForm({
       </fieldset>
 
       <div className="grid gap-1.5">
-        <Label htmlFor={ids.unit}>{V.unit}</Label>
-        <Input id={ids.unit} name="organizationUnit" placeholder={V.unitPlaceholder} aria-invalid={fieldError("organizationUnit") ? true : undefined} className={FIELD} onChange={() => setErrors((e) => ({ ...e, organizationUnit: "" }))} />
+        <Label htmlFor={ids.unit}>{areas ? V.unitArea : V.unit}</Label>
+        {areas ? (
+          <select
+            id={ids.unit}
+            name="organizationUnit"
+            value={unitChoice}
+            onChange={(event) => {
+              setUnitChoice(event.target.value);
+              setErrors((e) => ({ ...e, organizationUnit: "" }));
+            }}
+            aria-invalid={fieldError("organizationUnit") ? true : undefined}
+            className={SELECT}
+            data-testid="invite-area-select"
+          >
+            {track === "internal" ? <option value={AREA_TRANSVERSAL}>{V.unitTransversal}</option> : <option value="">{V.unitChoose}</option>}
+            {areas.map((area) => (
+              <option key={area.id} value={areaChoice(area.id)}>
+                {area.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <Input id={ids.unit} name="organizationUnit" placeholder={V.unitPlaceholder} aria-invalid={fieldError("organizationUnit") ? true : undefined} className={FIELD} onChange={() => setErrors((e) => ({ ...e, organizationUnit: "" }))} />
+        )}
         {fieldError("organizationUnit") ? <p className="text-xs text-destructive">{fieldError("organizationUnit")}</p> : null}
       </div>
 

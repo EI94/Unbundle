@@ -46,6 +46,18 @@ import {
 } from "@/lib/db/queries/ai-readiness";
 import { deleteReadinessBell, notifyReadinessResponse } from "@/lib/db/queries/ai-readiness-notify";
 import { expectedRespondentsOf, trackLabel } from "@/lib/ai-readiness/dashboard-view";
+import { READINESS_TEXT } from "@/lib/ai-readiness/dashboard-text";
+import {
+  AREAS_CONFIG_KEY,
+  areasConfigOf,
+  areasConfigValue,
+  checkNewAreaNames,
+  inviteArea,
+  newAreaId,
+  parseAreaLines,
+} from "@/lib/ai-readiness/areas";
+import { SURVEY_TEXT, type OpenStartMenu } from "@/lib/public/survey";
+import { resolveOpenStartArea } from "@/lib/db/queries/ai-readiness-areas";
 import { logSafeError } from "@/lib/log/safe-error";
 import { createUseCase } from "@/lib/db/queries/use-cases";
 import { generateAiReadinessIntelligence } from "@/lib/ai-readiness/intelligence";
@@ -79,6 +91,9 @@ export type AiReadinessActionState<Data = unknown> = {
   fieldErrors?: Record<string, string>;
   data?: Data;
 };
+
+/** L'avvio dal link per tutti: il link personale; rifiutata l'area, il menu di adesso (aree predefinite). */
+export type OpenStartData = { personalUrl?: string; menu?: OpenStartMenu };
 
 export type CreateRespondentInviteData = {
   respondentId: string;
@@ -207,8 +222,8 @@ function buildQuestionScopeFromForm(params: {
   if (sectionIds.length === 0) {
     return {
       ok: false,
-      state: errorState("Scegli almeno un'area da includere nel link.", {
-        sectionIds: "Seleziona almeno un'area.",
+      state: errorState("Scegli almeno una sezione da includere nel link.", {
+        sectionIds: "Seleziona almeno una sezione.",
       }),
     };
   }
@@ -275,9 +290,13 @@ export async function createAiReadinessAssessmentAction(
     aggregationThreshold: formString(formData, "aggregationThreshold"),
     surveyMode: formString(formData, "surveyMode") || "anonymous",
   });
-  if (!parsed.success) {
+  // (Aree predefinite, RF-8) Facoltative: chi non le accende crea la rilevazione con le aree spente, come prima.
+  const companyAreas =
+    formString(formData, "companyAreas") === "1" ? checkNewAreaNames([], parseAreaLines(String(formData.get("companyAreasList") ?? ""))) : null;
+  if (!parsed.success || (companyAreas && !companyAreas.ok)) {
     const fieldErrors: Record<string, string> = {};
-    for (const issue of parsed.error.issues) fieldErrors[issue.path.join(".")] = issue.message;
+    if (!parsed.success) for (const issue of parsed.error.issues) fieldErrors[issue.path.join(".")] = issue.message;
+    if (companyAreas && !companyAreas.ok) fieldErrors.companyAreasList = companyAreas.error;
     return errorState("Controlla i campi evidenziati.", fieldErrors);
   }
 
@@ -293,8 +312,8 @@ export async function createAiReadinessAssessmentAction(
     .filter((value): value is string => typeof value === "string")
     .filter((value) => templatePillarIds.includes(value));
   if (formData.has("pillars") && requestedPillars.length === 0) {
-    return errorState("Scegli almeno un'area da misurare.", {
-      pillars: "Seleziona almeno un'area.",
+    return errorState("Scegli almeno una sezione da misurare.", {
+      pillars: "Seleziona almeno una sezione.",
     });
   }
   const includedPillars =
@@ -337,6 +356,16 @@ export async function createAiReadinessAssessmentAction(
     scoringConfig: {
       version: "ai-readiness-core-1",
       ...(includedPillars ? { includedPillars } : {}),
+      ...(companyAreas?.ok
+        ? {
+            [AREAS_CONFIG_KEY]: areasConfigValue({
+              enabled: true,
+              allowOther: formString(formData, "companyAreasOther") === "1",
+              list: companyAreas.names.map((name) => ({ id: newAreaId(), name })),
+              transversal: [],
+            }),
+          }
+        : {}),
     },
     modulesEnabled: {
       executiveAssessment: true,
@@ -731,9 +760,9 @@ const openStartSchema = z.object({
  *  evitare doppioni se la stessa persona riapre il link pubblico). */
 export async function startOpenSurveyAction(
   openToken: string,
-  _prev: AiReadinessActionState<{ personalUrl: string }>,
+  _prev: AiReadinessActionState<OpenStartData>,
   formData: FormData
-): Promise<AiReadinessActionState<{ personalUrl: string }>> {
+): Promise<AiReadinessActionState<OpenStartData>> {
   void _prev;
   const openHash = hashInviteToken(openToken);
   const found = await getAssessmentByOpenLinkTokenHash(openHash);
@@ -753,15 +782,24 @@ export async function startOpenSurveyAction(
     found.assessment.scoringConfig?.openLinkQuestionScope
   );
   const named = found.assessment.anonymousMode === false;
-  const parsed = openStartSchema.safeParse({
-    organizationUnit: formString(formData, "organizationUnit"),
+  // (Aree predefinite, RF-4) Accese: un'area dell'elenco (il menu manda `area:<id>`) o, se consentita, «Un'altra area»
+  // scritta; lette adesso. Rifiutata, torna il menu di adesso (`data.menu`): chi aveva la pagina aperta mentre l'elenco
+  // cambiava sceglie di nuovo. Spente (null): tutto come prima.
+  const openArea = await resolveOpenStartArea(found.assessment, formString(formData, "organizationUnit"), formString(formData, "areaFrom") === "menu");
+  const parsed = (openArea ? openStartSchema.extend({ organizationUnit: z.string() }) : openStartSchema).safeParse({
+    organizationUnit: openArea?.ok ? openArea.unit : formString(formData, "organizationUnit"),
     firstName: formString(formData, "firstName"),
     lastName: formString(formData, "lastName"),
     email: formString(formData, "email") || undefined,
   });
-  if (!parsed.success) {
+  if (!parsed.success || (openArea && !openArea.ok)) {
     const fieldErrors: Record<string, string> = {};
-    for (const issue of parsed.error.issues) fieldErrors[issue.path.join(".")] = issue.message;
+    if (!parsed.success) for (const issue of parsed.error.issues) fieldErrors[issue.path.join(".")] = issue.message;
+    if (openArea && !openArea.ok) {
+      const S = SURVEY_TEXT.start;
+      fieldErrors.organizationUnit = openArea.error === "stale" ? S.areaChanged : openArea.error === "pick" ? S.areaPick : S.areaOtherMissing;
+      return { ok: false, message: "Controlla i campi evidenziati.", fieldErrors, data: { menu: openArea.menu } };
+    }
     return errorState("Controlla i campi evidenziati.", fieldErrors);
   }
   if (named && (!parsed.data.firstName || !parsed.data.lastName)) {
@@ -820,20 +858,28 @@ export async function createAiReadinessRespondentInviteAction(
     return errorState("Rilevazione non trovata.");
   }
 
-  const parsed = inviteRespondentSchema.safeParse({
+  // (Aree predefinite, RF-5) Accese: un'area dell'elenco; la «Scheda per i referenti» anche nessuna («Trasversale»).
+  // Spente (null): il testo libero di sempre.
+  const invitedArea = inviteArea(
+    formString(formData, "organizationUnit"),
+    formString(formData, "surveyTrack") || "internal",
+    areasConfigOf(bundle.assessment.scoringConfig)
+  );
+  const parsed = (invitedArea ? inviteRespondentSchema.extend({ organizationUnit: z.string().nullable() }) : inviteRespondentSchema).safeParse({
     email: formString(formData, "email"),
     name: formString(formData, "name"),
     surname: formString(formData, "surname"),
     role: formString(formData, "role"),
     seniority: formString(formData, "seniority"),
-    organizationUnit: formString(formData, "organizationUnit"),
+    organizationUnit: invitedArea?.ok ? invitedArea.unit : formString(formData, "organizationUnit"),
     country: formString(formData, "country"),
     locale: formString(formData, "locale") || "it",
     surveyTrack: formString(formData, "surveyTrack") || "internal",
   });
-  if (!parsed.success) {
+  if (!parsed.success || (invitedArea && !invitedArea.ok)) {
     const fieldErrors: Record<string, string> = {};
-    for (const issue of parsed.error.issues) fieldErrors[issue.path.join(".")] = issue.message;
+    if (!parsed.success) for (const issue of parsed.error.issues) fieldErrors[issue.path.join(".")] = issue.message;
+    if (invitedArea && !invitedArea.ok) fieldErrors.organizationUnit = READINESS_TEXT.invite.errors.unitChoose;
     return errorState("Controlla i campi evidenziati.", fieldErrors);
   }
   const scope = buildQuestionScopeFromForm({

@@ -5,16 +5,17 @@ import { useRouter } from "next/navigation";
 import {
   startOpenSurveyAction,
   type AiReadinessActionState,
+  type OpenStartData,
 } from "@/lib/actions/ai-readiness";
 import { validateOpenSurveyStartFields } from "@/lib/ai-readiness/form-validation";
-import { SURVEY_TEXT } from "@/lib/public/survey";
+import { SURVEY_TEXT, keptStartChoice, type OpenStartOption } from "@/lib/public/survey";
 import { cn } from "@/lib/utils";
 import { PUBLIC_FIELD, PUBLIC_LABEL, PUBLIC_PRIMARY } from "@/components/public/classes";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-const INITIAL: AiReadinessActionState<{ personalUrl: string }> = { ok: true };
+const INITIAL: AiReadinessActionState<OpenStartData> = { ok: true };
 
 const S = SURVEY_TEXT.start;
 
@@ -37,19 +38,25 @@ function readExistingUrl(openToken: string): string | null {
 /**
  * L'avvio del questionario dal link aperto (`/s/<token>`). (Rilascio 10, ondata 4, PROPOSTA-10 §3.11) «La tua area»
  * dall'elenco delle aree che la rilevazione conosce già (`areas`, scritte come sono: nessuna si divide in due), con
- * «Un'altra area» da scrivere; senza aree, il campo da scrivere di prima. Niente email facoltativa (D12: a
+ * «Un'altra area» da scrivere; senza aree, il campo da scrivere di prima. (Aree predefinite) Con le aree decise da chi
+ * gestisce, solo quelle (ogni voce manda `area:<id>`), e «Un'altra area» solo se consentita (`other`). Se l'elenco
+ * cambia mentre la pagina è aperta e la scelta non vale più, il server rimanda il menu di adesso: il menu si aggiorna
+ * qui, con «L'elenco delle aree è cambiato: scegli di nuovo la tua area.», mai un vicolo cieco. Niente email facoltativa (D12: a
  * quell'indirizzo non arrivava niente; il server accetta l'avvio senza, come prima). «Inizia» a tutta larghezza, alto
  * 48 px; da un dispositivo che l'ha già iniziato il pieno è «Riprendi da dove eri» e l'avvio diventa bordato. Campi a 16 px.
  */
 export function OpenSurveyStartForm({
   openToken,
   named,
-  areas,
+  options,
+  other = true,
 }: {
   openToken: string;
   named: boolean;
-  /** Le aree che la rilevazione conosce già (`surveyAreas`); vuoto: si scrive. */
-  areas: readonly string[];
+  /** Le voci di «La tua area» (`openStartMenu`): le aree che la rilevazione conosce già o, accese, quelle predefinite; vuoto: si scrive. */
+  options: readonly OpenStartOption[];
+  /** «Un'altra area» in fondo al menu: sempre con le aree spente; con le aree predefinite solo se consentita (RF-3). */
+  other?: boolean;
 }) {
   const router = useRouter();
   const action = startOpenSurveyAction.bind(null, openToken);
@@ -87,6 +94,11 @@ export function OpenSurveyStartForm({
 
   const errorOf = (name: string) => localErrors[name] || state.fieldErrors?.[name];
   const areaError = errorOf("organizationUnit");
+  // Il menu di adesso, se il server l'ha rimandato (l'elenco è cambiato), altrimenti quello della pagina; la scelta resta
+  // solo se c'è ancora.
+  const menu = state.data?.menu ?? { options: [...options], other };
+  const choice = keptStartChoice(area, menu, OTHER_AREA);
+  const areas = menu.options;
 
   return (
     <div className="mt-6 space-y-5">
@@ -110,6 +122,7 @@ export function OpenSurveyStartForm({
             firstName: String(data.get("firstName") ?? ""),
             lastName: String(data.get("lastName") ?? ""),
             organizationUnit: String(data.get("organizationUnit") ?? ""),
+            areas: areas.map((option) => option.value),
           });
           if (Object.keys(errors).length > 0) {
             event.preventDefault();
@@ -146,27 +159,30 @@ export function OpenSurveyStartForm({
           <Label htmlFor="organizationUnit" className={PUBLIC_LABEL}>
             {S.area}
           </Label>
+          {/* Da dove viene l'area: una voce del menu o il testo scritto. Una voce di un menu vecchio non diventa mai «Da
+              abbinare»: il server rimanda il menu di adesso. */}
+          <input type="hidden" name="areaFrom" value={areas.length > 0 && choice !== OTHER_AREA ? "menu" : "other"} />
           {areas.length > 0 ? (
             <select
               id="organizationUnit"
               // Con «Un'altra area» il valore è quello scritto nel campo sotto, che porta lo stesso nome.
-              name={area === OTHER_AREA ? undefined : "organizationUnit"}
-              value={area}
+              name={choice === OTHER_AREA ? undefined : "organizationUnit"}
+              value={choice}
               onChange={(event) => {
                 setArea(event.target.value);
                 clearLocalError("organizationUnit");
               }}
-              aria-invalid={Boolean(areaError && area !== OTHER_AREA)}
-              aria-describedby={areaError && area !== OTHER_AREA ? "organizationUnit-aiuto organizationUnit-errore" : "organizationUnit-aiuto"}
+              aria-invalid={Boolean(areaError && choice !== OTHER_AREA)}
+              aria-describedby={areaError && choice !== OTHER_AREA ? "organizationUnit-aiuto organizationUnit-errore" : "organizationUnit-aiuto"}
               className="h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-base text-foreground aria-invalid:border-destructive"
             >
               <option value="">{S.areaChoose}</option>
-              {areas.map((name) => (
-                <option key={name} value={name}>
-                  {name}
+              {areas.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
                 </option>
               ))}
-              <option value={OTHER_AREA}>{S.areaOther}</option>
+              {menu.other ? <option value={OTHER_AREA}>{S.areaOther}</option> : null}
             </select>
           ) : (
             // Nessuna area ancora: si scrive, come prima.
@@ -179,7 +195,7 @@ export function OpenSurveyStartForm({
               onChange={() => clearLocalError("organizationUnit")}
             />
           )}
-          {areas.length > 0 && area === OTHER_AREA && (
+          {areas.length > 0 && choice === OTHER_AREA && (
             <div className="space-y-1.5 pt-2">
               <Label htmlFor="organizationUnitOther" className={PUBLIC_LABEL}>
                 {S.areaOtherLabel}

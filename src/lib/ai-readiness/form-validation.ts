@@ -20,6 +20,11 @@ export function validateSurveyPayload(params: {
   }
   for (const question of params.template.questions) {
     if (!question.required) continue;
+    if (params.payload.answers[question.id] == null && question.answerType === "text") {
+      // (RB-3) Una domanda libera obbligatoria: si scrive, non si seleziona.
+      errors[`question__${question.id}`] = "Scrivi una risposta.";
+      continue;
+    }
     if (params.payload.answers[question.id] == null) {
       // Solo le domande con allowUnsure mostrano davvero l'opzione «Non so»:
       // promettergliela altrove lascia il rispondente a cercare un pulsante
@@ -37,13 +42,16 @@ export function validateOpenSurveyStartFields(params: {
   firstName: string;
   lastName: string;
   organizationUnit: string;
+  /** Le voci del menu: una voce scelta va bene anche se corta (un'area predefinita di un carattere). */
+  areas?: readonly string[];
 }) {
   const errors: Record<string, string> = {};
   if (params.named) {
     if (!params.firstName.trim()) errors.firstName = "Inserisci il nome.";
     if (!params.lastName.trim()) errors.lastName = "Inserisci il cognome.";
   }
-  if (params.organizationUnit.trim().length < 2) {
+  const listed = Boolean(params.organizationUnit) && (params.areas ?? []).includes(params.organizationUnit);
+  if (!listed && params.organizationUnit.trim().length < 2) {
     errors.organizationUnit = "Indica la tua area o team.";
   }
   return errors;

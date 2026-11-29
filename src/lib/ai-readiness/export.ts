@@ -1,6 +1,7 @@
 import { appendSheet, jsonToSheet, newWorkbook, writeXlsx } from "../spreadsheet/write.ts";
 import { esc } from "../documents/pdf.ts";
 import { READINESS_TEXT } from "./dashboard-text.ts";
+import { areaLabel, areasActive, placeArea, type ReadinessAreasConfig } from "./areas.ts";
 import type {
   AiReadinessAnswer,
   AiReadinessDashboard,
@@ -70,9 +71,30 @@ export type AiReadinessExportPayload = {
   insights?: ExportInsight[];
   includeRawResponses: boolean;
   generatedAt: Date;
+  /**
+   * (Aree predefinite, RF-6) L'elenco della rilevazione: acceso, l'area di ogni risposta è quella predefinita, e le
+   * risposte «Trasversale» e «Da abbinare» si contano a parte, mai come un'area. Spento o assente: come prima.
+   */
+  areas?: ReadinessAreasConfig | null;
 };
 
 const F = READINESS_TEXT.files;
+
+/** Le righe a parte della lettura per area: «Trasversale» e «Da abbinare», solo il numero di risposte. */
+function outsideAreaCounts(payload: AiReadinessExportPayload): Array<{ label: string; answers: number }> {
+  if (!areasActive(payload.areas) || !payload.dashboard.areaSummary) return [];
+  const { transversal, unmatched } = payload.dashboard.areaSummary;
+  return [
+    { label: F.outside.transversal, answers: transversal },
+    { label: F.outside.unmatched, answers: unmatched },
+  ];
+}
+
+/** L'area di una persona nei dati: con le aree accese quella predefinita, «Trasversale» o «Da abbinare: testo». */
+function exportUnit(unit: string | null | undefined, areas: ReadinessAreasConfig | null | undefined) {
+  const placed = placeArea(unit, areas);
+  return placed ? areaLabel(placed) : (unit ?? "");
+}
 
 function displayScore(score: number | null | undefined) {
   return typeof score === "number" && Number.isFinite(score)
@@ -127,13 +149,23 @@ export function buildAiReadinessExcelBuffer(payload: AiReadinessExportPayload) {
     [C.section]: section.title,
     [C.score]: displayScore(payload.dashboard.sectionScores[section.id]),
   }));
-  const aggregatedRows = payload.dashboard.units.map((unit) => ({
+  const unitRows = payload.dashboard.units.map((unit) => ({
     [C.team]: unit.unit,
     [C.answers]: unit.respondentCount,
     [C.thresholdMet]: yesNo(unit.aggregationThresholdMet),
     [C.score]: unitScore(unit),
     [C.weakest]: unit.aggregationThresholdMet ? unit.bottleneckPillar ?? "" : "",
   }));
+  const aggregatedRows: Array<Record<string, string | number>> = [
+    ...unitRows,
+    ...outsideAreaCounts(payload).map((row) => ({
+      [C.team]: row.label,
+      [C.answers]: row.answers,
+      [C.thresholdMet]: F.outside.thresholdMet,
+      [C.score]: F.outside.notAnArea,
+      [C.weakest]: "",
+    })),
+  ];
   const rawRows = payload.responses.flatMap((response) => {
     const respondent = payload.respondents.find((item) => item.id === response.respondentId);
     return (response.answers as AiReadinessAnswer[]).map((answer) => {
@@ -142,7 +174,7 @@ export function buildAiReadinessExcelBuffer(payload: AiReadinessExportPayload) {
         [C.person]: payload.includeRawResponses
           ? respondent?.email ?? response.pseudonymousId
           : response.pseudonymousId,
-        [C.team]: respondent?.organizationUnit ?? "",
+        [C.team]: exportUnit(respondent?.organizationUnit, payload.areas),
         [C.role]: respondent?.role ?? "",
         [C.area]: question?.pillarId ?? answer.pillarId,
         [C.section]: question?.sectionId ?? answer.sectionId,
@@ -282,6 +314,7 @@ export function buildAiReadinessPdfBuffer(payload: AiReadinessExportPayload) {
           : T.teamBelow(unit.respondentCount, payload.assessment.aggregationThreshold)
       }`
     ),
+    ...outsideAreaCounts(payload).map((row) => T.outside(row.label, row.answers)),
     "",
     T.useCases,
     ...(payload.useCases.length

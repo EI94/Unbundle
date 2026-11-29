@@ -1,3 +1,5 @@
+import { areaChoice, areasActive, type ReadinessAreasConfig } from "../ai-readiness/areas.ts";
+
 /**
  * (Rilascio 10, ondata 4 «Fuori», docs/ui-10/PROPOSTA-10.md §3.11 «Questionario `/s` e `/a`», audit Fuori §3.8) I testi
  * delle pagine del questionario AI Readiness per chi risponde: il link aperto (`/s/<token>`), il link personale
@@ -51,6 +53,11 @@ export const SURVEY_TEXT = Object.freeze({
     areaOther: "Un'altra area",
     areaOtherLabel: "Quale area?",
     areaHint: "Serve solo per leggere i risultati per area.",
+    /** (Aree predefinite, RF-4) Con le aree decise da chi gestisce la rilevazione. */
+    areaPick: "Scegli la tua area dall'elenco.",
+    areaOtherMissing: "Scrivi la tua area.",
+    /** L'elenco è cambiato mentre la pagina era aperta: il menu si aggiorna, si sceglie di nuovo. */
+    areaChanged: "L'elenco delle aree è cambiato: scegli di nuovo la tua area.",
     start: "Inizia",
     starting: "Preparo il questionario…",
     resume: "Hai già iniziato da questo dispositivo.",
@@ -324,6 +331,38 @@ export function surveyAreas(units: readonly (string | null | undefined)[]): stri
     seen.add(area);
   }
   return [...seen].sort((a, b) => a.localeCompare(b, "it"));
+}
+
+/**
+ * (Aree predefinite, RF-4, CA-1, CA-3, CA-4, CA-5) Il menu «La tua area» del link per tutti. Con le aree accese: solo
+ * quelle dell'elenco, nell'ordine scelto (le aree degli inviti personali non entrano), e «Un'altra area» solo se
+ * consentita. Spente, come prima: le aree che la rilevazione conosce già (`surveyAreas`), più «Un'altra area».
+ */
+export function openStartMenu(areas: ReadinessAreasConfig, units: readonly (string | null | undefined)[]): OpenStartMenu {
+  // Accese, ogni voce manda `area:<id>`: un'area rinominata resta la stessa scelta (`openStartArea`).
+  if (areasActive(areas)) return { options: areas.list.map((area) => ({ value: areaChoice(area.id), label: area.name })), other: areas.allowOther };
+  return { options: surveyAreas(units).map((name) => ({ value: name, label: name })), other: true };
+}
+
+/** Una voce di «La tua area»: il valore che parte (`area:<id>` con le aree predefinite, il nome senza) e il nome. */
+export interface OpenStartOption {
+  value: string;
+  label: string;
+}
+
+/** Il menu «La tua area» del link per tutti: le voci e «Un'altra area». */
+export interface OpenStartMenu {
+  options: OpenStartOption[];
+  other: boolean;
+}
+
+/**
+ * (Aree predefinite) La scelta che resta quando il menu cambia (il server rimanda il menu di adesso se l'elenco è
+ * cambiato): solo se è ancora una voce, o «Un'altra area» se c'è ancora; altrimenti si sceglie di nuovo.
+ */
+export function keptStartChoice(choice: string, menu: OpenStartMenu, otherValue: string): string {
+  if (choice === otherValue) return menu.other ? choice : "";
+  return menu.options.some((option) => option.value === choice) ? choice : "";
 }
 
 /** La data di invio delle risposte: «12 novembre 2026», a Roma. */

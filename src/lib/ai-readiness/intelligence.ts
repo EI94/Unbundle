@@ -407,7 +407,7 @@ export function generateAiReadinessIntelligence(
       insightBase(
         "risk",
         "Servono più risposte per la sintesi",
-        `Le risposte sono ${input.dashboard.responseCount} su ${input.aggregationThreshold} necessarie. Si leggono solo dati insieme e affidabili: servono altre risposte prima del confronto, dei team e dei risultati per area.`,
+        `Le risposte sono ${input.dashboard.responseCount} su ${input.aggregationThreshold} necessarie. Si leggono solo dati insieme e affidabili: servono altre risposte prima del confronto e dei risultati per sezione e per area.`,
         {
           status: "needs_data",
           responseCount: input.dashboard.responseCount,

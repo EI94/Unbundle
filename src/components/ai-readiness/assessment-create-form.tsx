@@ -28,15 +28,19 @@ const FIELD_LABELS: Record<string, string> = {
   dataRetentionDays: C.retention,
   aggregationThreshold: C.threshold,
   pillars: C.areas,
+  companyAreasList: C.companyAreasList,
 };
 
 /** I campi che stanno nella piega «Privacy e soglie», tutti già compilati: con un errore lì, la piega si apre. */
 export const FOLDED_FIELDS: readonly string[] = ["displayName", "description", "introCopy", "controllerName", "processorName", "legalBasis", "privacyNoticeUrl", "dpoEmail", "dataRetentionDays", "aggregationThreshold"];
 
 /** L'ultimo invio ha un errore in un campo della piega: allora, e solo allora, la piega si apre da sola. */
-export function foldedErrorIn(state: { ok: boolean; fieldErrors?: Record<string, string> }): boolean {
-  return !state.ok && Object.keys(state.fieldErrors ?? {}).some((key) => FOLDED_FIELDS.includes(key));
+export function foldedErrorIn(state: { ok: boolean; fieldErrors?: Record<string, string> }, fields: readonly string[] = FOLDED_FIELDS): boolean {
+  return !state.ok && Object.keys(state.fieldErrors ?? {}).some((key) => fields.includes(key));
 }
+
+/** (Aree predefinite, RF-8) I campi della piega «Aree aziendali (facoltative)». */
+export const AREAS_FOLDED_FIELDS: readonly string[] = ["companyAreasList"];
 
 /** Che cosa misura ogni area, in una riga. */
 const AREA_HINTS: Record<string, string> = {
@@ -69,6 +73,10 @@ export function AssessmentCreateForm({ workspaceId, workspaceName }: { workspace
   const [missingContact, setMissingContact] = useState<string | null>(null);
   const privacyOpen = privacyToggle && privacyToggle.at === state ? privacyToggle.open : foldedErrorIn(state) || (privacyToggle?.open ?? false);
   const foldId = useId();
+  // (Aree predefinite, RF-8) La piega delle aree aziendali, facoltativa: chiusa; si apre da sola con un errore suo.
+  const [areasToggle, setAreasToggle] = useState<{ open: boolean; at: AiReadinessActionState<{ assessmentId: string }> } | null>(null);
+  const areasOpen = areasToggle && areasToggle.at === state ? areasToggle.open : foldedErrorIn(state, AREAS_FOLDED_FIELDS) || (areasToggle?.open ?? false);
+  const areasFoldId = useId();
 
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -219,6 +227,37 @@ export function AssessmentCreateForm({ workspaceId, workspaceName }: { workspace
         ) : (
           err("supportEmail")
         )}
+      </div>
+
+      <div className="border-t pt-2">
+        <button
+          type="button"
+          aria-expanded={areasOpen}
+          aria-controls={areasFoldId}
+          onClick={() => setAreasToggle({ open: !areasOpen, at: state })}
+          className="flex min-h-11 w-full items-center justify-between gap-3 rounded-md text-left text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:min-h-9"
+        >
+          {C.companyAreasFold}
+          <ChevronRight aria-hidden className={cn("size-4 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", areasOpen && "rotate-90")} />
+        </button>
+        <div id={areasFoldId} hidden={!areasOpen} className="grid gap-3 pt-3" data-testid="create-company-areas">
+          <label className={CHOICE}>
+            <input type="checkbox" name="companyAreas" value="1" className="mt-0.5 size-4" />
+            <span className="min-w-0 font-medium">{C.companyAreasUse}</span>
+          </label>
+          <div className="grid gap-1.5">
+            <Label htmlFor="companyAreasList">{C.companyAreasList}</Label>
+            <Textarea id="companyAreasList" name="companyAreasList" rows={4} aria-describedby="companyAreasList-aiuto" aria-invalid={state.fieldErrors?.companyAreasList ? true : undefined} className="min-h-24 text-base sm:text-sm" />
+            <p id="companyAreasList-aiuto" className="text-xs text-muted-foreground">
+              {C.companyAreasHint}
+            </p>
+            {err("companyAreasList")}
+          </div>
+          <label className={CHOICE}>
+            <input type="checkbox" name="companyAreasOther" value="1" className="mt-0.5 size-4" />
+            <span className="min-w-0 font-medium">{C.companyAreasOther}</span>
+          </label>
+        </div>
       </div>
 
       <div className="border-t pt-2">

@@ -9,6 +9,8 @@ import { StatusDot } from "@/components/uc/ui/status-dot";
 import { Row } from "@/components/ui-10/row";
 import { SideSheet, useSheetParam } from "@/components/ui-10/side-sheet";
 import { Button } from "@/components/ui/button";
+import type { ReadinessArea } from "@/lib/ai-readiness/areas";
+import { ChangeAreaDialog } from "./change-area-dialog";
 import { OpenLinkForm } from "./open-link-form";
 import { RespondentInviteForm } from "./respondent-invite-form";
 import { ShowAll } from "./show-all";
@@ -31,7 +33,13 @@ export interface CollectionManagerView {
   everyoneSections: ReadonlyArray<{ id: string; title: string; area: string }>;
   sections: ReadonlyArray<{ id: string; title: string; audience?: "everyone" | "internal"; area: string }>;
   useCaseBlocks: ReadonlyArray<{ id: string; title: string; subtitle: string }>;
-  people: ReadonlyArray<{ id: string; title: string; fact: string; status: { label: string; tone: SemaforoColor } }>;
+  /**
+   * Ogni persona; `area.choice` è la scelta di partenza di «Cambia area» (RF-5); `area.blocked`, per chi ha già risposto,
+   * le aree in cui spostarla ora renderebbe riconoscibile il suo punteggio (decisione del titolare).
+   */
+  people: ReadonlyArray<{ id: string; title: string; fact: string; status: { label: string; tone: SemaforoColor }; area: { choice: string; blocked?: readonly string[] } }>;
+  /** (Aree predefinite) Le aree dell'elenco, se accese: l'invito e «Cambia area» le scelgono da qui. */
+  areas: readonly ReadinessArea[] | null;
   /** Dove si apre uno use case del workspace, senza l'id. */
   useCaseBase: string;
 }
@@ -51,11 +59,13 @@ export interface CollectionTabProps {
  * «Raccolta» (rilascio 10, ondata 7b, §3.9; audit «Fuori» AD-10, AD-11, §8.4): il link per tutti, «Invita una persona»
  * in un pannello (`?apri=invita`), «Persone (N)» e «Use case proposti (N)» con «Mostra tutti»: nessuna riga tagliata,
  * dal nono use case in poi si aggiunge agli use case come i primi. Chi non gestisce la rilevazione vede solo gli use
- * case proposti, senza azioni. Lo zero non si vede: una lista vuota non c'è.
+ * case proposti, senza azioni. Lo zero non si vede: una lista vuota non c'è. (Aree predefinite, RF-5) Toccando una
+ * persona si cambia la sua area, sempre, anche con le aree spente e dopo la risposta.
  */
 export function CollectionTab(p: CollectionTabProps) {
   const [panel, setPanel] = useSheetParam({ initial: p.initialPanel, accept: acceptPanel });
   const [inviting, setInviting] = useState(false);
+  const [changing, setChanging] = useState<string | null>(null);
   const onPending = useCallback((pending: boolean) => setInviting(pending), []);
   const m = p.manager;
 
@@ -80,11 +90,30 @@ export function CollectionTab(p: CollectionTabProps) {
           <div className="divide-y overflow-hidden rounded-xl border bg-card">
             <ShowAll items={m.people} visible={3} inList>
               {(person) => (
-                <Row key={person.id} data-row="persona" title={person.title} fact={person.fact} trailing={<StatusDot tone={person.status.tone} label={person.status.label} />} />
+                <Row
+                  key={person.id}
+                  data-row="persona"
+                  title={person.title}
+                  fact={person.fact}
+                  trailing={<StatusDot tone={person.status.tone} label={person.status.label} />}
+                  onClick={() => setChanging(person.id)}
+                  opensPanel
+                />
               )}
             </ShowAll>
           </div>
         </section>
+      ) : null}
+
+      {m && changing ? (
+        <ChangeAreaDialog
+          key={changing}
+          workspaceId={p.workspaceId}
+          assessmentId={p.assessmentId}
+          person={m.people.find((person) => person.id === changing) ?? { id: changing, title: "", area: { choice: "" } }}
+          areas={m.areas}
+          onClose={() => setChanging(null)}
+        />
       ) : null}
 
       {p.proposals.length ? (
@@ -123,7 +152,7 @@ export function CollectionTab(p: CollectionTabProps) {
             </Button>
           }
         >
-          <RespondentInviteForm formId={INVITE_FORM} workspaceId={p.workspaceId} assessmentId={p.assessmentId} sections={m.sections} useCaseBlocks={m.useCaseBlocks} onPendingChange={onPending} />
+          <RespondentInviteForm formId={INVITE_FORM} workspaceId={p.workspaceId} assessmentId={p.assessmentId} sections={m.sections} useCaseBlocks={m.useCaseBlocks} areas={m.areas} onPendingChange={onPending} />
         </SideSheet>
       ) : null}
     </div>

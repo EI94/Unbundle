@@ -1,0 +1,381 @@
+import test, { after, before } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+
+// (Aree predefinite, docs/ai-readiness/AREE-PREDEFINITE.md, Parte A) Le aree aziendali sul database del pacchetto
+// (`ai-readiness-areas.ts`, accanto, con le regole di `src/lib/ai-readiness/areas.ts` come le usano le azioni): spente,
+// tutto come oggi; accese, il link per tutti legge l'elenco a ogni apertura, la lettura per area segue l'elenco, le aree
+// libere restano da abbinare finché non si decide, rinominare ed eliminare spostano le persone nella stessa istruzione,
+// nessuna risposta si cancella, due cambi nello stesso istante non perdono niente.
+// Con scripts/use-case-test/run-db-tests.mjs. Dati inventati, creati e cancellati qui. Nomi di aree generici.
+
+const url = process.env.DATABASE_URL;
+const enabled = process.env.HUB_TEST_ISOLATED === "true" && Boolean(url) && new URL(url!).hostname === "127.0.0.1";
+const opts = { skip: !enabled };
+
+type Row = Record<string, unknown>;
+const suffix = randomBytes(3).toString("hex");
+const ids = { org: randomUUID(), ws: randomUUID(), otherWs: randomUUID() };
+const LINK = "a".repeat(64);
+let q: (text: string, params?: unknown[]) => Promise<Row[]>;
+let air: typeof import("./ai-readiness.ts");
+let db: typeof import("./ai-readiness-areas.ts");
+let rules: typeof import("../../ai-readiness/areas.ts");
+let survey: typeof import("../../public/survey.ts");
+let scored = "";
+let A = "";
+let B = "";
+let C = "";
+
+before(async () => {
+  if (!enabled) return;
+  const { neon } = await import("@neondatabase/serverless");
+  const sql = neon(url!);
+  q = (text, params = []) => sql.query(text, params) as Promise<Row[]>;
+  air = await import("./ai-readiness.ts");
+  db = await import("./ai-readiness-areas.ts");
+  rules = await import("../../ai-readiness/areas.ts");
+  survey = await import("../../public/survey.ts");
+  const { scoreResponse } = await import("../../ai-readiness/scoring.ts");
+  const { AI_READINESS_SYSTEM_TEMPLATE: t } = await import("../../ai-readiness/default-template.ts");
+  scored = JSON.stringify(
+    scoreResponse({
+      template: t,
+      answers: t.questions
+        .filter((question) => question.answerType === "scale")
+        .map((question) => ({ questionId: question.id, value: 3, answerType: question.answerType, pillarId: question.pillarId, sectionId: question.sectionId, answeredAt: "2026-11-29T10:00:00.000Z" })),
+    }),
+  );
+  await q(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'Organizzazione di prova aree', $2)`, [ids.org, `org-air-aree-${suffix}`]);
+  await q(`INSERT INTO workspaces (id, organization_id, name) VALUES ($1, $2, 'Cliente di prova aree'), ($3, $2, 'Altro cliente di prova aree')`, [ids.ws, ids.org, ids.otherWs]);
+  const template = await air.ensureAiReadinessSystemTemplate();
+  const make = async (workspaceId: string, name: string, scoringConfig: Record<string, unknown>) =>
+    (await air.createAiReadinessAssessment({ organizationId: ids.org, workspaceId, templateId: template.id, name, status: "open", aggregationThreshold: 5, scoringConfig })).id;
+  A = await make(ids.ws, "Rilevazione di prova", { version: "ai-readiness-core-1", expectedRespondents: 24, openLinkTokenHash: LINK });
+  const list = (names: string[]) => ({ enabled: true, allowOther: false, list: names.map((name, i) => ({ id: `copia${i}${suffix}`, name })), transversal: [] });
+  B = await make(ids.ws, "Rilevazione precedente", { version: "ai-readiness-core-1", areas: list(["deal flow", "Legale", "Acquisti"]) });
+  C = await make(ids.otherWs, "Rilevazione di un altro cliente", { version: "ai-readiness-core-1", areas: list(["Mai copiata"]) });
+});
+
+after(async () => {
+  if (!enabled) return;
+  await q(`DELETE FROM workspaces WHERE id = ANY($1::uuid[])`, [[ids.ws, ids.otherWs]]);
+  await q(`DELETE FROM organizations WHERE id = $1`, [ids.org]);
+});
+
+/** Una persona di una rilevazione (A se non detto), e la sua risposta inviata se `submitted`, o una bozza se `draft`. */
+async function person(unit: string | null, o: { submitted?: boolean; draft?: boolean; email?: boolean; track?: string; status?: string; assessment?: string } = {}): Promise<string> {
+  const assessment = o.assessment ?? A;
+  const pseudo = randomBytes(12).toString("hex");
+  const [row] = await q(
+    `INSERT INTO ai_readiness_respondents (assessment_id, organization_id, workspace_id, email, organization_unit, invite_token_hash, invite_status, survey_track, pseudonymous_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+    [assessment, ids.org, ids.ws, o.email ? `persona-${randomBytes(4).toString("hex")}@esempio.test` : null, unit, randomBytes(32).toString("hex"), o.status ?? (o.submitted === false || o.draft ? "opened" : "completed"), o.track ?? "everyone", pseudo],
+  );
+  if (o.submitted !== false || o.draft) {
+    await q(
+      `INSERT INTO ai_readiness_responses (assessment_id, respondent_id, pseudonymous_id, status, answers, derived_scores, submitted_at)
+       VALUES ($1, $2, $3, $4, '[]'::jsonb, $5::jsonb, CASE WHEN $6::boolean THEN now() AT TIME ZONE 'UTC' END)`,
+      [assessment, row.id, pseudo, o.draft ? "draft" : "submitted", o.draft ? null : scored, !o.draft],
+    );
+  }
+  return String(row.id);
+}
+
+/** Come fanno le azioni: legge, decide con la regola, scrive. */
+async function apply(decide: (config: import("../../ai-readiness/areas.ts").ReadinessAreasConfig) => import("../../ai-readiness/areas.ts").AreaPlan) {
+  const snapshot = (await db.readAreas(A))!;
+  const plan = decide(snapshot.config);
+  assert.ok(plan.ok, JSON.stringify(plan));
+  if (!plan.ok) throw new Error("piano rifiutato");
+  const written = await db.applyAreaPlan({ assessmentId: A, before: snapshot, plan });
+  assert.ok(written.ok, "scritto");
+  return written;
+}
+
+const config = async () => (await db.readAreas(A))!.config;
+const summary = async () => rules.summarizeAreas(await db.listAreaPeople(A), await config());
+const dashboard = async () => (await air.getAiReadinessDashboard(A))!;
+const units = async () => (await dashboard()).units.map((u) => [u.unit, u.respondentCount, u.aggregationThresholdMet, u.overallScore !== null]);
+/** Il menu del link per tutti come lo costruisce `/s/<token>` adesso, dallo stesso link. */
+async function openMenu() {
+  const found = (await air.getAssessmentByOpenLinkTokenHash(LINK))!;
+  const cfg = rules.areasConfigOf(found.assessment.scoringConfig);
+  return survey.openStartMenu(cfg, rules.areasActive(cfg) ? [] : (await air.listRespondentsByAssessment(found.assessment.id)).map((r) => r.organizationUnit));
+}
+/** I nomi del menu, e «Un'altra area». */
+const menu = async () => {
+  const m = await openMenu();
+  return { areas: m.options.map((o) => o.label), other: m.other };
+};
+/** L'avvio dal link con una voce del menu (`fromMenu`) o con il testo scritto, come fa l'azione, con l'elenco di adesso. */
+const start = async (value: string, fromMenu: boolean) => db.resolveOpenStartArea((await air.getAssessmentByOpenLinkTokenHash(LINK))!.assessment, value, fromMenu);
+const responsesInDb = async () => Number((await q(`SELECT count(*)::int AS n FROM ai_readiness_responses WHERE assessment_id = $1`, [A]))[0].n);
+
+let referent = "";
+let finance = "";
+
+test("off: everything as today (CA-1); every existing assessment stays off", opts, async () => {
+  referent = await person("Referenti interni", { email: true, track: "internal" });
+  for (const unit of ["Sales", "sales", "SALES ", "Sales", "Sales", "sales"]) await person(unit);
+  finance = await person("Corporate Finance", { email: true });
+  await person("Corporate Finance");
+  await person("Tecnica");
+  await person("TECNICA", { submitted: false });
+  assert.deepEqual(await config(), { enabled: false, allowOther: false, list: [], transversal: [] });
+  assert.deepEqual(await menu(), { areas: ["Corporate Finance", "Referenti interni", "sales", "Sales", "SALES", "Tecnica", "TECNICA"], other: true }, "il menu di oggi");
+  const d = await dashboard();
+  assert.equal(d.areaSummary, null);
+  assert.deepEqual(d.units.map((u) => u.unit), ["Corporate Finance", "Referenti interni", "SALES", "Sales", "TECNICA", "Tecnica", "sales"], "i team di oggi, dal testo scritto");
+  // CA-2: accese senza aree non si salva; niente scritto.
+  assert.deepEqual(rules.planOptions(await config(), { enabled: true, allowOther: false }), { ok: false, error: "Indica almeno un'area.", field: "areas" });
+  assert.equal((await db.readAreas(A))!.raw, null);
+});
+
+test("on: the same link shows only the list, in its order, at once (CA-3, CA-4, CA-5, CA-12); the other keys stay", opts, async () => {
+  await apply((c) => rules.planAdd(c, "Sales\nCorporate Finance\n\nOperations & Administration\nDeal Flow\n"));
+  assert.deepEqual((await menu()).areas.length, 7, "spente l'elenco non conta ancora");
+  // La pagina aperta prima dell'accensione: il menu di allora manda i nomi scritti.
+  const before = await openMenu();
+  assert.deepEqual(before.options.find((o) => o.label === "Referenti interni"), { value: "Referenti interni", label: "Referenti interni" });
+  await apply((c) => rules.planOptions(c, { enabled: true, allowOther: false }));
+  assert.deepEqual(await menu(), { areas: ["Sales", "Corporate Finance", "Operations & Administration", "Deal Flow"], other: false }, "CA-3, CA-4, CA-5");
+  // La prima accensione con la pagina aperta (il collaudo su un link già mandato): una voce vecchia che è nell'elenco vale;
+  // una che non c'è più rimanda il menu di adesso, mai un vicolo cieco e mai «Da abbinare».
+  assert.deepEqual(await start("sales", true), { ok: true, unit: "Sales" });
+  const stale = await start("Referenti interni", true);
+  assert.ok(stale && !stale.ok);
+  if (stale && !stale.ok) {
+    assert.equal(stale.error, "stale");
+    assert.deepEqual(stale.menu, await openMenu(), "il menu di adesso, con `area:<id>`");
+    assert.ok(stale.menu.options.every((o) => /^area:[a-z0-9]{6,32}$/.test(o.value)));
+  }
+  const typed = await start("Referenti interni", false);
+  assert.ok(typed && !typed.ok && typed.error === "pick" && typed.menu.options.length === 4, "scritto a mano, senza «Un'altra area»: dall'elenco");
+  await apply((c) => rules.planAdd(c, "Legal"));
+  assert.deepEqual((await menu()).areas.at(-1), "Legal", "CA-12: lo stesso link, l'area nuova subito");
+  const stored = (await air.getAssessmentBundleById(A))!.assessment.scoringConfig as Record<string, unknown>;
+  assert.equal(stored.expectedRespondents, 24);
+  assert.equal(stored.openLinkTokenHash, LINK);
+  // Il server del link: solo l'elenco; «Un'altra area» solo se consentita, e arriva da abbinare.
+  assert.deepEqual(rules.openStartArea("Referenti interni", await config()), { ok: false, error: "pick" });
+  await apply((c) => rules.planOptions(c, { enabled: true, allowOther: true }));
+  assert.deepEqual(await menu(), { areas: ["Sales", "Corporate Finance", "Operations & Administration", "Deal Flow", "Legal"], other: true });
+  assert.deepEqual(rules.openStartArea("Logistica", await config()), { ok: true, unit: "Logistica" });
+  await apply((c) => rules.planOptions(c, { enabled: true, allowOther: false }));
+});
+
+test("the reading by area: the list in order, every area even empty; under the threshold no scores (CA-13); free areas to match (CA-6)", opts, async () => {
+  assert.deepEqual(await units(), [
+    ["Sales", 6, true, true],
+    ["Corporate Finance", 2, false, false],
+    ["Operations & Administration", 0, false, false],
+    ["Deal Flow", 0, false, false],
+    ["Legal", 0, false, false],
+  ]);
+  const d = await dashboard();
+  assert.deepEqual(d.areaSummary, { transversal: 0, unmatched: 2 }, "«Referenti interni» e «Tecnica», solo contate");
+  assert.equal(d.responseCount, 10, "nei risultati generali ci sono tutte");
+  const s = await summary();
+  assert.deepEqual(s.unmatched.map((g) => [g.label, g.responses, g.invites, g.people]), [
+    ["Tecnica", 1, 0, 2],
+    ["Referenti interni", 1, 1, 1],
+  ]);
+  assert.deepEqual(s.areas.map((a) => [a.name, a.responses, a.invites]), [["Sales", 6, 0], ["Corporate Finance", 2, 1], ["Operations & Administration", 0, 0], ["Deal Flow", 0, 0], ["Legal", 0, 0]]);
+  // I punteggi salvati seguono le aree: un'area sotto la soglia non ha righe.
+  await air.recomputeAiReadinessScores(A);
+  assert.deepEqual((await q(`SELECT scope_key FROM ai_readiness_scores WHERE assessment_id = $1 AND scope_type = 'unit'`, [A])).map((r) => r.scope_key), ["Sales"]);
+});
+
+test("matching (RF-7): «Trasversale» stays in the general results without an area (CA-7); a new area from a free one", opts, async () => {
+  const groups = await summary();
+  await apply((c) => rules.planResolve(c, groups, "Referenti interni", "trasversale"));
+  let d = await dashboard();
+  assert.deepEqual(d.areaSummary, { transversal: 1, unmatched: 1 });
+  assert.equal(d.responseCount, 10);
+  assert.ok(!d.units.some((u) => u.unit === "Referenti interni"));
+  assert.equal((await q(`SELECT organization_unit FROM ai_readiness_respondents WHERE id = $1`, [referent]))[0].organization_unit, "Referenti interni", "il dato resta com'è");
+  const s = await summary();
+  await apply((c) => rules.planResolve(c, s, "tecnica", "nuova"));
+  d = await dashboard();
+  assert.deepEqual(d.units.at(-1), { unit: "Tecnica", respondentCount: 1, aggregationThresholdMet: false, overallScore: null, bottleneckPillar: null, pillarScores: {} });
+  assert.deepEqual(d.areaSummary, { transversal: 1, unmatched: 0 });
+  assert.deepEqual((await summary()).areas.at(-1), { id: (await config()).list.at(-1)!.id, name: "Tecnica", responses: 1, invites: 0, people: 2 }, "«TECNICA» va con «Tecnica»");
+});
+
+test("invites: «Scheda per i referenti» without area is «Trasversale» (CA-8); changing the area of an answered invite updates the result (CA-9), also with the areas off (RF-5)", opts, async () => {
+  const internal = rules.inviteArea("", "internal", await config());
+  assert.deepEqual(internal, { ok: true, unit: null });
+  await person(null, { email: true, track: "internal" });
+  assert.deepEqual((await dashboard()).areaSummary, { transversal: 2, unmatched: 0 });
+
+  const sales = (await config()).list.find((a) => a.name === "Sales")!;
+  const moved = rules.planRespondentArea(await config(), rules.areaChoice(sales.id));
+  assert.ok(moved.ok);
+  if (!moved.ok) return;
+  assert.deepEqual(await db.moveRespondentArea({ assessmentId: A, respondentId: finance, unit: moved.unit }), { ok: true }, "da un'area sotto soglia: va");
+  assert.deepEqual((await units()).slice(0, 2), [["Sales", 7, true, true], ["Corporate Finance", 1, false, false]], "CA-9");
+
+  // Spente: il testo libero, dalla stessa riga.
+  await apply((c) => rules.planOptions(c, { enabled: false, allowOther: false }));
+  const free = rules.planRespondentArea(await config(), "Marketing");
+  assert.deepEqual(free, { ok: true, unit: "Marketing" });
+  if (!free.ok) return;
+  assert.deepEqual(await db.moveRespondentArea({ assessmentId: A, respondentId: finance, unit: free.unit }), { ok: true });
+  assert.ok((await dashboard()).units.some((u) => u.unit === "Marketing"), "spente: i team di oggi");
+  await apply((c) => rules.planOptions(c, { enabled: true, allowOther: false }));
+  assert.deepEqual((await summary()).unmatched.map((g) => g.label), ["Marketing"], "riaccese: da abbinare");
+  assert.deepEqual(await db.moveRespondentArea({ assessmentId: B, respondentId: finance, unit: "Sales" }), { ok: false, reason: "missing" }, "mai una persona di un'altra rilevazione");
+  const back = rules.planRespondentArea(await config(), rules.areaChoice(sales.id));
+  if (back.ok) assert.deepEqual(await db.moveRespondentArea({ assessmentId: A, respondentId: finance, unit: back.unit }), { ok: true }, "da «Da abbinare»: va");
+});
+
+test("renaming applies to every linked answer and invite, whatever the case (RF-7); an erased person never moves", opts, async () => {
+  const erased = await person("Sales", { submitted: false, status: "privacy_deleted" });
+  const sales = (await config()).list.find((a) => a.name === "Sales")!;
+  // La pagina aperta prima della rinomina manda `area:<id>`: dopo, la stessa voce porta all'area con il nome nuovo.
+  const opened = (await openMenu()).options.find((o) => o.label === "Sales")!;
+  assert.equal(opened.value, `area:${sales.id}`);
+  const written = await apply((c) => rules.planRename(c, sales.id, "Vendite"));
+  assert.deepEqual(await start(opened.value, true), { ok: true, unit: "Vendite" }, "dopo una rinomina, mai bloccata né da abbinare");
+  assert.equal(written.ok && written.moved, 7, "«Sales», «sales», «SALES » e l'invito spostato");
+  assert.equal((await units())[0][0], "Vendite");
+  assert.equal((await units())[0][1], 7);
+  const left = await q(`SELECT organization_unit FROM ai_readiness_respondents WHERE assessment_id = $1 AND lower(btrim(organization_unit)) = 'sales'`, [A]);
+  assert.deepEqual(left.map((r) => r.organization_unit), ["Sales"], "solo chi ha cancellato i suoi dati resta com'era");
+  assert.equal((await q(`SELECT organization_unit FROM ai_readiness_respondents WHERE id = $1`, [erased]))[0].organization_unit, "Sales");
+});
+
+test("deleting (CA-10): with answers, first the destination; to «Da abbinare» they keep their name; to an area they move; no answer is ever deleted", opts, async () => {
+  const before = await responsesInDb();
+  const c0 = await config();
+  const id = (name: string) => c0.list.find((a) => a.name === name)!.id;
+  assert.deepEqual(rules.planDelete(c0, await summary(), id("Vendite"), null), { ok: false, error: rules.AREA_ERRORS.destination, field: "destination" }, "7 risposte: prima dove");
+
+  // «Corporate Finance» (una risposta) va «Da abbinare»: la persona tiene il suo nome, l'area esce dalla lettura.
+  let s = await summary();
+  let written = await apply((c) => rules.planDelete(c, s, id("Corporate Finance"), rules.AREA_UNMATCHED));
+  assert.equal(written.ok && written.moved, 0);
+  assert.ok(!(await units()).some((u) => u[0] === "Corporate Finance"));
+  assert.deepEqual((await summary()).unmatched.map((g) => [g.label, g.responses]), [["Corporate Finance", 1]]);
+
+  // «Vendite» va in «Deal Flow»: le persone passano, il risultato si aggiorna da solo.
+  s = await summary();
+  written = await apply((c) => rules.planDelete(c, s, id("Vendite"), id("Deal Flow")));
+  assert.equal(written.ok && written.moved, 7);
+  assert.deepEqual((await units()).find((u) => u[0] === "Deal Flow"), ["Deal Flow", 7, true, true]);
+
+  // «Legal», senza persone: subito.
+  s = await summary();
+  await apply((c) => rules.planDelete(c, s, id("Legal"), null));
+  assert.deepEqual((await config()).list.map((a) => a.name), ["Operations & Administration", "Deal Flow", "Tecnica"]);
+  assert.equal(await responsesInDb(), before, "nessuna risposta si cancella");
+});
+
+test("two changes from the same reading: the second retries, never a lost list; the other keys written at the same time stay", opts, async () => {
+  const snapshot = (await db.readAreas(A))!;
+  const one = rules.planAdd(snapshot.config, "Acquisti");
+  const two = rules.planAdd(snapshot.config, "Qualità");
+  assert.ok(one.ok && two.ok);
+  if (!one.ok || !two.ok) return;
+  const [first, second] = await Promise.all([
+    db.writeAreas({ assessmentId: A, before: snapshot, after: one.after, move: null }),
+    db.writeAreas({ assessmentId: A, before: snapshot, after: two.after, move: null }),
+    air.mergeAssessmentScoringConfig(A, { expectedRespondents: 30 }),
+  ]);
+  assert.deepEqual([first.ok, second.ok].sort(), [false, true], "uno scrive, l'altro riprova");
+  const stored = (await air.getAssessmentBundleById(A))!.assessment.scoringConfig as Record<string, unknown>;
+  assert.equal(stored.expectedRespondents, 30);
+  assert.equal(rules.areasConfigOf(stored).list.length, 4);
+  // Riprovando dalla lettura nuova, passa.
+  await apply((c) => rules.planAdd(c, first.ok ? "Qualità" : "Acquisti"));
+  assert.deepEqual((await config()).list.map((a) => a.name).slice(-2).sort(), ["Acquisti", "Qualità"]);
+});
+
+test("copying (D4): only from another assessment of the same workspace; missing areas at the end, existing ones skipped", opts, async () => {
+  const sources = await db.listAreaSources(ids.ws, A);
+  assert.deepEqual(sources.map((x) => [x.id, x.name, x.areas.map((a) => a.name)]), [[B, "Rilevazione precedente", ["deal flow", "Legale", "Acquisti"]]], "mai la stessa, mai un altro workspace");
+  assert.ok(!sources.some((x) => x.id === C));
+  await apply((c) => rules.planCopy(c, sources[0].areas));
+  const names = (await config()).list.map((a) => a.name);
+  assert.equal(names.at(-1), "Legale", "solo quella che mancava, in fondo");
+  assert.deepEqual([...names].sort(), ["Acquisti", "Deal Flow", "Legale", "Operations & Administration", "Qualità", "Tecnica"], "«deal flow» e «Acquisti» c'erano già");
+});
+
+test("accented capitals move with their area: the database moves the spellings the app matched, never its own lower() (C collation)", opts, async () => {
+  // Nel cluster dei test la collazione è C: lower('QUALITÀ') = 'qualitÀ'. Il confronto si fa in JavaScript.
+  const qualita = (await config()).list.find((a) => a.name === "Qualità")!;
+  const typed = [await person("QUALITÀ"), await person("qualità"), await person("QUALITÀ  ", { submitted: false })];
+  assert.deepEqual((await summary()).areas.find((a) => a.id === qualita.id)?.people, 3, "la lettura le mette insieme");
+  let written = await apply((c) => rules.planRename(c, qualita.id, "Controllo qualità"));
+  assert.equal(written.ok && written.moved, 3, "rinomina: tutte e tre");
+  const units = async (ids: string[]) =>
+    (await q(`SELECT organization_unit FROM ai_readiness_respondents WHERE id = ANY($1::uuid[]) ORDER BY organization_unit`, [ids])).map((r) => r.organization_unit);
+  assert.deepEqual(await units(typed), ["Controllo qualità", "Controllo qualità", "Controllo qualità"]);
+  // Eliminare verso un'area: «CONTROLLO QUALITÀ» scritto a mano va con le altre.
+  typed.push(await person("CONTROLLO QUALITÀ"));
+  const s = await summary();
+  const acquisti = (await config()).list.find((a) => a.name === "Acquisti")!;
+  written = await apply((c) => rules.planDelete(c, s, qualita.id, acquisti.id));
+  assert.equal(written.ok && written.moved, 4, "eliminata verso «Acquisti»: tutte e quattro");
+  assert.deepEqual(await units(typed), ["Acquisti", "Acquisti", "Acquisti", "Acquisti"]);
+  // Abbinare un'area libera: «ÈLITE» ed «èlite» sono un gruppo solo, e passano insieme.
+  const free = [await person("ÈLITE"), await person("èlite")];
+  const groups = await summary();
+  assert.deepEqual(groups.unmatched.find((g) => g.key === "èlite")?.people, 2);
+  written = await apply((c) => rules.planResolve(c, groups, "èlite", rules.areaChoice(acquisti.id)));
+  assert.equal(written.ok && written.moved, 2, "abbinata: tutte e due");
+  assert.deepEqual(await units(free), ["Acquisti", "Acquisti"]);
+  assert.equal((await summary()).unmatched.find((g) => g.key === "èlite"), undefined);
+});
+
+test("(owner's rule) «Cambia area» after the answer: refused when it would reveal a score, allowed otherwise; nothing changes when refused", opts, async () => {
+  // Una rilevazione a parte, soglia 5, aree accese: Vendite 6 risposte (P, R e altre 4), Finanza 5, Logistica 3, Acquisti 3
+  // risposte e una bozza; Q in Vendite non ha ancora risposto.
+  const template = await air.ensureAiReadinessSystemTemplate();
+  const names = ["Vendite", "Finanza", "Logistica", "Acquisti"];
+  const config = { enabled: true, allowOther: false, list: names.map((name, i) => ({ id: `regola${i}${suffix}`, name })), transversal: [] };
+  const D = (await air.createAiReadinessAssessment({ organizationId: ids.org, workspaceId: ids.ws, templateId: template.id, name: "Rilevazione della regola", status: "open", aggregationThreshold: 5, scoringConfig: { areas: config } })).id;
+  const at = (unit: string | null, o: { submitted?: boolean; draft?: boolean } = {}) => person(unit, { ...o, assessment: D });
+  const P = await at("Vendite");
+  const R = await at("vendite");
+  for (let i = 0; i < 4; i++) await at("Vendite");
+  const Q = await at("Vendite", { submitted: false });
+  for (let i = 0; i < 5; i++) await at("Finanza");
+  for (let i = 0; i < 3; i++) await at("Logistica");
+  for (let i = 0; i < 3; i++) await at("Acquisti");
+  const draft = await at("Acquisti", { draft: true });
+  const unitOf = async (id: string) => (await q(`SELECT organization_unit FROM ai_readiness_respondents WHERE id = $1`, [id]))[0].organization_unit;
+  const allUnits = async () => (await q(`SELECT id, organization_unit FROM ai_readiness_respondents WHERE assessment_id = $1 ORDER BY id`, [D])).map((r) => `${r.id}:${r.organization_unit}`).join(",");
+  const move = (respondentId: string, unit: string | null) => db.moveRespondentArea({ assessmentId: D, respondentId, unit });
+
+  // Il caso della revisione: Vendite 6 → 5 e Finanza 5 → 6 mostrano il punteggio prima e dopo. Rifiutato, niente cambia.
+  const before = await allUnits();
+  assert.deepEqual(await move(P, "Finanza"), { ok: false, reason: "reveals" });
+  assert.equal(await allUnits(), before, "niente cambia");
+  assert.equal(rules.AREA_ERRORS.reveals, "Spostare questa persona ora renderebbe riconoscibile il suo punteggio: si può fare quando una delle due aree è sotto soglia.");
+  // In un'area sotto la soglia anche dopo (Logistica 3 → 4): va.
+  assert.deepEqual(await move(P, "Logistica"), { ok: true });
+  assert.equal(await unitOf(P), "Logistica");
+  // «Trasversale» (nessuna area) e «Da abbinare» (un testo fuori elenco) non mostrano mai un punteggio: va.
+  assert.deepEqual(await move(R, null), { ok: true });
+  const F = (await q(`SELECT r.id FROM ai_readiness_respondents r WHERE r.assessment_id = $1 AND r.organization_unit = 'Finanza' LIMIT 1`, [D]))[0].id as string;
+  assert.deepEqual(await move(F, "Ufficio senza area"), { ok: true });
+  // Prima della risposta: sempre.
+  assert.deepEqual(await move(Q, "Finanza"), { ok: true });
+
+  // Una risposta che arriva mentre si decide non passa: Logistica arriva a 6 (mostra), Acquisti ha 3 risposte e una bozza.
+  for (let i = 0; i < 2; i++) await at("Logistica");
+  const M = (await q(`SELECT r.id FROM ai_readiness_respondents r WHERE r.assessment_id = $1 AND r.organization_unit = 'Logistica' AND r.id <> $2 LIMIT 1`, [D, P]))[0].id as string;
+  const state = (await db.readMoveState(D))!;
+  assert.deepEqual(rules.respondentMoveCheck({ people: state.people, respondentId: M, toUnit: "Acquisti", config: state.config, threshold: state.threshold }), { ok: true }, "con 3 risposte, Acquisti dopo ne ha 4: andrebbe");
+  await q(`UPDATE ai_readiness_responses SET status = 'submitted', derived_scores = $2::jsonb, submitted_at = now() AT TIME ZONE 'UTC' WHERE respondent_id = $1`, [draft, scored]);
+  assert.equal(await db.writeRespondentMove({ assessmentId: D, respondentId: M, unit: "Acquisti", fingerprint: state.fingerprint }), false, "la scrittura ricontrolla: è cambiato");
+  assert.equal(await unitOf(M), "Logistica", "niente scritto");
+  assert.deepEqual(await move(M, "Acquisti"), { ok: false, reason: "reveals" }, "con le risposte di adesso, Acquisti dopo ne ha 5");
+  // Lo stesso con un'area cambiata nel frattempo (un'altra persona spostata dopo la lettura): la scrittura non passa.
+  const again = (await db.readMoveState(D))!;
+  await q(`UPDATE ai_readiness_respondents SET organization_unit = 'Finanza' WHERE id = $1`, [R]);
+  assert.equal(await db.writeRespondentMove({ assessmentId: D, respondentId: Q, unit: "Logistica", fingerprint: again.fingerprint }), false);
+  await q(`DELETE FROM ai_readiness_assessments WHERE id = $1`, [D]);
+});

@@ -26,6 +26,10 @@ export interface ResultsTabProps {
   /** «Invita un referente» (a chi gestisce): il pannello dell'invito in «Raccolta». */
   inviteHref: string | null;
   teams: ReadonlyArray<{ unit: string; responses: number; thresholdMet: boolean; score: number | null; weakest: string | null }>;
+  /** (Aree predefinite) Le aree dell'elenco: ognuna compare, anche senza risposte; sotto la soglia «sotto soglia». */
+  areaMode?: boolean;
+  /** (Aree predefinite) Le risposte fuori dalle aree («Trasversale», «Da abbinare»): solo i conteggi. */
+  outside?: string | null;
 }
 
 function ScoreRows({ title, rows }: { title: string; rows: ReadonlyArray<{ title: string; score: number }> }) {
@@ -109,7 +113,7 @@ export function ResultsTab(p: ResultsTabProps) {
                   <li key={team.unit} className="flex min-h-11 flex-col gap-0.5 px-4 py-2 text-sm sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
                     <span className="min-w-0 font-medium break-words">{team.unit}</span>
                     <span className="text-muted-foreground">
-                      {[R.teamAnswers(team.responses), score ?? R.teamBelow(p.threshold), team.thresholdMet && team.weakest ? R.teamWeakest(team.weakest) : null]
+                      {[R.teamAnswers(team.responses), score ?? (p.areaMode ? R.areaBelow(p.threshold) : R.teamBelow(p.threshold)), team.thresholdMet && team.weakest ? R.teamWeakest(team.weakest) : null]
                         .filter(Boolean)
                         .join(" · ")}
                     </span>
@@ -117,6 +121,11 @@ export function ResultsTab(p: ResultsTabProps) {
                 );
               })}
             </ul>
+            {p.outside ? (
+              <p className="mb-4 text-sm text-muted-foreground" data-testid="readiness-outside-areas">
+                {p.outside}
+              </p>
+            ) : null}
           </Fold>
         ) : null}
       </div>

@@ -1,4 +1,5 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { AI_READINESS_SYSTEM_TEMPLATE } from "./default-template.ts";
 import {
@@ -92,6 +93,34 @@ test("applyTemplateOverrides: rimuove, modifica e aggiunge domande", async () =>
   assert.equal(custom?.answerType, "scale");
   assert.equal(custom?.max, 5);
   assert.ok(!result.questions.some((q) => q.id === "custom-orfano"));
+});
+
+test("(RB-3) «obbligatoria» on an added free-text question sticks, as for scales; added free text starts optional", async () => {
+  const { applyTemplateOverrides, templateOverridesFromScoringConfig } = await import("./template-scope.ts");
+  const { validateSurveyPayload } = await import("./form-validation.ts");
+  const overrides = templateOverridesFromScoringConfig({
+    templateOverrides: {
+      removed: [],
+      edited: {},
+      added: [
+        { id: "custom-testo001", sectionId: "adoption-usage", label: "Che cosa ti servirebbe per usare di più l'AI?", answerType: "text", required: true },
+        { id: "custom-testo002", sectionId: "adoption-usage", label: "Un esempio dal tuo lavoro?", answerType: "text", required: false },
+        { id: "custom-testo003", sectionId: "adoption-usage", label: "Un altro esempio dal tuo lavoro?", answerType: "text" },
+        { id: "custom-scala001", sectionId: "adoption-usage", label: "Quanto usi l'AI ogni settimana?", answerType: "scale" },
+      ],
+    },
+  });
+  const result = applyTemplateOverrides(AI_READINESS_SYSTEM_TEMPLATE, overrides);
+  const required = (id: string) => result.questions.find((q) => q.id === id)?.required;
+  assert.deepEqual(["custom-testo001", "custom-testo002", "custom-testo003", "custom-scala001"].map(required), [true, false, false, true]);
+  // Chi risponde: una domanda libera obbligatoria vuota si scrive, non si seleziona.
+  const only = { ...result, questions: result.questions.filter((q) => q.id === "custom-testo001") };
+  const errors = validateSurveyPayload({ template: only, payload: { answers: {}, consents: { privacyAccepted: true } } as never, anonymousMode: true });
+  assert.deepEqual(errors, { "question__custom-testo001": "Scrivi una risposta." });
+  // E il modulo della domanda: aggiunta, nasce facoltativa se libera; modificata, salva il segno com'è.
+  const action = readFileSync(new URL("../actions/ai-readiness.ts", import.meta.url), "utf8");
+  assert.match(action, /required: answerType === "scale",/);
+  assert.match(action, /custom\.required = required;/);
 });
 
 test("overrides malformati non rompono il template", async () => {

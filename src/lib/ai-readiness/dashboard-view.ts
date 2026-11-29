@@ -23,6 +23,7 @@
  */
 import type { SemaforoColor } from "../uc/vocab.ts";
 import { READINESS_TEXT, formatScore } from "./dashboard-text.ts";
+import { AREA_TRANSVERSAL, areaChoice, placeArea, type ReadinessAreasConfig } from "./areas.ts";
 
 const T = READINESS_TEXT;
 
@@ -46,6 +47,7 @@ export const READINESS_ANCHORS = Object.freeze({
   threshold: "soglia",
   privacy: "privacy",
   exports: "file-scaricati",
+  areas: "aree-aziendali",
   byArea: "per-area",
   byTeam: "per-team",
 });
@@ -62,6 +64,7 @@ export const READINESS_ANCHOR_TAB: Readonly<Record<string, ReadinessTab>> = Obje
   [READINESS_ANCHORS.threshold]: "impostazioni",
   [READINESS_ANCHORS.privacy]: "impostazioni",
   [READINESS_ANCHORS.exports]: "impostazioni",
+  [READINESS_ANCHORS.areas]: "impostazioni",
   [READINESS_ANCHORS.byArea]: "risultati",
   [READINESS_ANCHORS.byTeam]: "risultati",
 });
@@ -345,19 +348,48 @@ export function trackLabel(track: string | null | undefined): string {
  * Una riga di «Persone»: il nome (o l'email; dal link per tutti, senza nome, «Dal link per tutti»), il percorso, l'area e
  * il ruolo quando c'è. Mai l'id pseudonimo.
  */
-export function personRowView(p: {
-  name: string | null;
-  surname: string | null;
-  email: string | null;
-  organizationUnit: string | null;
-  role?: string | null;
-  surveyTrack: string | null;
-  inviteStatus: string;
-}): { title: string; fact: string; status: { label: string; tone: SemaforoColor } } {
+export function personRowView(
+  p: {
+    name: string | null;
+    surname: string | null;
+    email: string | null;
+    organizationUnit: string | null;
+    role?: string | null;
+    surveyTrack: string | null;
+    inviteStatus: string;
+  },
+  areas?: ReadinessAreasConfig | null,
+): { title: string; fact: string; status: { label: string; tone: SemaforoColor }; area: { choice: string } } {
   const fullName = [p.name, p.surname].map((part) => part?.trim()).filter(Boolean).join(" ");
   const title = fullName || p.email?.trim() || T.collection.personFromLink;
-  const fact = [trackLabel(p.surveyTrack), p.organizationUnit?.trim() || T.collection.areaMissing, p.role?.trim() || null].filter(Boolean).join(" · ");
-  return { title, fact, status: inviteStatusView(p.inviteStatus) };
+  // (Aree predefinite) Accese: l'area dell'elenco, «Trasversale» o «da abbinare: …»; e la scelta di partenza di
+  // «Cambia area». Spente: il testo scritto, come prima.
+  const placed = placeArea(p.organizationUnit, areas);
+  const unit = !placed
+    ? p.organizationUnit?.trim() || T.collection.areaMissing
+    : placed.kind === "area"
+      ? placed.name
+      : placed.kind === "trasversale"
+        ? T.collection.transversal
+        : T.collection.unmatched(placed.label);
+  const choice = !placed ? (p.organizationUnit?.trim() ?? "") : placed.kind === "area" ? areaChoice(placed.id) : placed.kind === "trasversale" ? AREA_TRANSVERSAL : "";
+  const fact = [trackLabel(p.surveyTrack), unit, p.role?.trim() || null].filter(Boolean).join(" · ");
+  return { title, fact, status: inviteStatusView(p.inviteStatus), area: { choice } };
+}
+
+/**
+ * (Aree predefinite, RF-7) «Applica» su un'area da abbinare. Abbinarla a un'area dell'elenco riscrive il nome che le
+ * persone hanno scritto: prima la finestra dell'app, con il numero di persone, come per eliminare un'area verso un'altra.
+ * Farne un'area nuova o segnarla «Trasversale» non tocca quello che hanno scritto: nessuna domanda (null).
+ */
+export function areaMatchConfirmation(
+  group: { label: string; people: number },
+  resolution: string,
+  list: readonly { id: string; name: string }[],
+): { title: string; description: string; confirmLabel: string } | null {
+  const area = resolution.startsWith("area:") ? list.find((a) => areaChoice(a.id) === resolution) : undefined;
+  if (!area) return null;
+  return { title: T.areas.matchTitle(group.label, area.name), description: T.areas.matchBody(group.people, group.label, area.name), confirmLabel: T.areas.confirmMatch };
 }
 
 /** Il fatto grigio di uno use case proposto: la priorità indicata e la frequenza, quando ci sono. */
