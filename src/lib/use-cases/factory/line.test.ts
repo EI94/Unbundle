@@ -2,7 +2,25 @@
 // passo; i conteggi; la coda della fabbrica con i repository indietro con il modello.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AGENT_FACTORY_TEMPLATE_REPO, AGENT_FACTORY_TEMPLATE_VERSION, STATIONS, STATION_LABEL, benchFacts, compareVersions, evalsFact, evalsTodoText, factoryQueue, isTemplateRepo, lineCounts, nextStepOf, stationOf, type LineCase } from "./line.ts";
+import {
+  AGENT_FACTORY_TEMPLATE_REPO,
+  AGENT_FACTORY_TEMPLATE_VERSION,
+  STATIONS,
+  STATION_LABEL,
+  benchFacts,
+  compareVersions,
+  evalsFact,
+  evalsTodoText,
+  exerciseNextStep,
+  exerciseRowFact,
+  factoryQueue,
+  isTemplateRepo,
+  lineCounts,
+  nextStepOf,
+  stationOf,
+  type LineCase,
+  type LineExercise,
+} from "./line.ts";
 import { analyzeBench, type BenchResult } from "./benchmark.ts";
 
 const none = { total: 0, open: 0, inProgress: 0, inReview: 0, done: 0, cancelled: 0 };
@@ -116,4 +134,24 @@ test("(8.0c) il repository modello si riconosce con ogni maiuscola e con .git; u
   assert.equal(AGENT_FACTORY_TEMPLATE_REPO, "Voltaen/agent-factory-modello");
   for (const repo of ["Voltaen/agent-factory-modello", "voltaen/AGENT-FACTORY-MODELLO", "Voltaen/agent-factory-modello.git", " Voltaen/agent-factory-modello "]) assert.equal(isTemplateRepo(repo), true, repo);
   for (const repo of ["Voltaen/agent-factory-modello-2", "Voltaen/alfa-esploso", "Altri/agent-factory-modello"]) assert.equal(isTemplateRepo(repo), false, repo);
+});
+
+test("(8.3a) il rodaggio sta in «Esercizio», non più in «Collaudo»: l'agente lavora sul lavoro vero", () => {
+  assert.equal(stationOf(c({ dossierStatus: "stabilizzazione" })), "esercizio");
+  assert.equal(stationOf(c({ dossierStatus: "collaudo" })), "collaudo");
+  assert.equal(nextStepOf(c({ dossierStatus: "collaudo" })), "Prova con il cliente");
+});
+
+test("(8.3a) la riga e il prossimo passo di un caso con l'agente al lavoro (§4.2 «Testi: Agent Factory»)", () => {
+  const e = (over: Partial<LineExercise> = {}): LineExercise => ({ active: true, step: "2_approva_una_persona", stoppedNote: null, quality: 0.93, qualityKind: "senza_correzioni", alerts: 1, critical: false, readyStep: null, atTarget: false, ...over });
+  assert.equal(exerciseRowFact(e()), "gradino 2 · senza correzioni 93 % · 1 allarme");
+  assert.equal(exerciseRowFact(e({ alerts: 0, quality: null })), "gradino 2");
+  assert.equal(exerciseRowFact(e({ step: "3_da_solo_con_soglia", qualityKind: "da_solo", quality: 0.81, alerts: 2 })), "gradino 3 · fatte da solo 81 % · 2 allarmi");
+  assert.equal(exerciseRowFact(e({ active: false })), "fermo");
+  assert.equal(exerciseNextStep(e({ alerts: 0 })), "Al lavoro, gradino 2");
+  assert.equal(exerciseNextStep(e({ active: false, stoppedNote: "Prezzi vecchi" })), "Fermo: «Prezzi vecchi»");
+  assert.equal(exerciseNextStep(e({ active: false })), "Fermo");
+  assert.equal(exerciseNextStep(e({ critical: true, readyStep: "3_da_solo_con_soglia" })), "Un allarme critico: guardalo", "l'allarme critico prima del gradino pronto");
+  assert.equal(exerciseNextStep(e({ readyStep: "3_da_solo_con_soglia" })), "Pronto per il gradino 3");
+  assert.equal(exerciseNextStep(e({ atTarget: true })), "Al gradino obiettivo da 14 giorni: si può portare «In uso»");
 });
