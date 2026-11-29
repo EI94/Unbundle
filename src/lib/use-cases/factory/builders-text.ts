@@ -182,3 +182,185 @@ export function builderWhereText(where: BuilderWhere, codes: readonly string[]):
   const shown = codes.slice(0, 3).join(", ");
   return codes.length > 3 ? `${shown} e altri ${codes.length - 3}` : shown || "nessun caso";
 }
+
+// ─── (8.0d-2) «Solo questo use case»: l'invito, le righe, «Togli» ────
+// RILASCIO-8.0d-ESTERNI-FASE-2.md §2.9. Nella dashboard «use case»; i nomi solo nelle righe e nelle conferme, mai nei
+// messaggi dopo un'azione; testi senza genere («esce», «lavorava», «ha accettato»).
+
+/** I codici dei rifiuti dell'invito e di «Rimanda» (`CaseOnlyInviteFailure`, use-case-builder-invites.ts). */
+export type CaseOnlyInviteCode =
+  | "dati_non_validi"
+  | "non_disponibile"
+  | "di_lateral_space"
+  | "gia_nel_workspace"
+  | "segue_un_corso"
+  | "caso_non_aperto"
+  | "non_responsabile"
+  | "repo_condiviso"
+  | "spunta_mancante"
+  | "non_trovato"
+  | "gia_usato"
+  | "annullato"
+  | "invito_cambiato"
+  | "caso_assente"
+  | "condizioni_cambiate";
+
+export const CASE_ONLY_TEXT = Object.freeze({
+  /** Il collegamento sotto «Aggiungi», in «Chi costruisce». */
+  inviteLink: "Invita da fuori, per un solo use case",
+  /** Sopra il modulo dell'invito. */
+  inviteLead:
+    "Per chi lavora con noi da un'altra azienda o dall'IT del cliente. Vede solo questo use case: il progetto, i compiti e il pacchetto. Non vede il resto del workspace e non approva niente.",
+  email: "E-mail",
+  useCase: "Use case",
+  choose: "Scegli",
+  consent: "Il cliente è d'accordo che questa persona lavori a questo use case",
+  invite: "Invita",
+  noChoices: "Nessuno use case con la realizzazione aperta: l'invito si fa da un caso avviato.",
+  /** Dopo l'invito, con l'e-mail partita. */
+  sent: (email: string) => `Invito inviato a ${email}: vale 7 giorni.`,
+  /** Senza l'ok del cliente ai sub-responsabili l'e-mail non parte: il link si manda a mano. */
+  notSentNoOk: "Il cliente non ha ancora l'ok ai sub-responsabili: l'e-mail non parte. Manda tu questo link, vale 7 giorni.",
+  /** Senza la configurazione delle e-mail, o con un invio non riuscito: lo stesso, il link a mano. */
+  notSentOther: "L'e-mail non è partita: manda tu questo link, vale 7 giorni.",
+  copy: "Copia",
+  copied: "Copiato",
+  copyFailed: "Non riesco a copiare: seleziona il link e copialo a mano.",
+  linkLabel: "Il link dell'invito",
+  resend: "Rimanda",
+  cancel: "Annulla",
+  cancelled: "Invito annullato: il link non vale più.",
+  cancelledAlready: "L'invito era già annullato.",
+  /** Nell'elenco di «Persona» di «Aggiungi»: chi lavora già solo a qualche use case. */
+  candidatesGroup: "Solo questo use case",
+  /** Sotto «Persona», scelta una persona «Solo questo use case»: un caso in più, mai «tutti». */
+  addHint: "Lavora solo agli use case scelti: aggiungi un caso in più. Gli altri non li vede.",
+  addCases: "Gli use case in più",
+  alreadyHas: "ci lavora già",
+});
+
+/** Perché uno use case è spento nel modulo dell'invito (§2.9). */
+export function caseOnlyChoiceNote(block: { reason: "non_responsabile" } | { reason: "repo_condiviso"; repo: string }, code: string): string {
+  const which = code || "questo use case";
+  return block.reason === "non_responsabile" ? `di ${which} non sei responsabile` : `${which} sta in un repository con altri casi`;
+}
+
+/** Il messaggio di un rifiuto dell'invito, di «Rimanda» o di «Aggiungi» per «Solo questo use case» (§2.9 «Rifiuti»). */
+export function caseOnlyRefusalText(code: string, facts: { code?: string | null; repo?: string | null } = {}): string {
+  const which = facts.code || "questo use case";
+  switch (code) {
+    case "gia_nel_workspace":
+      return "È già nel workspace: si aggiunge da «Persona», come Sviluppatore esterno.";
+    case "di_lateral_space":
+      return "È un indirizzo di Lateral Space: si aggiunge al team di Lateral Space.";
+    case "segue_un_corso":
+      return "Questa persona segue un corso nel workspace: perché costruisca, serve un invito da collaboratore.";
+    case "non_responsabile":
+      return `Di ${which} non sei responsabile: lo invita chi ne è responsabile.`;
+    case "repo_condiviso":
+      return `${facts.repo || "Il repository"} ha anche altri casi: su GitHub li vedrebbe. Dai a ${which} un repository suo, poi invita.`;
+    case "non_disponibile":
+      return "Unbundle si sta aggiornando: riprova tra qualche minuto.";
+    case "spunta_mancante":
+      return `Serve l'ok del cliente: spunta «${CASE_ONLY_TEXT.consent}».`;
+    case "caso_non_aperto":
+      return `${which} non ha una realizzazione aperta: si invita da un caso avviato.`;
+    case "caso_assente":
+      return "Questo use case non c'è più: ricarica la pagina.";
+    case "gia_usato":
+      return "Questo invito è già stato usato: la persona è entrata.";
+    case "annullato":
+      return `Questo invito è stato annullato: creane uno nuovo con «${CASE_ONLY_TEXT.inviteLink}».`;
+    case "non_trovato":
+      return "Invito non trovato: ricarica la pagina.";
+    case "invito_cambiato":
+    case "condizioni_cambiate":
+      return "Qualcosa è appena cambiato: ricarica la pagina e riprova.";
+    default:
+      return "Scrivi l'e-mail, scegli lo use case e spunta l'ok del cliente.";
+  }
+}
+
+const SHORT_DAY_IT = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", day: "numeric", month: "short" });
+
+/** «il 3 dic», ma «l'1 dic», «l'8 dic», «l'11 dic». */
+function onShortDay(d: Date): string {
+  const day = SHORT_DAY_IT.format(d);
+  return /^(?:1|8|11)(?!\d)/.test(day) ? `l'${day}` : `il ${day}`;
+}
+
+/**
+ * La riga di un invito in «Chi costruisce» (§2.9): «{e-mail} · da fuori · solo {codice} · invito inviato, scade il …»,
+ * oppure «… · invito scaduto».
+ */
+export function caseOnlyInviteFacts(row: { code: string; expiresAt: Date; expired: boolean }): string[] {
+  return ["da fuori", `solo ${row.code || "uno use case"}`, row.expired ? "invito scaduto" : `invito inviato, scade ${onShortDay(row.expiresAt)}`];
+}
+
+/** Lo stato della riga di una persona «Solo questo use case» (`listBuilders`). */
+export type CaseOnlyRowState =
+  | { kind: "cli"; connected: boolean }
+  | { kind: "da_aggiungere"; code: string }
+  | { kind: "chiuso"; code: string }
+  | { kind: "senza_caso" };
+
+/**
+ * I fatti della riga di una persona «Solo questo use case» (§2.9): «da fuori · solo {codice} · CLI collegata», oppure
+ * «CLI da collegare», «da aggiungere al team di {codice}», «{codice} è chiuso»; senza use case (cancellato) «il suo use
+ * case non c'è più».
+ */
+export function caseOnlyBuilderFacts(i: { codes: readonly string[]; state: CaseOnlyRowState }): string[] {
+  const state =
+    i.state.kind === "cli"
+      ? i.state.connected
+        ? "CLI collegata"
+        : "CLI da collegare"
+      : i.state.kind === "da_aggiungere"
+        ? `da aggiungere al team di ${i.state.code}`
+        : i.state.kind === "chiuso"
+          ? `${i.state.code} è chiuso`
+          : "il suo use case non c'è più";
+  return ["da fuori", ...(i.codes.length ? [`solo ${joinCodes(i.codes)}`] : []), state];
+}
+
+/** «XX-0012», «XX-0012 e XX-0015», «XX-0012, XX-0015 e XX-0016». */
+function joinCodes(codes: readonly string[]): string {
+  if (codes.length <= 1) return codes[0] ?? "";
+  return `${codes.slice(0, -1).join(", ")} e ${codes[codes.length - 1]}`;
+}
+
+/**
+ * La conferma di «Togli» per una persona «Solo questo use case» (§2.9): esce anche dal workspace. Senza repository la
+ * frase di GitHub non c'è; con una chiave della CI viva sui suoi repository, la richiesta di ruotarla (8.2b).
+ */
+export function caseOnlyRemoveConfirm(i: { name: string; codes: readonly string[]; repos: readonly string[]; ciRepos?: readonly string[] }): { title: string; text: string } {
+  const where = i.codes.length ? `Esce dal workspace: lavorava solo a ${joinCodes(i.codes)}.` : "Esce dal workspace.";
+  const github = i.repos.length ? ` Su GitHub togli anche il suo accesso a ${reposText(i.repos)}.` : "";
+  return {
+    title: `Togliere ${i.name}?`,
+    text: `${where} I compiti che ha in corso tornano da prendere.${github}${ciRotateAfterRemoveText(i.ciRepos ?? [])}`,
+  };
+}
+
+/** Il messaggio dopo «Togli» di una persona «Solo questo use case»: fuori dal workspace, e GitHub a mano. */
+export function caseOnlyRemovedText(r: { repos: readonly string[]; skipped: readonly { code: string; reason: string }[] }): string {
+  const github = r.repos.length ? `GitHub (${reposText(r.repos)}) e la sua chiave dell'AI Gateway` : "la sua chiave dell'AI Gateway";
+  const stays = r.skipped.length ? ` In ${r.skipped.slice(0, 5).map((s) => s.code).join(", ")} la sua riga resta nella realizzazione, senza accesso: lì non sei responsabile.` : "";
+  return `Fuori dal workspace: non costruisce più. Ricorda ${github}.${stays}`;
+}
+
+/** Il messaggio dopo «Aggiungi» di un caso in più a una persona «Solo questo use case». */
+export function caseOnlyAddedText(r: { entered: readonly string[]; already: readonly string[]; skipped: readonly { code: string; reason: string }[]; repos: readonly string[] }): string {
+  const building = r.entered.length + r.already.length;
+  const where = building > 0 ? `Lavora a ${casesText(building)}.` : "Per ora non entra in nessuno dei casi scelti.";
+  const github = r.repos.length ? ` Su GitHub dagli la scrittura su ${reposText(r.repos)}.` : " I repository dei casi non ci sono ancora: quando li crei, dagli la scrittura.";
+  return `${where}${github}${skippedText(r.skipped)}`;
+}
+
+/**
+ * (8.0d-2, §2.9 «La persona») Nell'Agent Factory, appena accettato l'invito: «Fatto. Per cominciare collega Claude Code:
+ * nel terminale «unbundle login», poi scegli {cliente}.»
+ */
+export function caseOnlyWelcomeText(clientName: string): string {
+  return `Fatto. Per cominciare collega Claude Code: nel terminale «unbundle login», poi scegli ${clientName.replace(/\s+/g, " ").trim() || "questo workspace"}.`;
+}
