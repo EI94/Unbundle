@@ -88,6 +88,8 @@ export interface PanoramaLanesProps {
   dossierColumn?: DossierColumn | null;
   /** (Rilascio 5) Lo stato del referente per scheda (id in minuscolo), per tutti i ruoli: il chip delle card (D7: solo quando chiede un'azione). */
   referentStates?: Readonly<Record<string, ReferentStateKey>> | null;
+  /** (Rilascio 8.3a, §4.2) Gli use case con l'agente fermo (id in minuscolo), per tutti i ruoli: «Agente fermo» sulla card. */
+  stoppedAgents?: readonly string[] | null;
   basePath: string;
   query: HubQuery;
   filtersActive: boolean;
@@ -176,6 +178,7 @@ export function PanoramaLanes({
   dossierDown = false,
   dossierColumn = null,
   referentStates = null,
+  stoppedAgents = null,
   basePath,
   query,
   filtersActive,
@@ -198,6 +201,8 @@ export function PanoramaLanes({
   const byAgent = reviewers && grouping?.active === "agente";
   const href = (id: string) => panelHref(basePath, query, id);
   const stateOf = (id: string) => referentStates?.[id.toLowerCase()] ?? null;
+  const stopped = new Set(stoppedAgents ?? []);
+  const stoppedOf = (id: string) => stopped.has(id.toLowerCase());
   const column = reviewers && dossierColumn?.state === "pronta" ? dossierColumn : null;
   const inProgress = inProgressOrder(lanes.inProgress, column?.cards ?? []);
   const cardOf = (id: string): DossierCardView | undefined => column?.byUseCase.get(id.toLowerCase());
@@ -232,6 +237,7 @@ export function PanoramaLanes({
       dossierDown={dossierDown}
       bands={bands}
       referentState={stateOf(entry.item.id)}
+      agentStopped={stoppedOf(entry.item.id)}
     />
   );
   // A schermo solo le corsie con almeno uno use case (lo zero non si vede); «Più avanti» in una piega chiusa.
@@ -305,7 +311,7 @@ export function PanoramaLanes({
               const dossier = cardOf(item.id);
               return dossier ? (
                 <li key={item.id} data-slot="lane-card" data-id={item.id} data-lane="in_realizzazione" className="min-w-0">
-                  <DossierCard card={dossier} className="h-full gap-2 px-3 py-2.5 ring-input" />
+                  <DossierCard card={dossier} agentStopped={stoppedOf(item.id)} className="h-full gap-2 px-3 py-2.5 ring-input" />
                 </li>
               ) : (
                 <LaneCard
@@ -317,6 +323,7 @@ export function PanoramaLanes({
                   dossierDown={dossierDown}
                   bands={bands}
                   referentState={stateOf(item.id)}
+                  agentStopped={stoppedOf(item.id)}
                 />
               );
             })}
@@ -332,7 +339,7 @@ export function PanoramaLanes({
               total={lanes.done.length}
               className={ROW_GRID}
               cards={lanes.done.map((item) => (
-                <LaneCard key={item.id} item={item} place="realizzati" href={href(item.id)} agents={agents} bands={bands} referentState={stateOf(item.id)} />
+                <LaneCard key={item.id} item={item} place="realizzati" href={href(item.id)} agents={agents} bands={bands} referentState={stateOf(item.id)} agentStopped={stoppedOf(item.id)} />
               ))}
             />
           </Fold>

@@ -685,6 +685,19 @@ WHERE s.workspace_id = ${ws} AND s.use_case_id = ${uc}`),
   };
 }
 
+// ─── La card dello use case ──────────────────────────────────────────
+
+/**
+ * (§4.2 «Chi vede che cosa») Fra gli use case `useCaseIds` (quelli che chi guarda vede già), quelli con l'agente fermo: lo
+ * stato dice fermo e il dossier non è chiuso (sospeso sì: Unbundle l'ha fermato). Solo l'id: il resto non esce.
+ */
+export function stoppedAgentsSql(workspaceId: string, useCaseIds: readonly string[]): UcStatement {
+  const ws = cast(workspaceId, "uuid");
+  return toStatement(ucSql`SELECT s.use_case_id FROM use_case_agent_state s
+WHERE s.workspace_id = ${ws} AND s.use_case_id = ANY(${cast([...useCaseIds], "uuid[]")}) AND NOT s.active
+  AND EXISTS (SELECT 1 FROM uc_cases c WHERE c.workspace_id = s.workspace_id AND c.portfolio_use_case_id = s.use_case_id AND c.status <> 'chiuso')`);
+}
+
 // ─── Le impostazioni di agent.yaml ───────────────────────────────────
 
 /** Scrive le impostazioni di `agent.yaml` di main (dalla CI o da una persona): l'ultimo invio vale. */

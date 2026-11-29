@@ -5,6 +5,7 @@ import { agentToneOf, titleAgent, type AgentPalette, type AgentTone } from "@/li
 import type { CostBandInfo } from "@/lib/use-cases/cost-bands";
 import { formatMonthYear, perYearText, shownPerYear, type ValueParts } from "@/lib/use-cases/format";
 import type { ReferentStateKey } from "@/lib/use-cases/referent/use-case-state";
+import { EXERCISE_CARD_TEXT } from "@/lib/use-cases/esercizio/text";
 import { cardReferentState, laneBarWidth, laneValueView, type LaneKey } from "@/lib/use-cases/lanes";
 import { keepTogether } from "@/lib/use-cases/line-breaks";
 import { EXPIRED_TAG, isContributorItem, type AnyHubItem, type HubItem } from "@/lib/use-cases/views";
@@ -39,6 +40,8 @@ export interface LaneCardProps {
    * ha chiesto qualcosa».
    */
   referentState?: ReferentStateKey | null;
+  /** (Rilascio 8.3a, §4.2) L'agente del caso è fermo: «Agente fermo», per tutti i ruoli, solo mentre è fermo. */
+  agentStopped?: boolean;
 }
 
 /**
@@ -61,7 +64,7 @@ export interface LaneCardProps {
  * I contributori vedono tag, titolo e la pillola della fase («Approvato · T1 2027»), nient'altro: niente euro,
  * barre, costo né «Scaduto» (D4, D13).
  */
-export function LaneCard({ item, place, href, agents, expired = false, barScale = 0, dossierDown = false, bands, referentState = null }: LaneCardProps) {
+export function LaneCard({ item, place, href, agents, expired = false, barScale = 0, dossierDown = false, bands, referentState = null, agentStopped = false }: LaneCardProps) {
   const agent = titleAgent(item.title);
   const reviewer = isContributorItem(item) ? null : item;
   const tone = agent ? agentToneOf(agents, agent.agent) : null;
@@ -96,9 +99,20 @@ export function LaneCard({ item, place, href, agents, expired = false, barScale 
         <span className="row-start-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           {agent ? <AgentTag label={agent.label} tone={tone} decorative /> : <CodeLabel code={visibleCode(item)} />}
           {reviewer && expired ? <ExpiredTag /> : null}
+          {agentStopped ? <AgentStoppedTag /> : null}
         </span>
       </Link>
     </li>
+  );
+}
+
+/** (Rilascio 8.3a, §4.2) «Agente fermo» delle card della Panoramica, solo mentre è fermo: puntino rosso più parola, nient'altro. */
+export function AgentStoppedTag({ className }: { className?: string }) {
+  return (
+    <span data-slot="agent-stopped-tag" className={cn("inline-flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap", className)}>
+      <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", SEMAFORO_TONE.rosso.fill)} />
+      <span className="font-medium text-foreground">{EXERCISE_CARD_TEXT.stopped}</span>
+    </span>
   );
 }
 

@@ -289,6 +289,14 @@ export const EXERCISE_FACTORY_TEXT = Object.freeze({
     `${code} · Il giudice «${question}» è d'accordo con le persone ${agree} volte su ${total}: rivedi la rubrica.`,
 });
 
+/**
+ * La card dello use case (§4.2 «Chi vede che cosa»): a chi vede lo use case nel workspace solo «Agente fermo», mentre è
+ * fermo. Nient'altro: né il perché, né chi l'ha fermato, né i numeri.
+ */
+export const EXERCISE_CARD_TEXT = Object.freeze({
+  stopped: "Agente fermo",
+});
+
 /** La riga del brief di `unbundle context` per un caso con l'agente al lavoro (§4.2 «Modello 1.N e CLI»). */
 export function exerciseBriefLine(i: { active: boolean; step: Step; openAlerts: readonly AlertKind[] }): string {
   if (!i.active) return "In esercizio: fermo.";
