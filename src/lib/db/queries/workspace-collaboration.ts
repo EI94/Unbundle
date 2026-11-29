@@ -463,6 +463,23 @@ async function caseOnlyInviteCase(invitationId: string): Promise<{ ready: boolea
   return { ready: true, useCaseId: typeof useCaseId === "string" ? useCaseId : null };
 }
 
+/**
+ * (8.0d-2) Lo use case di un invito «Solo questo use case», per la pagina dell'invito (§2.9): codice e titolo, se è
+ * ancora del workspace dell'invito. `ready`: la sonda della 0043 (senza, la pagina dice «riprova tra qualche minuto»).
+ */
+export async function getCaseOnlyInvitePreview(invitationId: string): Promise<{ ready: boolean; useCase: { code: string; title: string } | null }> {
+  await ensureDbSchema();
+  const { rows: probe } = await db.execute(sql`SELECT ${sql.raw(CASE_ONLY_PROBE_SQL)} AS ok`);
+  if ((probe[0] as { ok?: unknown } | undefined)?.ok !== true) return { ready: false, useCase: null };
+  const { rows } = await db.execute(sql`
+    SELECT u.code, u.title FROM use_case_builder_invites bi
+    JOIN workspace_invitations i ON i.id = bi.invitation_id
+    JOIN use_cases u ON u.id = bi.use_case_id AND u.workspace_id = i.workspace_id
+    WHERE bi.invitation_id = ${invitationId}::uuid`);
+  const row = rows[0] as { code?: unknown; title?: unknown } | undefined;
+  return { ready: true, useCase: row ? { code: typeof row.code === "string" ? row.code : "", title: typeof row.title === "string" ? row.title : "" } : null };
+}
+
 export async function acceptWorkspaceInvitation(params: {
   token: string;
   userId: string;

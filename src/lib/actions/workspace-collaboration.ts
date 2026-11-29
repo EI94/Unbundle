@@ -499,10 +499,10 @@ const ACCEPT_MESSAGES: Record<AcceptInviteFailure, string> = {
   email_mismatch: "Questo invito è riservato a un'altra email: accedi con l'account giusto o chiedi un nuovo link.",
   email_unverified: "Per usare un invito riservato alla tua email devi prima confermarla.",
   // (8.0d) Gli inviti «Solo questo use case» (fuori dalla dashboard: «caso d'uso»).
-  learner_case_only: "Segui già un corso in questo workspace: per costruire serve un invito da collaboratore. Chiedilo a chi ti ha invitato.",
+  learner_case_only: "Segui già un corso in questo workspace: per costruire serve un invito da collaboratore. Chiedilo a chi ti ha mandato l'invito.",
   case_only_email: "Questo link di invito non è valido. Chiedi a chi ti ha invitato di crearne uno nuovo.",
   non_disponibile: "Unbundle si sta aggiornando: riprova tra qualche minuto.",
-  caso_assente: "Il caso d'uso di questo invito non c'è più. Chiedi a chi ti ha invitato.",
+  caso_assente: "Il caso d'uso di questo invito non c'è più. Chiedi a chi ti ha mandato l'invito.",
 };
 
 export async function acceptWorkspaceInvitationAction(

@@ -77,3 +77,27 @@ test("the pieces: accept and «Cambia account» at 48 px, the e-mail check witho
   assert.equal(verify.match(/className=\{PUBLIC_PRIMARY\}/g)?.length, 4, "uno per stato: «Cambia account», «Mandami il link» o «Ho confermato»");
   assert.doesNotMatch(verify, /"[A-ZÈ][a-zàèéìòù']+\s[^"\n]*"/, "nessuna frase scritta a mano");
 });
+
+test("(8.0d-2) «Solo questo caso d'uso»: «Costruisci il caso d'uso {codice} di {cliente}», che cosa vedrà, «Accetta»; le schede senza caso", () => {
+  const facts = { Codice: "XX-0012", Cliente: "Cliente Demo", Titolo: "Preventivi ai clienti" };
+  assert.equal(fillInvite(INVITE_TEXT.caseOnly.title, facts), "Costruisci il caso d'uso XX-0012 di Cliente Demo");
+  assert.equal(
+    fillInvite(INVITE_TEXT.caseOnly.body, facts),
+    "Lateral Space ti invita a costruire un caso d'uso di Cliente Demo: XX-0012 · Preventivi ai clienti. Vedrai solo questo caso d'uso: il progetto, i compiti e il pacchetto. Il progetto lo approva Lateral Space.",
+  );
+  assert.equal(INVITE_TEXT.caseOnly.accept, "Accetta");
+  assert.equal(fillInvite(INVITE_TEXT.caseOnly.validity, { Data: inviteDay(new Date("2026-12-01T10:00:00Z")) }), "Valido fino al 1 dicembre");
+  const page = code("src/app/invite/[token]/page.tsx");
+  // Il caso dell'invito si legge solo per un invito «Solo questo caso d'uso»; senza la 0043 o senza caso, la scheda unica.
+  assert.match(page, /const preview = isCaseOnly\(invitation\.role\) \? await getCaseOnlyInvitePreview\(invitation\.id\) : null;/);
+  assert.match(page, /if \(preview && !preview\.ready\) return <Unavailable reason="non_disponibile" \/>;/);
+  assert.match(page, /if \(preview && !preview\.useCase\) return <Unavailable reason="caso_assente" \/>;/);
+  assert.match(page, /<WorkspaceInviteAcceptForm token=\{token\} workspaceName=\{workspace\.name\} label=\{T\.caseOnly\.accept\} \/>/);
+  // Chi segue un corso legge che serve un invito da collaboratore, e non ha «Accetta» (lo rifiuterebbe l'accettazione).
+  assert.match(page, /const caseOnlyLearner = caseOnly !== null && isLearnerOnly\(access\?\.role\) && !wrongAccount;/);
+  assert.match(page, /\) : caseOnlyLearner \? null : \(/);
+  // Niente «Cosa potrai fare» per «Solo questo caso d'uso»: lo dice già il testo.
+  assert.match(page, /\{role && !caseOnly && \(/);
+  for (const reason of ["caso_assente", "non_disponibile"] as const) assert.ok(INVITE_TEXT.gone[reason].length > 0);
+});
+

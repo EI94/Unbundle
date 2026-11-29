@@ -219,8 +219,11 @@ export const CASE_ONLY_TEXT = Object.freeze({
   noChoices: "Nessuno use case con la realizzazione aperta: l'invito si fa da un caso avviato.",
   /** Dopo l'invito, con l'e-mail partita. */
   sent: (email: string) => `Invito inviato a ${email}: vale 7 giorni.`,
-  /** Senza l'ok del cliente ai sub-responsabili l'e-mail non parte: il link si manda a mano. */
-  notSentNoOk: "Il cliente non ha ancora l'ok ai sub-responsabili: l'e-mail non parte. Manda tu questo link, vale 7 giorni.",
+  /**
+   * Senza l'ok del cliente ai sub-responsabili l'e-mail non parte: il link si manda a mano. (Rilascio 10, §4.2) Nella
+   * dashboard i sub-responsabili sono «i fornitori», come in «Autorizza i fornitori».
+   */
+  notSentNoOk: "Il cliente non ha ancora dato l'ok sui fornitori: l'e-mail non parte. Manda tu questo link, vale 7 giorni.",
   /** Senza la configurazione delle e-mail, o con un invio non riuscito: lo stesso, il link a mano. */
   notSentOther: "L'e-mail non è partita: manda tu questo link, vale 7 giorni.",
   copy: "Copia",

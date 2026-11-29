@@ -17,7 +17,7 @@ const INITIAL_STATE: WorkspaceCollaborationActionState<{ reason: AcceptInviteFai
  * principale delle pagine pubbliche, pieno, a tutta larghezza e alto 48 px; l'errore in linea con i colori del tema
  * chiaro. I testi stanno in `src/lib/public/invite.ts`.
  */
-export function WorkspaceInviteAcceptForm({ token, workspaceName }: { token: string; workspaceName: string }) {
+export function WorkspaceInviteAcceptForm({ token, workspaceName, label }: { token: string; workspaceName: string; /** (8.0d-2) «Accetta» per «Solo questo caso d'uso». */ label?: string }) {
   const action = acceptWorkspaceInvitationAction.bind(null, token);
   const [state, formAction, pending] = useActionState(action, INITIAL_STATE);
 
@@ -29,7 +29,7 @@ export function WorkspaceInviteAcceptForm({ token, workspaceName }: { token: str
         </p>
       ) : null}
       <Button type="submit" className={PUBLIC_PRIMARY} disabled={pending}>
-        {pending ? INVITE_TEXT.accepting : fillInvite(INVITE_TEXT.accept, { Workspace: workspaceName })}
+        {pending ? INVITE_TEXT.accepting : (label ?? fillInvite(INVITE_TEXT.accept, { Workspace: workspaceName }))}
       </Button>
     </form>
   );

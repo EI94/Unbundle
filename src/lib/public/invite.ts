@@ -37,6 +37,22 @@ export const INVITE_TEXT = Object.freeze({
     expired: "Gli inviti valgono 7 giorni: chiedi a chi ti ha mandato l'invito un link nuovo.",
     revoked: "Chi ti ha mandato l'invito l'ha annullato: se ti serve, chiedi un link nuovo.",
     used: "Ogni invito vale per una persona. Se l'hai usato tu, trovi il workspace tra i tuoi.",
+    /** (8.0d-2) Lo use case di un invito «Solo questo caso d'uso» cancellato. */
+    caso_assente: "Il caso d'uso di questo invito non c'è più: chiedi a chi ti ha mandato l'invito.",
+    /** (8.0d-2) La 0043 non è ancora pronta: si chiude, non si apre. */
+    non_disponibile: "Unbundle si sta aggiornando: riprova tra qualche minuto.",
+  }),
+  /**
+   * (8.0d-2, RILASCIO-8.0d-ESTERNI-FASE-2.md §2.9 «La persona») L'invito «Solo questo caso d'uso», fuori dalla dashboard:
+   * «caso d'uso», il cliente e il codice nel titolo, che cosa vedrà, chi approva; il pulsante «Accetta».
+   */
+  caseOnly: Object.freeze({
+    title: "Costruisci il caso d'uso {Codice} di {Cliente}",
+    body: "Lateral Space ti invita a costruire un caso d'uso di {Cliente}: {Codice} · {Titolo}. Vedrai solo questo caso d'uso: il progetto, i compiti e il pacchetto. Il progetto lo approva Lateral Space.",
+    validity: "Valido fino al {Data}",
+    accept: "Accetta",
+    /** Chi segue un corso nel workspace: l'accettazione lo rifiuta (`learner_case_only`), e la pagina lo dice prima. */
+    learner: "Segui già un corso in questo workspace: per costruire serve un invito da collaboratore. Chiedilo a chi ti ha mandato l'invito.",
   }),
   workspaces: "Vai ai tuoi workspace",
   /** La conferma dell'email per un invito riservato (accesso con email e password). */
