@@ -221,10 +221,11 @@ export function FactoryScreen({ model, initialPanel, builders, ciRows }: Factory
   const more = rest.length - shown.length;
   const menu: ActionMenuItem[] = [
     ...(model.manager && builders ? [{ label: T.menu.builders, onSelect: () => open(FACTORY_PANELS.builders) }] : []),
-    ...(model.manager && (model.queue.length || model.judges.length) ? [{ label: T.menu.queue, onSelect: () => open(FACTORY_PANELS.queue) }] : []),
+    ...(model.manager && model.queue.length ? [{ label: T.menu.queue, onSelect: () => open(FACTORY_PANELS.queue) }] : []),
+    ...(model.manager && model.judges.length ? [{ label: T.menu.judges, onSelect: () => open(FACTORY_PANELS.judges) }] : []),
   ];
   const openCase = panel ? model.cases.find((c) => c.key === panel) ?? null : null;
-  const title = openCase ? openCase.fullTitle : panel === FACTORY_PANELS.builders ? T.builders.title : panel === FACTORY_PANELS.queue ? T.queue.title : panel === FACTORY_PANELS.todos ? T.todo.allTitle : "";
+  const title = openCase ? openCase.fullTitle : panel === FACTORY_PANELS.builders ? T.builders.title : panel === FACTORY_PANELS.queue ? T.queue.title : panel === FACTORY_PANELS.judges ? T.judges.title : panel === FACTORY_PANELS.todos ? T.todo.allTitle : "";
 
   return (
     <PageContainer>
@@ -370,48 +371,43 @@ export function FactoryScreen({ model, initialPanel, builders, ciRows }: Factory
           </RowList>
         ) : null}
         {panel === FACTORY_PANELS.builders && builders ? <BuildersPanelBody workspaceId={model.workspaceId} data={builders} /> : null}
-        {panel === FACTORY_PANELS.queue ? <QueuePanelBody queue={model.queue} judges={model.judges} /> : null}
+        {panel === FACTORY_PANELS.queue ? <QueuePanelBody queue={model.queue} /> : null}
+        {panel === FACTORY_PANELS.judges ? <JudgesPanelBody judges={model.judges} /> : null}
       </SideSheet>
     </PageContainer>
   );
 }
 
-/** «Repository e giudici» (solo il manager): i repository da aggiornare e (8.3a) i giudici da tarare, in due gruppi. */
-export function QueuePanelBody({ queue, judges }: { queue: FactoryScreenModel["queue"]; judges: FactoryScreenModel["judges"] }) {
+/** «Repository da aggiornare» (solo il manager): i repository con un modello più vecchio dell'ultimo. */
+export function QueuePanelBody({ queue }: { queue: FactoryScreenModel["queue"] }) {
   return (
-    <div className="space-y-6" data-slot="factory-queue">
-      {queue.length ? (
-        <section aria-labelledby="coda-repository" className="space-y-3">
-          <h3 id="coda-repository" className="text-sm font-semibold">
-            {T.queue.reposTitle}
-          </h3>
-          <p className="text-sm text-muted-foreground">{T.queue.lead}</p>
-          <ul className="divide-y rounded-lg border">
-            {queue.map((q) => (
-              <li key={`repo:${q.repo}`} className="space-y-0.5 px-3 py-2.5 text-sm">
-                <p className="font-medium break-words">{q.repo}</p>
-                <p className="text-muted-foreground">{q.text}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-      {judges.length ? (
-        <section aria-labelledby="coda-giudici" data-slot="factory-queue-judges" className="space-y-3">
-          <h3 id="coda-giudici" className="text-sm font-semibold">
-            {T.queue.judgesTitle}
-          </h3>
-          <p className="text-sm text-muted-foreground">{T.queue.judgesLead}</p>
-          <ul className="divide-y rounded-lg border">
-            {judges.map((j) => (
-              <li key={j.key} className="space-y-0.5 px-3 py-2.5 text-sm">
-                <p className="font-medium break-words tabular-nums">{j.code}</p>
-                <p className="text-muted-foreground break-words">{j.text}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+    <div className="space-y-3" data-slot="factory-queue">
+      <p className="text-sm text-muted-foreground">{T.queue.lead}</p>
+      <ul className="divide-y rounded-lg border">
+        {queue.map((q) => (
+          <li key={q.repo} className="space-y-0.5 px-3 py-2.5 text-sm">
+            <p className="font-medium break-words">{q.repo}</p>
+            <p className="text-muted-foreground">{q.text}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** (8.3a) «Giudici da tarare» (solo il manager), un pannello suo: una riga per giudice, la chiave è il caso e il giudice. */
+export function JudgesPanelBody({ judges }: { judges: FactoryScreenModel["judges"] }) {
+  return (
+    <div className="space-y-3" data-slot="factory-judges">
+      <p className="text-sm text-muted-foreground">{T.judges.lead}</p>
+      <ul className="divide-y rounded-lg border">
+        {judges.map((j) => (
+          <li key={j.key} className="space-y-0.5 px-3 py-2.5 text-sm">
+            <p className="font-medium break-words tabular-nums">{j.code}</p>
+            <p className="text-muted-foreground break-words">{j.text}</p>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

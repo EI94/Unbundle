@@ -45,7 +45,7 @@ await installAppModules({
   "@/lib/actions/workspace-collaboration": ["createWorkspaceInvitationAction"].map(stubAction).join("\n"),
 });
 await enableTsxImports();
-const { FactoryScreen, QueuePanelBody } = await import("./factory-screen.tsx");
+const { FactoryScreen, JudgesPanelBody } = await import("./factory-screen.tsx");
 const { BuildersPanelBody, AddBuilder, builderPersonGroups, inviteNewBuilder, NEW_PERSON } = await import("./builders-panel.tsx");
 const { sheetHistoryMove } = await import("../ui-10/side-sheet.tsx");
 
@@ -450,7 +450,7 @@ test("(8.0d) «Solo questo use case»: mai un link fuori dal perimetro (né «Il
   assert.ok(screen(model({ manager: false, over: { cases: [], families: [], todos: [] } })).includes(`href="/dashboard/${WS}/use-cases"`));
 });
 
-test("(8.3a, revisione) i giudici da tarare: un gruppo a parte dai repository, una riga per giudice; oltre i casi letti, «e altri N»", () => {
+test("(8.3a, revisione) i giudici da tarare: un pannello loro, a parte dai repository, una riga per giudice; oltre i casi letti, «e altri N»", () => {
   const judgeQueue = [
     { key: `giudice:${XX7.useCaseId}:fonte_prezzo`, code: "XX-0007", text: "Il giudice «Il prezzo ha la sua fonte?» è d'accordo con le persone 7 volte su 10: rivedi la rubrica." },
     { key: `giudice:${XX7.useCaseId}:tono`, code: "XX-0007", text: "Il giudice «Il tono è giusto?» è d'accordo con le persone 6 volte su 10: rivedi la rubrica." },
@@ -458,12 +458,14 @@ test("(8.3a, revisione) i giudici da tarare: un gruppo a parte dai repository, u
   const m = model({ over: { judgeQueue, exerciseMore: 4 } });
   assert.deepEqual(m.judges.map((j) => j.key), judgeQueue.map((j) => j.key), "una per giudice, chiavi uniche");
   assert.deepEqual(model({ manager: false, over: { judgeQueue } }).judges, [], "la coda solo al manager");
-  const queue = render(createElement(QueuePanelBody, { queue: m.queue, judges: m.judges }));
-  assert.ok(queue.indexOf("Repository da aggiornare") >= 0 && queue.indexOf("Repository da aggiornare") < queue.indexOf("Giudici da tarare"), "due gruppi, ognuno con il suo titolo");
-  assert.ok(queue.includes("Il giudice «Il tono è giusto?»"));
+  const judges = render(createElement(JudgesPanelBody, { judges: m.judges }));
+  assert.ok(judges.includes("Il giudice «Il tono è giusto?»") && judges.includes("chi costruisce il caso rivede la rubrica"));
+  assert.ok(!judges.includes("Repository"), "mai nel pannello dei repository");
   const html = screen(m);
-  // Solo giudici, nessun repository indietro: il pannello c'è lo stesso.
-  assert.ok(factoryPanelKeys(model({ over: { queue: [], judgeQueue } })).includes(FACTORY_PANELS.queue));
+  // Il pannello dei giudici è suo; quello dei repository solo con un repository indietro.
+  const keys = factoryPanelKeys(model({ over: { queue: [], judgeQueue } }));
+  assert.ok(keys.includes(FACTORY_PANELS.judges) && !keys.includes(FACTORY_PANELS.queue), keys.join(","));
+  assert.ok(!factoryPanelKeys(model({ manager: false, over: { judgeQueue } })).includes(FACTORY_PANELS.judges), "solo il manager");
   assert.ok(html.includes("L'esercizio si vede per i 30 casi più urgenti: e altri 4."));
   assert.ok(!screen(model()).includes("casi più urgenti"), "senza casi in più, niente riga");
 });

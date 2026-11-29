@@ -34,7 +34,7 @@ const T = FACTORY_TEXT;
 export const FACTORY_TODO_ROWS = 3;
 
 /** I pannelli della pagina che non sono un caso (`?apri=`). */
-export const FACTORY_PANELS = Object.freeze({ builders: "chi-costruisce", queue: "repository", todos: "da-fare" } as const);
+export const FACTORY_PANELS = Object.freeze({ builders: "chi-costruisce", queue: "repository", judges: "giudici", todos: "da-fare" } as const);
 
 /** Le stazioni nell'indirizzo (`?stazione=`), a parole. */
 export const STATION_PARAM: Readonly<Record<Station, string>> = Object.freeze({
@@ -473,7 +473,8 @@ export function factoryPanelKeys(model: Pick<FactoryScreenModel, "cases" | "mana
     ...model.cases.map((c) => c.key),
     ...(model.todos.length > FACTORY_TODO_ROWS + 1 ? [FACTORY_PANELS.todos] : []),
     ...(model.manager ? [FACTORY_PANELS.builders] : []),
-    ...(model.manager && (model.queue.length || model.judges?.length) ? [FACTORY_PANELS.queue] : []),
+    ...(model.manager && model.queue.length ? [FACTORY_PANELS.queue] : []),
+    ...(model.manager && model.judges?.length ? [FACTORY_PANELS.judges] : []),
   ];
 }
 

@@ -18,7 +18,8 @@ export const FACTORY_TEXT = Object.freeze({
   menu: Object.freeze({
     label: "Altre azioni dell'Agent Factory",
     builders: "Chi costruisce",
-    queue: "Repository e giudici",
+    queue: "Repository da aggiornare",
+    judges: "Giudici da tarare",
   }),
 
   /** «Da fare per te»: al massimo 3 righe sotto il pulsante pieno, poi «Altre N». */
@@ -160,13 +161,15 @@ export const FACTORY_TEXT = Object.freeze({
     noChoices: "Nessun caso da scegliere ancora.",
   }),
 
-  /** «Repository e giudici», il pannello dal «⋯» (solo il manager): i repository da aggiornare e (8.3a) i giudici da tarare. */
+  /** «Repository da aggiornare», il pannello dal «⋯» (solo il manager). */
   queue: Object.freeze({
-    title: "Repository e giudici",
-    reposTitle: "Repository da aggiornare",
+    title: "Repository da aggiornare",
     lead: "Hanno un modello più vecchio dell'ultimo. Chi ci lavora li prende: niente turni.",
-    judgesTitle: "Giudici da tarare",
-    judgesLead: "Sono d'accordo con le persone meno di 9 volte su 10: chi costruisce il caso rivede la rubrica.",
+  }),
+  /** (8.3a) «Giudici da tarare», un pannello suo dal «⋯» (solo il manager): una riga per giudice. */
+  judges: Object.freeze({
+    title: "Giudici da tarare",
+    lead: "Sono d'accordo con le persone meno di 9 volte su 10: chi costruisce il caso rivede la rubrica.",
   }),
   /** (8.3a) Oltre i casi con l'agente letti per la pagina: mai un taglio muto. */
   exerciseMore: (shown: number, more: number) => `L'esercizio si vede per i ${shown} casi più urgenti: e altri ${more}.`,
