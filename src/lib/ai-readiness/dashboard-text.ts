@@ -279,6 +279,11 @@ export const READINESS_TEXT = Object.freeze({
     resolveTransversal: "Trasversale (nessuna area)",
     resolveArea: (name: string) => `Abbina a ${name}`,
     resolve: "Applica",
+    /** Abbinare un'area libera a un'area riscrive il nome che le persone hanno scritto: prima si chiede. */
+    matchTitle: (label: string, area: string) => `Abbinare «${label}» a «${area}»?`,
+    matchBody: (people: number, label: string, area: string) =>
+      `${people === 1 ? "Una persona passa" : `${formatCount(people)} persone passano`} a «${area}»: il nome scritto a mano («${label}») non resta. Nessuna risposta si cancella.`,
+    confirmMatch: "Abbina",
     transversalCount: (responses: number) => `${answers(responses)} senza area: restano nei risultati generali.`,
     copyTitle: "Copia da un'altra rilevazione",
     copyLabel: "Rilevazione da cui copiare",

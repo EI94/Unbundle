@@ -508,6 +508,37 @@ test("(aree predefinite) the page payload: counts, groups to match and the copy 
   assert.ok((await payload("transformation_lead", "raccolta")).includes('"choice"'), "chi gestisce: la scelta di «Cambia area»");
 });
 
+test("(aree predefinite) «Applica» on a free area: matching it to an area asks first in the app dialog, with the number of people", async () => {
+  const { areaMatchConfirmation } = (await import(app("src/lib/ai-readiness/dashboard-view.ts"))) as typeof import("../../lib/ai-readiness/dashboard-view.ts");
+  const list = [{ id: "area00000", name: "Vendite" }, { id: "area00001", name: "Finanza" }];
+  const ask = areaMatchConfirmation({ label: "Amministrazione", people: 3 }, "area:area00000", list);
+  assert.deepEqual(ask, {
+    title: "Abbinare «Amministrazione» a «Vendite»?",
+    description: "3 persone passano a «Vendite»: il nome scritto a mano («Amministrazione») non resta. Nessuna risposta si cancella.",
+    confirmLabel: "Abbina",
+  });
+  assert.equal(areaMatchConfirmation({ label: "Amministrazione", people: 1 }, "area:area00001", list)?.description.startsWith("Una persona passa a «Finanza»"), true);
+  // Un'area nuova o «Trasversale» non riscrivono niente: nessuna domanda.
+  assert.equal(areaMatchConfirmation({ label: "Amministrazione", people: 3 }, "nuova", list), null);
+  assert.equal(areaMatchConfirmation({ label: "Amministrazione", people: 3 }, "trasversale", list), null);
+  // La finestra: la domanda, la frase con le persone, «Annulla» e il verbo rosso, come per eliminare un'area.
+  const { Dialog } = (await import(app("src/components/ui/dialog.tsx"))) as { Dialog: unknown };
+  const { ConfirmDialogBody } = (await import(app("src/components/ui/confirm-dialog.tsx"))) as { ConfirmDialogBody: unknown };
+  const react = (await import("react")) as unknown as { createElement: (type: unknown, props: unknown, ...children: unknown[]) => unknown };
+  const dialog = renderToStaticMarkup(react.createElement(Dialog, { open: true }, react.createElement(ConfirmDialogBody, { ...ask, destructive: true, onConfirm: () => undefined })));
+  const text = visibleText(dialog);
+  assert.ok(text.includes("Abbinare «Amministrazione» a «Vendite»?") && text.includes("3 persone passano a «Vendite»") && text.includes("Annulla"), text);
+  assert.match(dialog, /<button type="submit"[^>]*text-destructive[^>]*>Abbina<\/button>/);
+  // Il pannello: «Applica» con un'area dell'elenco apre la finestra, mai l'azione subito; la finestra è rossa.
+  const panel = readFileSync(new URL("./areas-panel.tsx", import.meta.url), "utf8");
+  assert.match(panel, /const ask = areaMatchConfirmation\(group, value, view\.list\);\s*if \(ask\) setMatching\(\{ key: group\.key, value, ask, error: null \}\);\s*else run\(/);
+  assert.match(panel, /title=\{matching\.ask\.title\}\s*description=\{matching\.ask\.description\}\s*confirmLabel=\{matching\.ask\.confirmLabel\}\s*destructive/);
+  // Chi gestisce riceve il numero di persone di ogni gruppo da abbinare.
+  setUp({ responses: 3, people: 6, areas: { enabled: true, list: NINE }, role: "transformation_lead" });
+  const json = await serverPayload(await page.default({ params: Promise.resolve({ workspaceId: WS }), searchParams: Promise.resolve({ assessment: AS, scheda: "impostazioni" }) }));
+  assert.match(json, /"key":"amministrazione","label":"Amministrazione","responses":1,"invites":1,"people":3/);
+});
+
 test("(aree predefinite, RF-8) creating: «Aree aziendali (facoltative)» folded, off unless ticked", async () => {
   const html = await render({}, { new: "1" });
   assert.ok(visibleText(html).includes("Aree aziendali (facoltative)"));

@@ -377,6 +377,21 @@ export function personRowView(
   return { title, fact, status: inviteStatusView(p.inviteStatus), area: { choice } };
 }
 
+/**
+ * (Aree predefinite, RF-7) «Applica» su un'area da abbinare. Abbinarla a un'area dell'elenco riscrive il nome che le
+ * persone hanno scritto: prima la finestra dell'app, con il numero di persone, come per eliminare un'area verso un'altra.
+ * Farne un'area nuova o segnarla «Trasversale» non tocca quello che hanno scritto: nessuna domanda (null).
+ */
+export function areaMatchConfirmation(
+  group: { label: string; people: number },
+  resolution: string,
+  list: readonly { id: string; name: string }[],
+): { title: string; description: string; confirmLabel: string } | null {
+  const area = resolution.startsWith("area:") ? list.find((a) => areaChoice(a.id) === resolution) : undefined;
+  if (!area) return null;
+  return { title: T.areas.matchTitle(group.label, area.name), description: T.areas.matchBody(group.people, group.label, area.name), confirmLabel: T.areas.confirmMatch };
+}
+
 /** Il fatto grigio di uno use case proposto: la priorità indicata e la frequenza, quando ci sono. */
 export function proposalFact(p: { riskLevel: string | null; frequency: string | null }): string | null {
   const parts = [p.riskLevel?.trim() ? T.collection.priority(p.riskLevel.trim()) : null, p.frequency?.trim() || null].filter(Boolean);

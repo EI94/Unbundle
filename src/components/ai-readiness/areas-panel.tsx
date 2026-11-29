@@ -13,7 +13,7 @@ import {
 import type { AiReadinessActionState } from "@/lib/actions/ai-readiness";
 import { AREA_TRANSVERSAL, AREA_UNMATCHED, areaChoice } from "@/lib/ai-readiness/areas";
 import { READINESS_TEXT } from "@/lib/ai-readiness/dashboard-text";
-import { READINESS_ANCHORS } from "@/lib/ai-readiness/dashboard-view";
+import { READINESS_ANCHORS, areaMatchConfirmation } from "@/lib/ai-readiness/dashboard-view";
 import { ActionMenu } from "@/components/uc/ui/action-menu";
 import { Fold } from "@/components/ui-10/fold";
 import { notifyDone } from "@/components/ui-10/toast";
@@ -35,7 +35,7 @@ export interface AreasPanelView {
   enabled: boolean;
   allowOther: boolean;
   list: ReadonlyArray<{ id: string; name: string; responses: number; invites: number; people: number }>;
-  unmatched: ReadonlyArray<{ key: string; label: string; responses: number; invites: number }>;
+  unmatched: ReadonlyArray<{ key: string; label: string; responses: number; invites: number; people: number }>;
   transversal: { responses: number; people: number };
   /** RF-6: l'avviso, non bloccante, sulle risposte attese per area. */
   warning: string | null;
@@ -50,7 +50,7 @@ type Area = AreasPanelView["list"][number];
  * «Consenti "Un'altra area"»; l'elenco, nell'ordine del menu, con risposte e inviti di ogni area e il «⋯» (su, giù,
  * rinomina, elimina); «Aggiungi aree» (una per riga, anche incollate); da acceso, «Da abbinare» e «Copia da un'altra
  * rilevazione» in pieghe chiuse. Eliminare chiede sempre nella finestra dell'app; un'area con persone collegate chiede
- * prima dove spostarle. Nessun pulsante pieno: il pieno della pagina resta il prossimo passo.
+ * prima dove spostarle. Abbinare un'area libera a un'area chiede anche lei, con il numero di persone. Nessun pulsante pieno: il pieno della pagina resta il prossimo passo.
  */
 export function AreasPanel({ workspaceId, assessmentId, view }: { workspaceId: string; assessmentId: string; view: AreasPanelView }) {
   const ids = { add: useId(), rename: useId(), destination: useId(), copy: useId(), use: useId(), other: useId() };
@@ -60,6 +60,8 @@ export function AreasPanel({ workspaceId, assessmentId, view }: { workspaceId: s
   const [renaming, setRenaming] = useState<{ area: Area; name: string; error: string | null } | null>(null);
   const [removing, setRemoving] = useState<{ area: Area; destination: string; error: string | null } | null>(null);
   const [resolutions, setResolutions] = useState<Record<string, string>>({});
+  // Abbinare a un'area riscrive il nome che le persone hanno scritto: prima la finestra, con quante persone.
+  const [matching, setMatching] = useState<{ key: string; value: string; ask: { title: string; description: string; confirmLabel: string }; error: string | null } | null>(null);
   const [copyFrom, setCopyFrom] = useState(view.sources[0]?.id ?? "");
 
   /** Un'azione: dopo, l'avviso breve o l'errore vicino a dove si agisce. */
@@ -187,7 +189,10 @@ export function AreasPanel({ workspaceId, assessmentId, view }: { workspaceId: s
                       className="flex flex-col gap-2 sm:flex-row sm:items-center"
                       onSubmit={(event) => {
                         event.preventDefault();
-                        if (value) run(() => resolveUnmatchedAreaAction(workspaceId, assessmentId, group.key, value));
+                        if (!value) return;
+                        const ask = areaMatchConfirmation(group, value, view.list);
+                        if (ask) setMatching({ key: group.key, value, ask, error: null });
+                        else run(() => resolveUnmatchedAreaAction(workspaceId, assessmentId, group.key, value));
                       }}
                     >
                       <label htmlFor={selectId} className="sr-only">
@@ -281,6 +286,34 @@ export function AreasPanel({ workspaceId, assessmentId, view }: { workspaceId: s
               </p>
             ) : null}
           </div>
+        </ConfirmDialog>
+      ) : null}
+
+      {matching ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !pending) setMatching(null);
+          }}
+          title={matching.ask.title}
+          description={matching.ask.description}
+          confirmLabel={matching.ask.confirmLabel}
+          destructive
+          pending={pending}
+          onConfirm={() => {
+            const target = matching;
+            run(
+              () => resolveUnmatchedAreaAction(workspaceId, assessmentId, target.key, target.value),
+              () => setMatching(null),
+              (message) => setMatching((current) => (current ? { ...current, error: message } : current)),
+            );
+          }}
+        >
+          {matching.error ? (
+            <p role="alert" className="text-xs text-destructive">
+              {matching.error}
+            </p>
+          ) : null}
         </ConfirmDialog>
       ) : null}
 

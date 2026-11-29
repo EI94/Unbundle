@@ -287,7 +287,7 @@ export default async function AiReadinessPage({
             enabled: areasConfig.enabled,
             allowOther: areasConfig.allowOther,
             list: summary.areas.map(({ id, name, responses, invites, people: linked }) => ({ id, name, responses, invites, people: linked })),
-            unmatched: summary.unmatched.map(({ key, label, responses, invites }) => ({ key, label, responses, invites })),
+            unmatched: summary.unmatched.map(({ key, label, responses, invites, people: linked }) => ({ key, label, responses, invites, people: linked })),
             transversal: { responses: summary.transversal.responses, people: summary.transversal.people },
             warning: activeAreas ? areaThresholdWarning({ expected, areas: activeAreas.length, threshold: assessment.aggregationThreshold }) : null,
             sources: sources.map((source) => ({ id: source.id, label: T.areas.copyOption(source.name, source.areas.length) })),
