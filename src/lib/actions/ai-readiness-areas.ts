@@ -68,7 +68,7 @@ async function apply(workspaceId: string, assessmentId: string, m: Extract<Manag
   if (!written.ok) {
     // (Decisione del titolare: si blocca quando rivela) Il controllo unico della scrittura: il motivo, e che cosa si può fare
     // invece, dove si è agito (l'interruttore, il nome, la destinazione, l'abbinamento).
-    const message = written.reason === "reveals" ? AREA_ERRORS.revealsChange(plan.op, written.people) : AREA_ERRORS.changed;
+    const message = written.reason === "reveals" ? AREA_ERRORS.revealsChange(plan.op, written.people, plan.after.enabled) : AREA_ERRORS.changed;
     const field = plan.op === "match" || plan.op === "new_from_unmatched" || plan.op === "transversal" ? "resolve" : plan.op.startsWith("delete") ? "destination" : plan.op === "rename" ? "name" : "areas";
     return fail(message, { [field]: message });
   }

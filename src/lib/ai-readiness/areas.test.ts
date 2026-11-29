@@ -428,8 +428,11 @@ test("(owner's rule: block when it reveals) «Cambia area» after the answer: re
   assert.equal(blockedMoveChoices(people, off, 5).size, 0, "spente si scrive: decide il server");
   assert.equal(AREA_ERRORS.reveals, "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Si può spostare chi non ha ancora risposto.");
   assert.equal(AREA_ERRORS.revealsChange("match", 3), "Ora non si può: il punteggio di un'area cambierebbe solo per queste 3 persone e si capirebbe il loro. Si può farne una nuova area o segnarla «Trasversale».");
-  assert.equal(AREA_ERRORS.revealsChange("options", 1), "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Si può fare prima che le persone rispondano.");
+  assert.equal(AREA_ERRORS.revealsChange("options", 1), "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
   assert.equal(AREA_ERRORS.revealsChange("delete_move", 2), "Ora non si può: il punteggio di un'area cambierebbe solo per queste 2 persone e si capirebbe il loro. Si può eliminarla verso «Da abbinare».");
+  assert.ok(AREA_ERRORS.revealsChange("options", 1, false).endsWith("Le aree predefinite restano accese per questa rilevazione."));
+  assert.ok(AREA_ERRORS.revealsChange("rename", 1, false).endsWith("L'area tiene il nome di adesso; quello nuovo si può usare dalla prossima rilevazione."));
+  assert.ok(AREA_ERRORS.revealsChange("rename", 1, true).endsWith("Si può scegliere un altro nome."));
 });
 
 test("(owner's rule) one check for every regrouping: the switch, renames and group moves compare any group seen before with any group seen after", () => {
@@ -455,6 +458,16 @@ test("(owner's rule) one check for every regrouping: the switch, renames and gro
   assert.deepEqual(check(typed, sales({ transversal: [] }), { ...renamedOn, list: [{ id: "area0000", name: "Commerciale" }] }, (p) => (p.unit === "Sales" ? "Commerciale" : p.unit)), { ok: true }, "un altro nome: nessuno entra");
   const marked = [...many("s", "Sales", 10), ...many("t", "Vendite", 2)];
   assert.deepEqual(check(marked, sales({ transversal: ["vendite"] }), { ...renamedOn, transversal: ["vendite"] }, (p) => (p.unit === "Sales" ? "Vendite" : p.unit)), { ok: false, people: 2 }, "anche un nome segnato «Trasversale»");
+  // L'unione: «Sales» 5 + «SALES» 5 + «sales» 1 prima, l'area «Sales» 11 dopo: sommando i due team si legge l'undicesima.
+  const union = [...many("s", "Sales", 5), ...many("x", "SALES", 5), ...many("l", "sales", 1)];
+  assert.deepEqual(check(union, sales({ enabled: false }), sales()), { ok: false, people: 1 });
+  assert.deepEqual(check(union, sales(), sales({ enabled: false })), { ok: false, people: 1 }, "spegnendo, nell'altro verso");
+  assert.deepEqual(check([...many("s", "Sales", 5), ...many("x", "SALES", 5), ...many("l", "sales", 5)], sales({ enabled: false }), sales()), { ok: true }, "con «sales» alla soglia: va");
+  // Un team grande diviso in due aree che si vedono, senza nessuno fuori: va; con una persona fuori, no.
+  const two = cfg(["Reparto A", "Reparto B"]);
+  const split = (n: number) => (p: { id: string; unit: string | null }) => (Number(p.id.slice(1)) < 5 ? "Reparto A" : Number(p.id.slice(1)) < 10 ? "Reparto B" : n ? null : p.unit);
+  assert.deepEqual(check(many("r", "Reparto", 10), cfg(["Reparto A", "Reparto B"], { enabled: false }), two, split(0)), { ok: true });
+  assert.deepEqual(check(many("r", "Reparto", 11), cfg(["Reparto A", "Reparto B"], { enabled: false }), two, split(1)), { ok: false, people: 1 }, "il team 11, le aree 5 + 5: l'undicesima");
   // Il §7: accendere quando i gruppi sono sotto la soglia va.
   assert.deepEqual(check([...many("s", "Sales", 3), ...many("x", "SALES", 1), ...many("r", "Referenti interni", 1)], sales({ enabled: false }), sales()), { ok: true });
   // Due gruppi diversi che differiscono per almeno la soglia: va (5 entrano in un'area di 10 con un altro nome).

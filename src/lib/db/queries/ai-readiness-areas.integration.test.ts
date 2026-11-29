@@ -470,6 +470,6 @@ test("(owner's rule) one check in the one write: the switch, renames with the ar
   const live = await make(false, [["Sales", 3], ["SALES", 1], ["Referenti interni", 1]]);
   made.push(live);
   assert.ok((await write(live, (cfg) => rules.planOptions(cfg, { enabled: true, allowOther: false }))).ok);
-  assert.equal(rules.AREA_ERRORS.revealsChange("options", 1), "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Si può fare prima che le persone rispondano.");
+  assert.equal(rules.AREA_ERRORS.revealsChange("options", 1), "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
   await q(`DELETE FROM ai_readiness_assessments WHERE id = ANY($1::uuid[])`, [made]);
 });

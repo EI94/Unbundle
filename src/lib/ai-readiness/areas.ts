@@ -187,13 +187,19 @@ export const AREA_ERRORS = Object.freeze({
    * Lo stesso per i cambi dell'elenco (accendere o spegnere, rinominare, abbinare, eliminare verso un'altra area): quante
    * persone, e che cosa si può fare invece.
    */
-  revealsChange: (op: string, people: number) =>
+  revealsChange: (op: string, people: number, enabled = true) =>
     `Ora non si può: il punteggio di un'area cambierebbe solo per ${people === 1 ? "questa persona" : `queste ${people.toLocaleString("it-IT")} persone`} e si capirebbe ${people === 1 ? "il suo" : "il loro"}. ${
       op === "match" || op === "new_from_unmatched"
         ? "Si può farne una nuova area o segnarla «Trasversale»."
         : op === "delete_move"
           ? "Si può eliminarla verso «Da abbinare»."
-          : "Si può fare prima che le persone rispondano."
+          : op === "rename"
+            ? enabled
+              ? "Si può scegliere un altro nome."
+              : "L'area tiene il nome di adesso; quello nuovo si può usare dalla prossima rilevazione."
+            : op === "options" && !enabled
+              ? "Le aree predefinite restano accese per questa rilevazione."
+              : "Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione»."
     }`,
   retry: "Le risposte sono cambiate nel frattempo: riprova.",
 });
@@ -555,6 +561,20 @@ export function regroupingReveals(i: {
       if (delta >= 1 && delta <= k - 1) smallest = Math.min(smallest, delta);
     }
   }
+  // L'unione: un gruppo G che si vede da una parte e i gruppi che si vedono dall'altra e stanno tutti dentro G (U). Chi
+  // guarda può sommarli: G meno U è il punteggio di chi resta fuori. «Sales» 5 + «SALES» 5 prima, l'area «Sales» 11 dopo:
+  // l'undicesima persona. Nei due versi; i gruppi di una parte sono disgiunti, quindi |U| è la somma delle loro misure.
+  const inside = (outer: Map<string, number>, inner: Map<string, number>, both: (g: string, h: string) => number) => {
+    for (const [g, sizeG] of outer) {
+      if (sizeG < k) continue;
+      let union = 0;
+      for (const [h, sizeH] of inner) if (sizeH >= k && both(g, h) === sizeH) union += sizeH;
+      const left = sizeG - union;
+      if (union > 0 && left >= 1 && left <= k - 1) smallest = Math.min(smallest, left);
+    }
+  };
+  inside(sizeAfter, sizeBefore, (after, before) => shared.get(before)?.get(after) ?? 0);
+  inside(sizeBefore, sizeAfter, (before, after) => shared.get(before)?.get(after) ?? 0);
   return smallest === Infinity ? { ok: true } : { ok: false, people: smallest };
 }
 
