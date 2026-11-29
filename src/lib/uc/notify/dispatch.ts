@@ -110,6 +110,10 @@ export const EMAIL_TEMPLATES = [
   "chiave_ci_creata",
   "chiave_ci_scade",
   "chiave_ci_bloccata",
+  // (8.0d-2) L'invito «Solo questo use case» accettato: interna, senza caso, a chi ha invitato (Lateral Space, riletto
+  // all'invio), con i repository del caso a cui dare la scrittura su GitHub. L'invito stesso (`invito_caso`) non passa mai
+  // dalla coda: parte subito, con il link in memoria.
+  "invito_accettato",
 ] as const;
 export type EmailTemplateKey = (typeof EMAIL_TEMPLATES)[number];
 
@@ -450,6 +454,11 @@ export interface DeliveryFacts {
    * la chiave non c'è più.
    */
   ciKey?: { repo: string; createdAt: Date; expiresAt: Date; revokedAt: Date | null; recipientManages: boolean; superseded: boolean } | null;
+  /**
+   * (8.0d-2) `invito_accettato`: chi ha accettato (il nome), il caso, i repository e se la sua concessione per il caso c'è
+   * ancora, letti all'invio. Null: il caso o la persona non ci sono più.
+   */
+  caseOnlyAccepted?: { name: string; code: string; title: string; repos: readonly string[]; granted: boolean } | null;
 }
 
 export type AfterSent = { kind: "promemoria"; reminder: 1 | 2; nextReminderAt: Date | null } | { kind: "segnalazione" } | null;
@@ -514,6 +523,7 @@ export function planDelivery(n: ClaimedNotification, f: DeliveryFacts, o: { orig
   if (tpl === "riepilogo_settimanale") return planWeekly(n, f, recipient, to, o);
   if (tpl === "cli_collegata") return planCliConnected(n, f, recipient, to, o);
   if (tpl === "team_aggiunto" || tpl === "team_tolto") return planTeamChange(tpl, n, f, recipient, to, o);
+  if (tpl === "invito_accettato") return planCaseOnlyAccepted(n, f, recipient, to, o);
   // (8.2b) Le e-mail della chiave della CI le decide `planCiKeyDelivery`, con il loro modello: qui non partono mai.
   if (isCiKeyEmailTemplate(tpl)) return cancel("modello_della_chiave_ci");
 
@@ -798,6 +808,33 @@ function planTeamChange(
   if (n.payload.tutti !== true && cases === null) return cancel("concessione_assente");
   const link = `${o.origin}/dashboard/${n.workspaceId.toLowerCase()}/agent-factory`;
   return { action: "send", to, link: null, build: () => ({ template: "team_aggiunto", clientName: f.clientName, cases, link }), after: null };
+}
+
+/**
+ * (8.0d-2) «{nome} ha accettato l'invito»: interna, senza caso, a chi ha invitato. Solo a una persona di Lateral Space
+ * (l'e-mail verificata di un dominio di Lateral Space, riletta all'invio); parte solo se chi ha accettato ha ancora la
+ * concessione per quel caso (tolta nel frattempo: niente da fare su GitHub). Nessun ok ai sub-responsabili: va a
+ * Lateral Space, come le altre e-mail interne dell'Agent Factory. Il link porta all'Agent Factory.
+ */
+function planCaseOnlyAccepted(
+  n: ClaimedNotification,
+  f: DeliveryFacts,
+  recipient: NonNullable<DeliveryFacts["recipient"]>,
+  to: string,
+  o: { origin: string },
+): DeliveryPlan {
+  if (recipient.kind !== "user" || !recipient.lateralSpace) return cancel("destinatario_non_lateral_space");
+  const facts = f.caseOnlyAccepted;
+  if (!facts) return cancel("caso_assente");
+  if (!facts.granted) return cancel("concessione_tolta");
+  const link = `${o.origin}/dashboard/${n.workspaceId.toLowerCase()}/agent-factory`;
+  return {
+    action: "send",
+    to,
+    link: null,
+    build: () => ({ template: "invito_accettato", clientName: f.clientName, name: facts.name, code: facts.code, caseTitle: facts.title, repos: facts.repos, link }),
+    after: null,
+  };
 }
 
 function planWeekly(

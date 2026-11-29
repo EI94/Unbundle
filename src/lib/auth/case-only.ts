@@ -59,6 +59,12 @@ export function workspaceDoor(role: string | null | undefined, opts: WorkspaceDo
   return "chiusa";
 }
 
+/**
+ * (8.0d-2) Il parametro dell'Agent Factory dopo l'accettazione di un invito «Solo questo use case»: la pagina dice «Fatto.
+ * Per cominciare collega Claude Code…». Un parametro di ricerca: il perimetro confronta solo il percorso.
+ */
+export const CASE_ONLY_ACCEPTED_PARAM = "invito";
+
 /** Radice consentita a «Solo questo use case» dentro un workspace: l'Agent Factory. */
 export function caseOnlyHomePath(workspaceId: string): string {
   return `/dashboard/${workspaceId}/agent-factory`;
