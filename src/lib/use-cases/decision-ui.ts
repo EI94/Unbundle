@@ -374,9 +374,6 @@ export function showMarkInProgress(
 
 // ─── Decisione attuale (§6.4) ────────────────────────────────────────
 
-/** Il titolo del capitolo «Decisione» (§6.4). La fase sta una volta sola, nella pillola della testata. */
-export const DECISION_SECTION_TITLE = "Decisione";
-
 /** «in attesa da oggi», «in attesa da 1 giorno», «in attesa da 6 giorni» (D8: nessuna soglia). */
 export function waitingText(since: string, today: string): string {
   const days = parseIsoDate(since) && parseIsoDate(today) ? waitingDays(since, today) : 0;

@@ -1211,17 +1211,6 @@ WHERE r.case_id = ${cast(uuid(i.caseId, "caso"), "uuid")} AND c.workspace_id = $
 ORDER BY r.created_at DESC, r.id`);
 }
 
-/** Voci di una richiesta, con stato della voce e della riga. Mai valori o bozze. */
-export function requestItemsListSql(i: { workspaceId: string; caseId: string; requestId: string }): UcStatement {
-  return toStatement(ucSql`SELECT ri.item_id, ri.state, i.key, i.title, i.status, i.request_module_key, i.priority
-FROM uc_request_items ri
-JOIN uc_items i ON i.id = ri.item_id AND i.case_id = ri.case_id
-JOIN uc_cases c ON c.id = ri.case_id
-WHERE ri.request_id = ${cast(uuid(i.requestId, "richiesta"), "uuid")} AND ri.case_id = ${cast(uuid(i.caseId, "caso"), "uuid")}
-  AND c.workspace_id = ${cast(uuid(i.workspaceId, "workspace"), "uuid")} AND i.deleted_at IS NULL
-ORDER BY i.sort_order, i.key`);
-}
-
 /**
  * Moduli di richiesta e ruoli del template del caso, con le etichette dei ruoli
  * del caso, senza portare fuori tutta la definizione: le parti del template si

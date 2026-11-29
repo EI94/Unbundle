@@ -72,15 +72,6 @@ export const PUBLIC_ROUTES = [
   { path: "/legal/support", changeFrequency: "yearly" as const, priority: 0.4 },
 ] as const;
 
-/** Pagine NON da indicizzare (login, dashboard, install, api) */
-export const PRIVATE_PATHS = [
-  "/dashboard",
-  "/login",
-  "/register",
-  "/install",
-  "/api",
-] as const;
-
 /** URL assoluto da una path */
 export function absoluteUrl(path: string): string {
   if (path.startsWith("http")) return path;

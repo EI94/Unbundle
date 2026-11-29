@@ -72,8 +72,6 @@ export const HEALTH_BLOCKER_KEY = "sanitario";
 /** Classi di rango ≥ `personale` (dalla più restrittiva). */
 export const A8_PRIVACY_CLASSES: readonly PrivacyClass[] = PRIVACY_CLASSES.slice(0, PRIVACY_CLASSES.indexOf("personale") + 1);
 
-export const EMPTY_SCOPE: BlockerScope = Object.freeze({ privacyClasses: [], availability: [], perimeters: [], realData: false }) as BlockerScope;
-
 /**
  * Scope minimo dei blocchi noti [D9]: vale anche se il template lo dichiara più
  * stretto. `fuori_foundation`, `decisione_board` e `accesso_sistema` vengono

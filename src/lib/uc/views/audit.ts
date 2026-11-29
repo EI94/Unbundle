@@ -24,8 +24,6 @@ import { formatCountIt, formatDayIt } from "./format.ts";
 import { ROLE_LABEL, blockerLabel } from "./labels.ts";
 import { statusView, type Audience } from "./status-groups.ts";
 
-/** Righe per pagina del vecchio Registro (lo legge ancora `loadAuditPage` di `uc-shell.ts`). */
-export const AUDIT_PAGE_SIZE = 100;
 /** Eventi per pagina di Attività (DESIGN §3.12). */
 export const ACTIVITY_PAGE_SIZE = 50;
 /** Soglia minima degli aggregati sui referenti (PIANO §3.3, `suppressSmallSplit`). */

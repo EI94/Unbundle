@@ -8,8 +8,8 @@
  *
  * Modulo puro: importa solo il vocabolario e le scritte. Lo usano il server, il browser e i test con Node.
  */
-import { BOARD_TEXT, LANE_LABEL, STEP_STATUS_LABEL, formatHours, frequencyLabel, noteMark } from "./text.ts";
-import { STEP_LANES, STREAMS, type Friction, type Lane, type NoteStatus, type Origin, type StepLane, type StepStatus, type Stream, type UnitStatus, type WorkType } from "./vocab.ts";
+import { BOARD_TEXT, LANE_LABEL, formatHours, frequencyLabel, noteMark } from "./text.ts";
+import { STREAMS, type Friction, type Lane, type NoteStatus, type Origin, type StepLane, type StepStatus, type Stream, type UnitStatus, type WorkType } from "./vocab.ts";
 
 export interface BoardNote {
   id: string;
@@ -402,11 +402,3 @@ export function caseLinksOf(board: MappingBoard): { links: BoardUseCaseLink[]; b
 export function shownUnitStatus(stored: UnitStatus, steps: number): UnitStatus {
   return stored === "not_started" && steps > 0 ? "in_progress" : stored;
 }
-
-/** Le corsie di un passo che hanno note, nell'ordine del drawer. */
-export function filledLanes(step: Pick<BoardStep, "notes">): StepLane[] {
-  return STEP_LANES.filter((lane) => step.notes[lane].length > 0);
-}
-
-/** La scritta dello stato di un passo, com'è sulla card («da validare»). */
-export const stepStatusLabel = (status: StepStatus): string => STEP_STATUS_LABEL[status];

@@ -98,11 +98,6 @@ export function parseCaseViewContext(row: Row | undefined): CaseViewContext | nu
   };
 }
 
-export function roleLabel(ctx: Pick<CaseViewContext, "roleLabels">, key: string | null | undefined): string | null {
-  if (!key) return null;
-  return ctx.roleLabels[key] ?? key;
-}
-
 // ── Referenti ─────────────────────────────────────────────────────────
 
 export interface ContactOption {

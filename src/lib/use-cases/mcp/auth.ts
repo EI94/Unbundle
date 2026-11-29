@@ -28,8 +28,6 @@ export const TEAM_MCP_READ_SCOPE = "use_cases:read";
 export const TEAM_MCP_WRITE_SCOPE = "use_cases:write";
 /** Gli scope di un token che non è in sola lettura. */
 export const TEAM_MCP_SCOPES: readonly string[] = Object.freeze([TEAM_MCP_READ_SCOPE, TEAM_MCP_WRITE_SCOPE]);
-/** Durata di un token personale del team (DESIGN §1.2 punto 8). */
-export const TEAM_MCP_TOKEN_TTL_DAYS = 90;
 
 /** Interruttore della rotta: spenta (404) se non vale `true`. */
 export const TEAM_MCP_ENABLED_ENV = "MCP_TEAM_ENABLED";

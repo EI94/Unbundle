@@ -48,9 +48,6 @@ export function getAppUcExecutor(): Promise<UcExecutor> {
   return appExecutor;
 }
 
-/** Prefisso delle eccezioni uc (`uc_require` e trigger). */
-export const UC_ERROR_PREFIX = "uc:";
-
 /** Messaggi in italiano semplice per i codici noti. */
 export const UC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   conflitto: "Qualcuno ha appena modificato questi dati. Aggiorna la pagina e riprova.",

@@ -102,11 +102,6 @@ export function toStatement(f: SqlFragment): UcStatement {
   return Object.freeze({ text, params: Object.freeze(params) });
 }
 
-/** Comodità: più frammenti → più istruzioni, nell'ordine. */
-export function toStatements(fragments: readonly SqlFragment[]): UcStatement[] {
-  return fragments.map(toStatement);
-}
-
 /**
  * Compare-and-swap in un batch a più istruzioni (PIANO §1.1): l'UPDATE deve
  * toccare esattamente `expected` righe, altrimenti `uc_require` annulla tutto il

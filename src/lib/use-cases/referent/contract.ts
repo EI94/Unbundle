@@ -12,7 +12,6 @@ export type { ReferentRequestStatus } from "../../db/use-case-hub-referents-ddl.
 // ── Percorsi ─────────────────────────────────────────────────────────
 
 export const REFERENT_TOKEN_PREFIX = "ucq_";
-export const referentPagePath = (token: string) => `/rispondi/${token}`;
 export const referentApiBase = (token: string) => `/api/rispondi/${encodeURIComponent(token)}`;
 export const REFERENT_API = {
   privacy: "privacy",
@@ -46,7 +45,6 @@ export const reviewerFileHref = (workspaceId: string, useCaseId: string, fileId:
 export const templateFilesBase = (workspaceId: string, useCaseId: string) => `/dashboard/${workspaceId}/use-cases/${useCaseId}/da-compilare`;
 export const templateFileHref = (workspaceId: string, useCaseId: string, fileId: string) => `${templateFilesBase(workspaceId, useCaseId)}/${fileId}`;
 export const subprocessorsSettingsHref = (workspaceId: string) => `/dashboard/${workspaceId}/settings#sub-responsabili`;
-export const REFERENT_CRON_PATH = "/api/cron/use-case-referents";
 // (Parte 2) Nessun tipo di segnale in `weekly_signals`: le righe della campanella sono use_case_notifications.
 export const cosaServeHref = (workspaceId: string, useCaseId: string) => `/dashboard/${workspaceId}/use-cases/${useCaseId}?capitolo=cosa-serve`;
 /**

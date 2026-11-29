@@ -920,25 +920,6 @@ async function guideAreas(workspaceId: string): Promise<string[] | null> {
 }
 
 /**
- * Il nome che il connettore dà al workspace («Rondine e Ferralba»): il titolo del gruppo del cliente
- * nella vista «Cosa serve» (rilascio 4, `clientGroupLabel`). null senza nome o se la lettura non
- * riesce: allora il gruppo prende il nome del workspace.
- */
-export async function connectorDisplayNameOf(workspaceId: string): Promise<string | null> {
-  try {
-    const [config] = await db
-      .select({ name: workspaceConnectorConfigs.workspaceDisplayName })
-      .from(workspaceConnectorConfigs)
-      .where(eq(workspaceConnectorConfigs.workspaceId, workspaceId))
-      .limit(1);
-    return config?.name?.trim() || null;
-  } catch (error) {
-    logSafeError("use-case-service", "connector_display_name_failed", error);
-    return null;
-  }
-}
-
-/**
  * (Rilascio 5, §11.2) Dalla stessa riga del connettore: il nome del cliente («Rondine e Ferralba») e le
  * aree della guida (`guide -> 'areas'`), per i titoli del filtro «Area». Una lettura sola; null
  * senza configurazione o se la lettura non riesce (allora i titoli sono gli id resi leggibili).
