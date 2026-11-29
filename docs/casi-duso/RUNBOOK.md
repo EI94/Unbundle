@@ -940,3 +940,17 @@ Ognuno le spegne da sé: «Il tuo account» › «Notifiche via email» › «Av
    ```
 
 **Dopo il deploy, a mano:** `doctor` con `migrazione0044: true`; in un workspace con l'ok del cliente sui sub-responsabili, «Il tuo account» di chi gestisce il workspace mostra «Avvisami per email sull'AI Readiness», quello di un Contributore no; una risposta a una rilevazione di prova mette una riga in coda per chi gestisce, e il prossimo giro del cron la manda.
+
+### 10.27 Le aree aziendali predefinite dell'AI Readiness (nessuna migrazione)
+
+La Parte A di `docs/ai-readiness/AREE-PREDEFINITE.md` (RF-1…RF-8, D1-D6 decise con la proposta). Per rilevazione, in «Impostazioni» › «Aree aziendali» (solo chi gestisce il workspace): «Usa aree predefinite» (spento di default: ogni rilevazione esistente resta com'è), l'elenco (una per riga, anche incollate; al massimo 30, 60 caratteri, nessun doppione a parte maiuscole e minuscole), «Consenti "Un'altra area"», «Da abbinare» per le aree libere già raccolte, «Copia da un'altra rilevazione» dello stesso workspace. Facoltativo anche alla creazione. D5: nell'interfaccia i blocchi di domande si chiamano «sezioni», «area» è il gruppo di chi risponde.
+
+**Dove stanno i dati:** nessuna tabella e nessuna colonna nuova. L'elenco è la chiave `areas` di `ai_readiness_assessments.scoring_config` (`{enabled, allowOther, list: [{id, name}], transversal: [...]}`), scritta con `jsonb_set` e il controllo che sia ancora quella letta (le altre chiavi restano). L'area di una persona resta `ai_readiness_respondents.organization_unit`: rinominare un'area, abbinarle un'area libera o eliminarla verso un'altra area aggiorna quel campo delle persone collegate nella stessa istruzione; «Da abbinare» lascia il testo com'è; «Trasversale» è vuoto o un nome segnato. Nessuna risposta si cancella mai; chi ha cancellato i suoi dati non si sposta.
+
+**Che cosa cambia, solo con l'interruttore acceso:** il link per tutti (`/s/<token>`) mostra solo l'elenco, letto a ogni apertura (lo stesso link vede subito le modifiche); gli inviti scelgono l'area dall'elenco («Scheda per i referenti»: «Trasversale» di default); la lettura per area segue l'elenco, ogni area anche senza risposte, sotto la soglia senza punteggi; «Trasversale» e «Da abbinare» restano nei risultati generali, contati a parte, anche in Excel e nel PDF. Sempre, anche spento: dalla riga di una persona in «Raccolta» si cambia la sua area.
+
+**(RB-3)** Una domanda libera aggiunta segnata «obbligatoria» ora lo resta, come le scale (prima il segno si salvava ma non valeva): se una rilevazione aperta ne ha una già segnata così, da questo deploy chi risponde deve scriverla.
+
+**Ritorno indietro:** Promote del deploy di prima, un passo su Vercel. Niente sul database: il codice di prima non legge la chiave `areas` e torna al menu e ai team di prima. Le aree rinominate o spostate restano scritte nelle persone, come testo: il codice di prima le mostra come team.
+
+**Dopo il deploy, a mano (lo fa Lateral Space, §7 della specifica):** sulla rilevazione del cliente, «Usa aree predefinite» acceso, le aree inserite, «Un'altra area» spento, l'area libera del referente segnata «Trasversale»; il link per tutti già distribuito mostra solo le aree dell'elenco; la risposta del referente resta nei risultati generali.
