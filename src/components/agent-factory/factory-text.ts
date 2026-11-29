@@ -126,6 +126,9 @@ export const FACTORY_TEXT = Object.freeze({
     noRepoHow: (code: string) => `Il repository della famiglia lo crea, dal terminale, «unbundle repo create ${code}».`,
     importHow: (code: string) => `I compiti del progetto arrivano con «unbundle compiti importa ${code}».`,
     open: "Apri la costruzione",
+    // (8.3a) L'esercizio: la riga nel pannello del caso e la stazione del rodaggio.
+    exercise: "Esercizio",
+    rodaggio: "In rodaggio",
   }),
 
   /** «Chi costruisce», il pannello dal «⋯» (solo il manager di Lateral Space). */
