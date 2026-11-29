@@ -17,6 +17,7 @@ import {
   canIncludeRawResponses,
 } from "@/lib/ai-readiness/export";
 import { AI_READINESS_EXPORT_TYPES } from "@/lib/ai-readiness/export-types";
+import { areasConfigOf } from "@/lib/ai-readiness/areas";
 
 function safeFilename(input: string) {
   return input
@@ -136,6 +137,8 @@ export async function GET(
     })),
     includeRawResponses,
     generatedAt: new Date(),
+    // (Aree predefinite, RF-6) L'area predefinita nei dati; «Trasversale» e «Da abbinare» a parte.
+    areas: areasConfigOf(bundle.assessment.scoringConfig),
   };
 
   const buffer =

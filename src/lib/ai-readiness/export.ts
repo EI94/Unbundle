@@ -1,4 +1,5 @@
 import { appendSheet, jsonToSheet, newWorkbook, writeXlsx } from "../spreadsheet/write.ts";
+import { areaLabel, areasActive, placeArea, type ReadinessAreasConfig } from "./areas.ts";
 import type {
   AiReadinessAnswer,
   AiReadinessDashboard,
@@ -68,7 +69,28 @@ export type AiReadinessExportPayload = {
   insights?: ExportInsight[];
   includeRawResponses: boolean;
   generatedAt: Date;
+  /**
+   * (Aree predefinite, RF-6) L'elenco della rilevazione: acceso, l'area di ogni risposta è quella predefinita, e le
+   * risposte «Trasversale» e «Da abbinare» si contano a parte, mai come un'area. Spento o assente: come prima.
+   */
+  areas?: ReadinessAreasConfig | null;
 };
+
+/** Le righe a parte della lettura per area: «Trasversale» e «Da abbinare», solo il numero di risposte. */
+function outsideAreaRows(payload: AiReadinessExportPayload) {
+  if (!areasActive(payload.areas) || !payload.dashboard.areaSummary) return [];
+  const { transversal, unmatched } = payload.dashboard.areaSummary;
+  return [
+    { Unit: "Trasversale", Respondents: transversal, "Threshold met": "n/a", Score: "Not an area", Bottleneck: "" },
+    { Unit: "Da abbinare", Respondents: unmatched, "Threshold met": "n/a", Score: "Not an area", Bottleneck: "" },
+  ];
+}
+
+/** L'area di una persona nei dati: con le aree accese quella predefinita, «Trasversale» o «Da abbinare: testo». */
+function exportUnit(unit: string | null | undefined, areas: ReadinessAreasConfig | null | undefined) {
+  const placed = placeArea(unit, areas);
+  return placed ? areaLabel(placed) : (unit ?? "");
+}
 
 function displayScore(score: number | null | undefined) {
   return typeof score === "number" && Number.isFinite(score)
@@ -109,13 +131,14 @@ export function buildAiReadinessExcelBuffer(payload: AiReadinessExportPayload) {
     Section: section.title,
     Score: displayScore(payload.dashboard.sectionScores[section.id]),
   }));
-  const aggregatedRows = payload.dashboard.units.map((unit) => ({
+  const unitRows = payload.dashboard.units.map((unit) => ({
     Unit: unit.unit,
     Respondents: unit.respondentCount,
     "Threshold met": unit.aggregationThresholdMet ? "yes" : "no",
     Score: unit.aggregationThresholdMet ? displayScore(unit.overallScore) : "Insufficient data",
     Bottleneck: unit.aggregationThresholdMet ? unit.bottleneckPillar ?? "" : "",
   }));
+  const aggregatedRows = [...unitRows, ...outsideAreaRows(payload)];
   const rawRows = payload.responses.flatMap((response) => {
     const respondent = payload.respondents.find((item) => item.id === response.respondentId);
     return (response.answers as AiReadinessAnswer[]).map((answer) => {
@@ -124,7 +147,7 @@ export function buildAiReadinessExcelBuffer(payload: AiReadinessExportPayload) {
         Respondent: payload.includeRawResponses
           ? respondent?.email ?? response.pseudonymousId
           : response.pseudonymousId,
-        Unit: respondent?.organizationUnit ?? "",
+        Unit: exportUnit(respondent?.organizationUnit, payload.areas),
         Role: respondent?.role ?? "",
         Pillar: question?.pillarId ?? answer.pillarId,
         Section: question?.sectionId ?? answer.sectionId,
@@ -208,7 +231,7 @@ export function buildAiReadinessExcelBuffer(payload: AiReadinessExportPayload) {
   appendSheet(workbook, jsonToSheet(useCaseRows), "Use Case Scoring");
   appendSheet(workbook, jsonToSheet(insightRows), "Intelligence Insights");
   appendSheet(workbook, jsonToSheet(roadmapRows), "Roadmap Waves");
-  appendSheet(workbook, jsonToSheet(summaryRows.concat(aggregatedRows.map((row) => ({ Metric: `Unit ${row.Unit}`, Value: row.Score })))), "Dashboard Data");
+  appendSheet(workbook, jsonToSheet(summaryRows.concat(unitRows.map((row) => ({ Metric: `Unit ${row.Unit}`, Value: row.Score })))), "Dashboard Data");
   appendSheet(workbook, jsonToSheet(dictionaryRows), "Data Dictionary");
   appendSheet(workbook, jsonToSheet(auditRows), "Audit Export Info");
 
@@ -258,6 +281,7 @@ export function buildAiReadinessPdfBuffer(payload: AiReadinessExportPayload) {
           : `insufficient data (${unit.respondentCount}/${payload.assessment.aggregationThreshold})`
       }`
     ),
+    ...outsideAreaRows(payload).map((row) => `${row.Unit}: ${row.Respondents} responses, not an area`),
     "",
     "Use cases submitted:",
     ...(payload.useCases.length
