@@ -7,7 +7,7 @@ import {
   filterTemplateForTrack,
   questionScopeFromUnknown,
 } from "@/lib/ai-readiness/template-scope";
-import { SURVEY_TEXT, fillSurvey, openStartMenu, surveyAreas, surveyFacts, surveyMinutes } from "@/lib/public/survey";
+import { SURVEY_TEXT, fillSurvey, openStartMenu, surveyFacts, surveyMinutes } from "@/lib/public/survey";
 import { areasActive, areasConfigOf } from "@/lib/ai-readiness/areas";
 import { OpenSurveyStartForm } from "@/components/ai-readiness/open-survey-start-form";
 import { PublicContact, PublicShell } from "@/components/public/public-shell";
@@ -103,9 +103,7 @@ export default async function OpenSurveyLandingPage({
   // (Aree predefinite, RF-4) Accese: solo l'elenco della rilevazione, letto adesso: lo stesso link mostra subito le
   // modifiche (CA-12).
   const areasConfig = areasConfigOf(found.assessment.scoringConfig);
-  const menu = areasActive(areasConfig)
-    ? openStartMenu(areasConfig, [])
-    : { areas: surveyAreas((await listRespondentsByAssessment(found.assessment.id)).map((respondent) => respondent.organizationUnit)), other: true };
+  const menu = openStartMenu(areasConfig, areasActive(areasConfig) ? [] : (await listRespondentsByAssessment(found.assessment.id)).map((respondent) => respondent.organizationUnit));
 
   return (
     <PublicShell
@@ -122,7 +120,7 @@ export default async function OpenSurveyLandingPage({
       <div data-survey-track="everyone">
         <h1 className="mt-6 text-2xl font-semibold tracking-tight break-words">{SURVEY_TEXT.title}</h1>
         <p className="mt-2 text-muted-foreground">{surveyFacts(surveyMinutes(scoredQuestions(found)), named)}</p>
-        <OpenSurveyStartForm openToken={token} named={named} areas={menu.areas} other={menu.other} />
+        <OpenSurveyStartForm openToken={token} named={named} options={menu.options} other={menu.other} />
       </div>
     </PublicShell>
   );

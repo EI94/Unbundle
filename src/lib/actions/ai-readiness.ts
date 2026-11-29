@@ -57,10 +57,10 @@ import {
   checkNewAreaNames,
   inviteArea,
   newAreaId,
-  openStartArea,
   parseAreaLines,
 } from "@/lib/ai-readiness/areas";
-import { SURVEY_TEXT } from "@/lib/public/survey";
+import { SURVEY_TEXT, type OpenStartMenu } from "@/lib/public/survey";
+import { resolveOpenStartArea } from "@/lib/db/queries/ai-readiness-areas";
 import { logSafeError } from "@/lib/log/safe-error";
 import { createUseCase } from "@/lib/db/queries/use-cases";
 import { generateAiReadinessIntelligence } from "@/lib/ai-readiness/intelligence";
@@ -94,6 +94,9 @@ export type AiReadinessActionState<Data = unknown> = {
   fieldErrors?: Record<string, string>;
   data?: Data;
 };
+
+/** L'avvio dal link per tutti: il link personale; rifiutata l'area, il menu di adesso (aree predefinite). */
+export type OpenStartData = { personalUrl?: string; menu?: OpenStartMenu };
 
 export type CreateRespondentInviteData = {
   respondentId: string;
@@ -760,9 +763,9 @@ const openStartSchema = z.object({
  *  evitare doppioni se la stessa persona riapre il link pubblico). */
 export async function startOpenSurveyAction(
   openToken: string,
-  _prev: AiReadinessActionState<{ personalUrl: string }>,
+  _prev: AiReadinessActionState<OpenStartData>,
   formData: FormData
-): Promise<AiReadinessActionState<{ personalUrl: string }>> {
+): Promise<AiReadinessActionState<OpenStartData>> {
   void _prev;
   const openHash = hashInviteToken(openToken);
   const found = await getAssessmentByOpenLinkTokenHash(openHash);
@@ -782,9 +785,10 @@ export async function startOpenSurveyAction(
     found.assessment.scoringConfig?.openLinkQuestionScope
   );
   const named = found.assessment.anonymousMode === false;
-  // (Aree predefinite, RF-4) Accese: un'area dell'elenco (con il suo nome) o, se consentita, «Un'altra area» scritta;
-  // lette adesso, come il menu. Spente (null): tutto come prima.
-  const openArea = openStartArea(formString(formData, "organizationUnit"), areasConfigOf(found.assessment.scoringConfig));
+  // (Aree predefinite, RF-4) Accese: un'area dell'elenco (il menu manda `area:<id>`) o, se consentita, «Un'altra area»
+  // scritta; lette adesso. Rifiutata, torna il menu di adesso (`data.menu`): chi aveva la pagina aperta mentre l'elenco
+  // cambiava sceglie di nuovo. Spente (null): tutto come prima.
+  const openArea = await resolveOpenStartArea(found.assessment, formString(formData, "organizationUnit"), formString(formData, "areaFrom") === "menu");
   const parsed = (openArea ? openStartSchema.extend({ organizationUnit: z.string() }) : openStartSchema).safeParse({
     organizationUnit: openArea?.ok ? openArea.unit : formString(formData, "organizationUnit"),
     firstName: formString(formData, "firstName"),
@@ -794,7 +798,11 @@ export async function startOpenSurveyAction(
   if (!parsed.success || (openArea && !openArea.ok)) {
     const fieldErrors: Record<string, string> = {};
     if (!parsed.success) for (const issue of parsed.error.issues) fieldErrors[issue.path.join(".")] = issue.message;
-    if (openArea && !openArea.ok) fieldErrors.organizationUnit = openArea.error === "pick" ? SURVEY_TEXT.start.areaPick : SURVEY_TEXT.start.areaOtherMissing;
+    if (openArea && !openArea.ok) {
+      const S = SURVEY_TEXT.start;
+      fieldErrors.organizationUnit = openArea.error === "stale" ? S.areaChanged : openArea.error === "pick" ? S.areaPick : S.areaOtherMissing;
+      return { ok: false, message: "Controlla i campi evidenziati.", fieldErrors, data: { menu: openArea.menu } };
+    }
     return errorState("Controlla i campi evidenziati.", fieldErrors);
   }
   if (named && (!parsed.data.firstName || !parsed.data.lastName)) {

@@ -35,7 +35,7 @@ import { AI_READINESS_SYSTEM_TEMPLATE } from "./default-template.ts";
 import { aggregateScores, scoreResponse } from "./scoring.ts";
 import { personRowView } from "./dashboard-view.ts";
 import { buildAiReadinessExcelBuffer, buildAiReadinessPdfBuffer, type AiReadinessExportPayload } from "./export.ts";
-import { openStartMenu } from "../public/survey.ts";
+import { SURVEY_TEXT, keptStartChoice, openStartMenu } from "../public/survey.ts";
 import { validateOpenSurveyStartFields } from "./form-validation.ts";
 
 // (Aree predefinite, docs/ai-readiness/AREE-PREDEFINITE.md, Parte A) Le regole pure: elenco, posto di una persona, link
@@ -118,9 +118,12 @@ test("where a person stands: off, null (as today, CA-1); on, an area, «Trasvers
 
 test("the link for everyone: off as today (CA-1); on, only the list in its order (CA-3), «Un'altra area» only if allowed (CA-4), invite areas never (CA-5)", () => {
   const units = ["Referenti interni", "Vendite", null];
-  assert.deepEqual(openStartMenu(cfg(FOUR, { enabled: false }), units), { areas: ["Referenti interni", "Vendite"], other: true }, "CA-1");
-  assert.deepEqual(openStartMenu(cfg(FOUR), units), { areas: FOUR, other: false }, "CA-3, CA-4, CA-5");
-  assert.deepEqual(openStartMenu(cfg(FOUR, { allowOther: true }), units), { areas: FOUR, other: true });
+  const labels = (m: ReturnType<typeof openStartMenu>) => ({ areas: m.options.map((o) => o.label), other: m.other });
+  assert.deepEqual(openStartMenu(cfg(FOUR, { enabled: false }), units).options, [{ value: "Referenti interni", label: "Referenti interni" }, { value: "Vendite", label: "Vendite" }], "CA-1: i nomi, come oggi");
+  assert.equal(openStartMenu(cfg(FOUR, { enabled: false }), units).other, true);
+  assert.deepEqual(labels(openStartMenu(cfg(FOUR), units)), { areas: FOUR, other: false }, "CA-3, CA-4, CA-5");
+  assert.deepEqual(openStartMenu(cfg(FOUR), units).options[0], { value: "area:area0000", label: "Sales" }, "accese, ogni voce manda l'id");
+  assert.deepEqual(labels(openStartMenu(cfg(FOUR, { allowOther: true }), units)), { areas: FOUR, other: true });
   // Il server: un'area dell'elenco con il suo nome; senza «Un'altra area» niente testo libero; con, arriva da abbinare.
   assert.equal(openStartArea("Sales", cfg(FOUR, { enabled: false })), null);
   assert.deepEqual(openStartArea("corporate finance", cfg(FOUR)), { ok: true, unit: "Corporate Finance" });
@@ -131,6 +134,32 @@ test("the link for everyone: off as today (CA-1); on, only the list in its order
   // Il controllo nel browser: una voce dell'elenco va bene anche di un carattere.
   assert.deepEqual(validateOpenSurveyStartFields({ named: false, firstName: "", lastName: "", organizationUnit: "R", areas: ["R", "Sales"] }), {});
   assert.deepEqual(validateOpenSurveyStartFields({ named: false, firstName: "", lastName: "", organizationUnit: "R" }), { organizationUnit: "Indica la tua area o team." });
+});
+
+test("a page opened before a change never strands anyone: ids survive a rename; a stale choice asks again with the menu of now", () => {
+  const on = cfg(FOUR);
+  // Dopo una rinomina la voce di prima (`area:<id>`) porta all'area con il nome nuovo, mai «Scegli…» né «Da abbinare».
+  const renamed = cfg(["Vendite", ...FOUR.slice(1)], { allowOther: true });
+  assert.deepEqual(openStartArea("area:area0000", renamed, true), { ok: true, unit: "Vendite" });
+  // Un'area eliminata, o tutta la lista cambiata: `stale`, e la pagina rimanda il menu di adesso.
+  assert.deepEqual(openStartArea("area:nessuna01", on, true), { ok: false, error: "stale" });
+  // La prima accensione con la pagina aperta: le voci di prima sono nomi scritti; nell'elenco valgono, se no si sceglie
+  // di nuovo, anche con «Un'altra area» consentita (mai «Da abbinare» per una voce del menu).
+  assert.deepEqual(openStartArea("SALES", on, true), { ok: true, unit: "Sales" });
+  assert.deepEqual(openStartArea("Referenti interni", on, true), { ok: false, error: "stale" });
+  assert.deepEqual(openStartArea("Referenti interni", cfg(FOUR, { allowOther: true }), true), { ok: false, error: "stale" });
+  assert.deepEqual(openStartArea("Referenti interni", cfg(FOUR, { allowOther: true }), false), { ok: true, unit: "Referenti interni" }, "scritta in «Un'altra area»: da abbinare");
+  // Spente con la pagina di quando erano accese: l'id vale il nome salvato; un id sconosciuto chiede di nuovo.
+  assert.deepEqual(openStartArea("area:area0001", cfg(FOUR, { enabled: false }), true), { ok: true, unit: "Corporate Finance" });
+  assert.deepEqual(openStartArea("area:nessuna01", cfg(FOUR, { enabled: false }), true), { ok: false, error: "stale" });
+  assert.equal(openStartArea("Vendite", cfg(FOUR, { enabled: false }), true), null, "spente e senza id: come oggi");
+  // Nel browser: con il menu nuovo resta solo una scelta che c'è ancora.
+  const fresh = openStartMenu(on, []);
+  assert.equal(keptStartChoice("area:area0002", fresh, "__altra__"), "area:area0002");
+  assert.equal(keptStartChoice("Referenti interni", fresh, "__altra__"), "", "una voce vecchia: si sceglie di nuovo");
+  assert.equal(keptStartChoice("__altra__", fresh, "__altra__"), "", "«Un'altra area» non c'è più");
+  assert.equal(keptStartChoice("__altra__", openStartMenu(cfg(FOUR, { allowOther: true }), []), "__altra__"), "__altra__");
+  assert.equal(SURVEY_TEXT.start.areaChanged, "L'elenco delle aree è cambiato: scegli di nuovo la tua area.");
 });
 
 test("personal invites: off, the free text (null); on, an area of the list; «Scheda per i referenti» without area is «Trasversale» (CA-8)", () => {

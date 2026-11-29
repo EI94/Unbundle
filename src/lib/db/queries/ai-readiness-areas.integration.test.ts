@@ -97,11 +97,18 @@ const summary = async () => rules.summarizeAreas(await db.listAreaPeople(A), awa
 const dashboard = async () => (await air.getAiReadinessDashboard(A))!;
 const units = async () => (await dashboard()).units.map((u) => [u.unit, u.respondentCount, u.aggregationThresholdMet, u.overallScore !== null]);
 /** Il menu del link per tutti come lo costruisce `/s/<token>` adesso, dallo stesso link. */
-async function menu() {
+async function openMenu() {
   const found = (await air.getAssessmentByOpenLinkTokenHash(LINK))!;
   const cfg = rules.areasConfigOf(found.assessment.scoringConfig);
   return survey.openStartMenu(cfg, rules.areasActive(cfg) ? [] : (await air.listRespondentsByAssessment(found.assessment.id)).map((r) => r.organizationUnit));
 }
+/** I nomi del menu, e «Un'altra area». */
+const menu = async () => {
+  const m = await openMenu();
+  return { areas: m.options.map((o) => o.label), other: m.other };
+};
+/** L'avvio dal link con una voce del menu (`fromMenu`) o con il testo scritto, come fa l'azione, con l'elenco di adesso. */
+const start = async (value: string, fromMenu: boolean) => db.resolveOpenStartArea((await air.getAssessmentByOpenLinkTokenHash(LINK))!.assessment, value, fromMenu);
 const responsesInDb = async () => Number((await q(`SELECT count(*)::int AS n FROM ai_readiness_responses WHERE assessment_id = $1`, [A]))[0].n);
 
 let referent = "";
@@ -127,8 +134,23 @@ test("off: everything as today (CA-1); every existing assessment stays off", opt
 test("on: the same link shows only the list, in its order, at once (CA-3, CA-4, CA-5, CA-12); the other keys stay", opts, async () => {
   await apply((c) => rules.planAdd(c, "Sales\nCorporate Finance\n\nOperations & Administration\nDeal Flow\n"));
   assert.deepEqual((await menu()).areas.length, 7, "spente l'elenco non conta ancora");
+  // La pagina aperta prima dell'accensione: il menu di allora manda i nomi scritti.
+  const before = await openMenu();
+  assert.deepEqual(before.options.find((o) => o.label === "Referenti interni"), { value: "Referenti interni", label: "Referenti interni" });
   await apply((c) => rules.planOptions(c, { enabled: true, allowOther: false }));
   assert.deepEqual(await menu(), { areas: ["Sales", "Corporate Finance", "Operations & Administration", "Deal Flow"], other: false }, "CA-3, CA-4, CA-5");
+  // La prima accensione con la pagina aperta (il collaudo su un link già mandato): una voce vecchia che è nell'elenco vale;
+  // una che non c'è più rimanda il menu di adesso, mai un vicolo cieco e mai «Da abbinare».
+  assert.deepEqual(await start("sales", true), { ok: true, unit: "Sales" });
+  const stale = await start("Referenti interni", true);
+  assert.ok(stale && !stale.ok);
+  if (stale && !stale.ok) {
+    assert.equal(stale.error, "stale");
+    assert.deepEqual(stale.menu, await openMenu(), "il menu di adesso, con `area:<id>`");
+    assert.ok(stale.menu.options.every((o) => /^area:[a-z0-9]{6,32}$/.test(o.value)));
+  }
+  const typed = await start("Referenti interni", false);
+  assert.ok(typed && !typed.ok && typed.error === "pick" && typed.menu.options.length === 4, "scritto a mano, senza «Un'altra area»: dall'elenco");
   await apply((c) => rules.planAdd(c, "Legal"));
   assert.deepEqual((await menu()).areas.at(-1), "Legal", "CA-12: lo stesso link, l'area nuova subito");
   const stored = (await air.getAssessmentBundleById(A))!.assessment.scoringConfig as Record<string, unknown>;
@@ -210,7 +232,11 @@ test("invites: «Scheda per i referenti» without area is «Trasversale» (CA-8)
 test("renaming applies to every linked answer and invite, whatever the case (RF-7); an erased person never moves", opts, async () => {
   const erased = await person("Sales", { submitted: false, status: "privacy_deleted" });
   const sales = (await config()).list.find((a) => a.name === "Sales")!;
+  // La pagina aperta prima della rinomina manda `area:<id>`: dopo, la stessa voce porta all'area con il nome nuovo.
+  const opened = (await openMenu()).options.find((o) => o.label === "Sales")!;
+  assert.equal(opened.value, `area:${sales.id}`);
   const written = await apply((c) => rules.planRename(c, sales.id, "Vendite"));
+  assert.deepEqual(await start(opened.value, true), { ok: true, unit: "Vendite" }, "dopo una rinomina, mai bloccata né da abbinare");
   assert.equal(written.ok && written.moved, 7, "«Sales», «sales», «SALES » e l'invito spostato");
   assert.equal((await units())[0][0], "Vendite");
   assert.equal((await units())[0][1], 7);

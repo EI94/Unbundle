@@ -2,7 +2,8 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "..";
 import { ensureDbSchema } from "../ensure-schema";
-import { areaNormSql, areasConfigOf, areasConfigValue, type AreaPerson, type ReadinessArea, type ReadinessAreasConfig } from "@/lib/ai-readiness/areas";
+import { areaNormSql, areasActive, areasConfigOf, areasConfigValue, openStartArea, type AreaPerson, type ReadinessArea, type ReadinessAreasConfig } from "@/lib/ai-readiness/areas";
+import { openStartMenu, type OpenStartMenu } from "@/lib/public/survey";
 
 /**
  * Le aree aziendali predefinite sul database (docs/ai-readiness/AREE-PREDEFINITE.md, Parte A; le regole in
@@ -98,4 +99,26 @@ ORDER BY created_at DESC`);
   return (rows as Array<Record<string, unknown>>)
     .map((r) => ({ id: String(r.id), name: String(r.name), areas: areasConfigOf(r.scoring_config).list }))
     .filter((r) => r.areas.length > 0);
+}
+
+/**
+ * RF-4, CA-12: l'area scelta all'avvio dal link per tutti, con l'elenco di adesso (`openStartArea`). Rifiutata, anche il
+ * menu di adesso, come lo disegnerebbe la pagina (`/s/<token>`): chi aveva la pagina aperta mentre l'elenco cambiava
+ * sceglie di nuovo, mai un vicolo cieco e mai «Da abbinare» per una voce di un menu vecchio. null: aree spente, come prima.
+ */
+export async function resolveOpenStartArea(
+  assessment: { id: string; scoringConfig: unknown },
+  value: string,
+  fromMenu: boolean,
+): Promise<{ ok: true; unit: string } | { ok: false; error: "pick" | "other" | "stale"; menu: OpenStartMenu } | null> {
+  const config = areasConfigOf(assessment.scoringConfig);
+  const picked = openStartArea(value, config, fromMenu);
+  if (!picked || picked.ok) return picked;
+  let units: Array<string | null> = [];
+  if (!areasActive(config) && UUID.test(assessment.id)) {
+    await ensureDbSchema();
+    const { rows } = await db.execute(sql`SELECT organization_unit FROM ai_readiness_respondents WHERE assessment_id = ${assessment.id}::uuid`);
+    units = (rows as Array<Record<string, unknown>>).map((r) => (typeof r.organization_unit === "string" ? r.organization_unit : null));
+  }
+  return { ok: false, error: picked.error, menu: openStartMenu(config, units) };
 }

@@ -153,13 +153,20 @@ test("«La tua area»: the areas the assessment already knows, written as they a
   assert.deepEqual(surveyAreas([]), []);
   const page = code("src/app/s/[token]/page.tsx");
   // (Aree predefinite, CA-1) Spente, come prima; accese, l'elenco della rilevazione (`openStartMenu`, provato in areas.test.ts).
-  assert.match(page, /: \{ areas: surveyAreas\(\(await listRespondentsByAssessment\(found\.assessment\.id\)\)\.map\(\(respondent\) => respondent\.organizationUnit\)\), other: true \};/);
-  assert.match(page, /const menu = areasActive\(areasConfig\)\s*\? openStartMenu\(areasConfig, \[\]\)/);
-  assert.match(page, /<OpenSurveyStartForm openToken=\{token\} named=\{named\} areas=\{menu\.areas\} other=\{menu\.other\} \/>/);
+  assert.match(page, /const menu = openStartMenu\(areasConfig, areasActive\(areasConfig\) \? \[\] : \(await listRespondentsByAssessment\(found\.assessment\.id\)\)\.map\(\(respondent\) => respondent\.organizationUnit\)\);/);
+  assert.match(page, /<OpenSurveyStartForm openToken=\{token\} named=\{named\} options=\{menu\.options\} other=\{menu\.other\} \/>/);
   const form = code("src/components/ai-readiness/open-survey-start-form.tsx");
   assert.match(form, /\{areas\.length > 0 \? \(\s*<select/, "con aree: l'elenco");
-  assert.match(form, /\{areas\.map\(\(name\) => \(/);
-  assert.match(form, /\{other \? <option value=\{OTHER_AREA\}>\{S\.areaOther\}<\/option> : null\}/, "più «Un'altra area», da scrivere (con le aree predefinite solo se consentita)");
+  assert.match(form, /\{areas\.map\(\(option\) => \(\s*<option key=\{option\.value\} value=\{option\.value\}>\s*\{option\.label\}/);
+  assert.match(form, /\{menu\.other \? <option value=\{OTHER_AREA\}>\{S\.areaOther\}<\/option> : null\}/, "più «Un'altra area», da scrivere (con le aree predefinite solo se consentita)");
+  // (Aree predefinite) Se l'elenco cambia con la pagina aperta, il menu che il server rimanda prende il posto di quello
+  // della pagina, e la scelta resta solo se c'è ancora; il server sa se l'area viene dal menu o dal testo scritto.
+  assert.match(form, /const menu = state\.data\?\.menu \?\? \{ options: \[\.\.\.options\], other \};/);
+  assert.match(form, /const choice = keptStartChoice\(area, menu, OTHER_AREA\);/);
+  assert.match(form, /<input type="hidden" name="areaFrom" value=\{areas\.length > 0 && choice !== OTHER_AREA \? "menu" : "other"\} \/>/);
+  const action = code("src/lib/actions/ai-readiness.ts");
+  assert.match(action, /resolveOpenStartArea\(found\.assessment, formString\(formData, "organizationUnit"\), formString\(formData, "areaFrom"\) === "menu"\)/);
+  assert.match(action, /return \{ ok: false, message: "Controlla i campi evidenziati\.", fieldErrors, data: \{ menu: openArea\.menu \} \};/, "mai un vicolo cieco");
   assert.match(form, /\) : \(\s*<Input\s+id="organizationUnit"\s+name="organizationUnit"/, "senza aree: il campo da scrivere di prima");
   assert.ok(!("areas" in SURVEY_TEXT), "nessun elenco scritto a mano");
 });
@@ -225,7 +232,7 @@ test("/s: the question as H1, the known areas or the free field, no e-mail (D12)
   for (const gone of ["SurveyThemeToggle", "<Badge", "Alimenta", "track.feeds", "found.assessment.name", 'href="/"', "introCopy"]) assert.ok(!page.includes(gone), gone);
   const form = code("src/components/ai-readiness/open-survey-start-form.tsx");
   assert.ok(!/name="email"|type="email"|Email \(opzionale\)/.test(form), "D12: niente email facoltativa");
-  assert.match(form, /name=\{area === OTHER_AREA \? undefined : "organizationUnit"\}/, "l'area scritta a mano porta lo stesso nome");
+  assert.match(form, /name=\{choice === OTHER_AREA \? undefined : "organizationUnit"\}/, "l'area scritta a mano porta lo stesso nome");
   assert.match(form, /<Button type="submit" className=\{PUBLIC_PRIMARY\} variant=\{existingUrl \? "outline" : "default"\}/, "un solo pieno, anche con un questionario da riprendere");
   // Il server accetta l'avvio senza email, come prima: nessun cambio ai dati.
   assert.match(read("src/lib/actions/ai-readiness.ts"), /email: formString\(formData, "email"\) \|\| undefined,/);

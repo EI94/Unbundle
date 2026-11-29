@@ -114,15 +114,36 @@ export function areaByChoice(value: string, cfg: ReadinessAreasConfig): Readines
   return key ? (cfg.list.find((a) => normalizeAreaName(a.name) === key) ?? null) : null;
 }
 
+const CHOICE_ID = /^area:([a-z0-9]{6,32})$/;
+
 /**
- * RF-4: l'area scelta all'avvio dal link per tutti. Spente: null (tutto come prima). Accese: un'area dell'elenco (con il
- * suo nome), oppure, con «Un'altra area» consentita, il testo scritto (arriva da abbinare); altrimenti l'errore: `pick`
- * (scegli dall'elenco) o `other` (scrivi l'area).
+ * RF-4: l'area scelta all'avvio dal link per tutti, con l'elenco di adesso. Il menu manda `area:<id>`: una rinomina non
+ * lo tocca. Spente: null (tutto come prima), tranne un `area:<id>` di un menu disegnato quando erano accese, che vale il
+ * nome salvato. Accese: un'area dell'elenco; un nome di un menu disegnato prima dell'accensione (`fromMenu`) se è
+ * nell'elenco, altrimenti `stale`; il testo di «Un'altra area», se consentita (arriva da abbinare). Gli errori: `stale`
+ * (l'elenco è cambiato: si sceglie di nuovo), `pick` (scegli dall'elenco), `other` (scrivi l'area). Mai «Da abbinare»
+ * per una voce di un menu vecchio.
  */
-export function openStartArea(value: string, cfg: ReadinessAreasConfig | null | undefined): { ok: true; unit: string } | { ok: false; error: "pick" | "other" } | null {
-  if (!areasActive(cfg)) return null;
-  const area = areaByChoice(value, cfg);
-  if (area) return { ok: true, unit: area.name };
+export function openStartArea(
+  value: string,
+  cfg: ReadinessAreasConfig | null | undefined,
+  fromMenu = false,
+): { ok: true; unit: string } | { ok: false; error: "pick" | "other" | "stale" } | null {
+  const id = CHOICE_ID.exec(value)?.[1] ?? null;
+  const saved = cfg?.list ?? [];
+  if (!areasActive(cfg)) {
+    if (!id) return null;
+    const kept = saved.find((a) => a.id === id);
+    return kept ? { ok: true, unit: kept.name } : { ok: false, error: "stale" };
+  }
+  if (id) {
+    const area = cfg.list.find((a) => a.id === id);
+    return area ? { ok: true, unit: area.name } : { ok: false, error: "stale" };
+  }
+  const key = normalizeAreaName(value);
+  const named = key ? cfg.list.find((a) => normalizeAreaName(a.name) === key) : undefined;
+  if (named) return { ok: true, unit: named.name };
+  if (fromMenu) return { ok: false, error: "stale" };
   if (!cfg.allowOther) return { ok: false, error: "pick" };
   const text = cleanAreaName(value);
   return text.length >= 2 ? { ok: true, unit: text.slice(0, 255) } : { ok: false, error: "other" };
