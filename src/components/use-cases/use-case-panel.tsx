@@ -40,7 +40,6 @@ import { WhenControl } from "./when-control";
 export const PANEL_TEXT = Object.freeze({
   openDetail: "Apri la scheda",
   close: "Chiudi",
-  problem: "Problema",
   nextStep: "Prossimo passo",
 });
 

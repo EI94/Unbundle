@@ -135,9 +135,6 @@ export function gateApprovalAllowed(i: { policy: Pick<GatePolicy, "confirmed">; 
 
 export const GATE_PHASE = { G1: "modello", G2: "backtest", G3: "monitoraggio", G4: "roi" } as const satisfies Record<GateKey, Phase>;
 
-/** Quota massima di deroghe sulle voci richieste. */
-export const WAIVER_SHARE = 0.1;
-
 /** Deroghe ammesse con `required` voci: `floor(10%)`, quindi nessuna sotto le 10 voci. */
 export function waiverCap(required: number): number {
   if (!Number.isInteger(required) || required < 0) throw new Error("Numero di voci non valido");

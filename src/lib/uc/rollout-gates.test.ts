@@ -31,13 +31,12 @@ test("pages and actions: the case access goes through the workspace switch", () 
 });
 
 // Gates handed off by C11 to other packages' files (DESIGN §8.1 rule 1), now landed.
-test("dossier entries, notifications and referent links: the workspace switch", () => {
+test("dossier entries and referent links: the workspace switch", () => {
   for (const page of ["casi-duso/page.tsx", "casi-duso/nuovo/page.tsx"]) {
     const src = source(`src/app/(dashboard)/dashboard/[workspaceId]/${page}`);
     assert.match(src, /if \(!isUcEnabledFor\(workspaceId\)\) notFound\(\);/, page);
     assert.match(src, /await ensureUcAvailable\(workspaceId\);/, page);
   }
-  assert.match(source("src/lib/actions/uc-notifications.ts"), /if \(!isUcEnabledFor\(workspaceId\)\) return ucFailure\("disattivata"/);
   assert.match(source("src/lib/actions/uc-realization.ts"), /await ucSectionAvailable\(workspaceId\)/);
   // The old «Nuovo caso» action, which could run without a workspace, is gone (WP12).
   assert.doesNotMatch(source("src/lib/actions/uc-cases.ts"), /createCaseAction/);

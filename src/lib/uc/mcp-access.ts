@@ -44,17 +44,6 @@ export const CASE_SCOPES: readonly string[] = [...GRANTABLE_CASE_SCOPES, ...RESE
 /** Scadenza dei token di caso, come i token Claude del workspace. */
 export const CASE_TOKEN_TTL_DAYS = 180;
 
-/** Nomi brevi per l'interfaccia. */
-export const CASE_SCOPE_LABELS: Readonly<Record<GrantableCaseScope, string>> = {
-  [CASES_READ_VALIDATED_SCOPE]: "Catalogo validato",
-  [CASES_READ_SCOPE]: "Stato del caso",
-};
-
-export const CASE_SCOPE_HINTS: Readonly<Record<GrantableCaseScope, string>> = {
-  [CASES_READ_VALIDATED_SCOPE]: "Solo le voci verdi o blu della versione congelata.",
-  [CASES_READ_SCOPE]: "Elenco del caso, voci che mancano al gate, dizionario dati e stato del gate.",
-};
-
 // ── Strumenti ─────────────────────────────────────────────────────────
 
 /**

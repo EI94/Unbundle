@@ -37,8 +37,6 @@ import {
 import { VALIDATED_STATUSES, seesValidatedOnly } from "./page-access.ts";
 import { UUID } from "../ids.ts";
 
-export const CATALOG_PAGE_SIZE = 100;
-
 /** Tipo della vista iniziale del catalogo. */
 export const DEFAULT_KIND: ItemKind = "domanda";
 
@@ -657,14 +655,6 @@ export function catalogSizeSql(caseId: string, audience: QuestionAudience): UcSt
 
 /** Un documento richiesto (alias `i`): una fonte, un documento o una domanda con un file o un dataset per risposta. */
 const REQUIRED_DOCUMENT = "(i.kind IN ('fonte', 'documento') OR i.response_type IN ('file', 'dataset'))";
-
-/** Documenti richiesti, per «Documenti richiesti (N)» del pannello «File». */
-export function requiredDocumentsCountSql(caseId: string, audience: QuestionAudience): UcStatement {
-  const validated = audience === "sviluppatore" ? ucSql` AND ${statusIn(VALIDATED_STATUSES)}` : raw("");
-  return toStatement(ucSql`SELECT count(*)::int AS n FROM uc_items i
-WHERE i.case_id = ${cast(caseId, "uuid")} AND i.deleted_at IS NULL
-  AND ${raw(REQUIRED_DOCUMENT)}${validated}`);
-}
 
 /**
  * I file dell'archivio, per «File (6)» nella barra di Domande: come l'elenco del pannello «File» (la zona personale

@@ -285,12 +285,6 @@ export function itemsToMarkMissing(
     .map((i) => i.id);
 }
 
-/** Motivi mostrati sulle voci che diventano `mancante` (sempre visibili). */
-export const MISSING_REASONS = {
-  scaduta_dopo_promemoria: "Scaduta dopo 2 promemoria",
-  link_scaduto: "Link scaduto senza risposta",
-} as const;
-
 /** Regola 7d: richieste ancora in attesa oltre `expires_at` → `scaduta`. */
 export function requestsToExpire(reqs: readonly { id: string; status: RequestStatus; expiresAt: Date | null }[], now: Date): string[] {
   return reqs.filter((r) => WAITING.has(r.status) && r.expiresAt !== null && r.expiresAt.getTime() <= now.getTime()).map((r) => r.id);

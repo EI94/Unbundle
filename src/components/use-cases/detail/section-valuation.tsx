@@ -9,7 +9,6 @@ import { ValuationEditor } from "./valuation-form";
 
 /** I testi del capitolo (§6.3, §14.3). */
 export const SECTION_VALUATION_TEXT = Object.freeze({
-  title: "Valutazione",
   zone: "Zona",
   zoneHint: "(un suggerimento, non la decisione)",
 });

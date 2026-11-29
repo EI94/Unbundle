@@ -10,8 +10,6 @@ import {
   strategicGoals,
   uploadedDocuments,
   type NewWorkspace,
-  type NewDepartment,
-  type NewStrategicGoal,
   type Workspace,
   type Organization,
 } from "../schema";
@@ -243,18 +241,6 @@ export async function updateWorkspaceStatus(
   return workspace;
 }
 
-export async function updateWorkspaceSystemBoundary(
-  id: string,
-  systemBoundary: unknown
-) {
-  const [workspace] = await db
-    .update(workspaces)
-    .set({ systemBoundary, updatedAt: new Date() })
-    .where(eq(workspaces.id, id))
-    .returning();
-  return workspace;
-}
-
 export async function updateWorkspaceAiTransformationTeamName(
   id: string,
   aiTransformationTeamName: string | null
@@ -283,11 +269,6 @@ export async function updateWorkspaceWhatsappWebhook(
 
 // ─── Departments ────────────────────────────────────────────────────
 
-export async function createDepartment(data: NewDepartment) {
-  const [dept] = await db.insert(departments).values(data).returning();
-  return dept;
-}
-
 export async function getDepartmentsByWorkspace(workspaceId: string) {
   return db
     .select()
@@ -305,24 +286,7 @@ export async function getDepartmentById(id: string) {
   return dept ?? null;
 }
 
-export async function updateDepartmentStatus(
-  id: string,
-  status: "not_started" | "in_progress" | "mapped" | "validated"
-) {
-  const [dept] = await db
-    .update(departments)
-    .set({ mappingStatus: status })
-    .where(eq(departments.id, id))
-    .returning();
-  return dept;
-}
-
 // ─── Strategic Goals ────────────────────────────────────────────────
-
-export async function createStrategicGoal(data: NewStrategicGoal) {
-  const [goal] = await db.insert(strategicGoals).values(data).returning();
-  return goal;
-}
 
 export async function getStrategicGoalsByWorkspace(workspaceId: string) {
   return db
@@ -330,16 +294,4 @@ export async function getStrategicGoalsByWorkspace(workspaceId: string) {
     .from(strategicGoals)
     .where(eq(strategicGoals.workspaceId, workspaceId))
     .orderBy(strategicGoals.createdAt);
-}
-
-export async function updateStrategicGoal(
-  id: string,
-  data: Partial<NewStrategicGoal>
-) {
-  const [goal] = await db
-    .update(strategicGoals)
-    .set(data)
-    .where(eq(strategicGoals.id, id))
-    .returning();
-  return goal;
 }

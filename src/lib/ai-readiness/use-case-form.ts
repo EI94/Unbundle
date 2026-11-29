@@ -174,8 +174,6 @@ export const USE_CASE_FORM_FIELDS: UseCaseField[] = USE_CASE_FORM_BLOCKS.flatMap
   (block) => block.fields
 );
 
-const FIELD_BY_ID = new Map(USE_CASE_FORM_FIELDS.map((f) => [f.id, f]));
-
 export function getUseCaseFieldIdsForBlocks(blockIds: string[]) {
   const selected = new Set(blockIds);
   const fieldIds = USE_CASE_FORM_BLOCKS.filter((block) => selected.has(block.id))
@@ -275,8 +273,4 @@ export function validateUseCaseValues(
     errors.title = "Dai un nome al caso.";
   }
   return errors;
-}
-
-export function labelForUseCaseField(id: string): string {
-  return FIELD_BY_ID.get(id)?.label ?? id;
 }

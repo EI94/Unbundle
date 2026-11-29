@@ -8,7 +8,7 @@
  *
  * Modulo puro: lo caricano il server (la riga della campanella, i nomi dati dal server), il browser e i test con Node.
  */
-import type { Friction, Lane, NoteStatus, Origin, StepLane, StepStatus, Stream, UnitStatus, WorkType } from "./vocab.ts";
+import type { Friction, Lane, NoteStatus, Origin, StepStatus, Stream, UnitStatus, WorkType } from "./vocab.ts";
 
 /** Le due schede della board: l'ancora nell'indirizzo (`#oggi`, `#classificazione`) e l'etichetta. */
 export const BOARD_TABS = ["oggi", "classificazione"] as const;
@@ -206,8 +206,6 @@ export const streamLabel = (stream: Stream): string => STREAM_LABEL[stream];
 export const unitStatusLabel = (status: UnitStatus): string => UNIT_STATUS_LABEL[status];
 export const workTypeLabel = (workType: WorkType): string => WORK_TYPE_LABEL[workType];
 export const frictionLabel = (friction: Friction): string => FRICTION_LABEL[friction];
-export const originLabel = (origin: Origin): string => ORIGIN_LABEL[origin];
-export const laneLabel = (lane: Lane | StepLane): string => LANE_LABEL[lane];
 
 /** La frequenza in parole: uno dei quattro valori della chat, oppure il testo com'è. */
 export function frequencyLabel(frequency: string): string {

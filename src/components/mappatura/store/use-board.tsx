@@ -175,11 +175,6 @@ export function useOptionalBoardState(): BoardClientState | null {
   return useSyncExternalStore(value ? value.client.subscribe : noSubscription, value ? value.client.getState : noState, value ? value.client.getState : noState);
 }
 
-/** Lo store della board, o null fuori da `BoardProvider`. */
-export function useOptionalBoardClient(): BoardClient | null {
-  return useContext(BoardContext)?.client ?? null;
-}
-
 /** Il posto del toast adesso (`PAGE_TOAST_HOST` fuori da `BoardProvider`). */
 export function useToastHost(): string {
   const hosts = useContext(BoardContext)?.hosts ?? null;

@@ -67,14 +67,6 @@ const PUBLIC_BY_DESIGN = new Map<string, string>([
     "finishUseCaseExpertAction",
     "chiusura modulo use case da token personale dell'esperto",
   ],
-  [
-    "withdrawAiReadinessBenchmarkConsentAction",
-    "portale privacy del rispondente, autorizzato dal suo token",
-  ],
-  [
-    "anonymizeAiReadinessRespondentAction",
-    "portale privacy del rispondente, autorizzato dal suo token",
-  ],
 ]);
 
 function actionFiles() {

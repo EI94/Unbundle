@@ -39,7 +39,3 @@ export function isAllowedStatusTransition(
 export function allowedNextStatuses(from: string): readonly UseCaseStatusValue[] {
   return transitions[from] ?? [];
 }
-
-export function isValidCategory(c: string): c is UseCaseCategoryValue {
-  return (USE_CASE_CATEGORIES as readonly string[]).includes(c);
-}

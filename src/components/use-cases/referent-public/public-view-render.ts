@@ -168,11 +168,6 @@ export function questionSections(view: ReferentAskView): QuestionSection[] {
   }));
 }
 
-/** Ci sono domande a cui rispondere adesso. */
-export function hasOpenQuestions(view: ReferentAskView): boolean {
-  return view.questions.some((q) => q.state === "aperta");
-}
-
 /**
  * Una domanda già inviata, in sola lettura: «Inviata il 27/10», il testo o «Non lo so», i nomi dei
  * file. `today` è il giorno di Roma (`YYYY-MM-DD`): l'anno compare solo se è un altro.

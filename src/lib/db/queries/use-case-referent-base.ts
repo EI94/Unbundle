@@ -9,7 +9,6 @@ import { getAppUcExecutor, runUcBatch, type UcExecutor, type UcRow } from "@/lib
 import type { ReferentItemState, ReferentRequestStatus } from "@/lib/db/use-case-hub-referents-ddl";
 import { logSafeError } from "@/lib/log/safe-error";
 import { parseLsDomains } from "@/lib/uc/lateral-space";
-import { ucLog } from "@/lib/uc/log";
 import { rowBool, rowDate, rowJson, rowNumber, rowString } from "@/lib/uc/sql/readiness";
 import { cast, join, raw, toStatement, ucSql, type SqlFragment, type UcStatement } from "@/lib/uc/sql/statement";
 import { LS_CASE_ROLES } from "@/lib/uc/vocab";
@@ -30,7 +29,7 @@ import {
   type WorkspaceMemberFacts,
   type WorkspaceMembersOptions,
 } from "@/lib/use-cases/referent/people";
-import { personaWriter, type ServiceResult, type WriteContext } from "@/lib/use-cases/service";
+import { personaWriter, type WriteContext } from "@/lib/use-cases/service";
 import type { IsoDate } from "@/lib/use-cases/types";
 import type { ValueModel } from "@/lib/use-cases/value-model";
 
@@ -104,21 +103,6 @@ export async function templateFilesStoreReady(): Promise<boolean> {
   }
 }
 
-export class ReferentUnavailableError extends Error {
-  readonly code: "spenta" | "non_disponibile";
-  constructor(code: "spenta" | "non_disponibile") {
-    super(code === "spenta" ? "Funzione spenta." : "Funzione non disponibile.");
-    this.name = "ReferentUnavailableError";
-    this.code = code;
-  }
-}
-
-/** Funzione accesa per il workspace e archivi pronti; altrimenti `ReferentUnavailableError`. */
-export async function ensureReferentAvailable(workspaceId: string, env: Env = process.env): Promise<void> {
-  if (!referentAskEnabled(workspaceId, env)) throw new ReferentUnavailableError("spenta");
-  if (!(await referentStoreReady())) throw new ReferentUnavailableError("non_disponibile");
-}
-
 // ─── Errori e log ────────────────────────────────────────────────────
 
 export function rfail(code: string, message?: string, fieldErrors?: Record<string, string>): ReferentFailure {
@@ -134,10 +118,6 @@ export function rfailVars(code: string, vars: Readonly<Record<string, string | n
 /** Una riga di log: solo l'operazione, il codice, lo SQLSTATE e gli uuid. */
 export function logReferentError(op: string, error: unknown, ids: { workspaceId?: string | null } = {}): void {
   logSafeError("use-case.referenti", `${op}_failed`, error, ids.workspaceId && isUuid(ids.workspaceId) ? { workspaceId: ids.workspaceId } : {});
-}
-
-export function logReferentCode(op: string, code: string, ids: { workspaceId?: string | null } = {}): void {
-  ucLog({ level: "warn", area: "use-case.referenti", op, code, workspaceId: ids.workspaceId ?? null });
 }
 
 /** Una funzione del servizio che non lancia: un errore del database diventa `riprova`. */
@@ -189,10 +169,6 @@ export async function referentWriter(ctx: WriteContext, env: Env): Promise<{ ok:
   const writer = await personaWriter(ctx, "canEditNeeds");
   if (!writer.ok) return writer.error === "area_spenta" ? rfail("funzione_spenta") : rfail(writer.error, writer.message);
   return writer;
-}
-
-export function failureOf(result: ServiceResult<unknown> | ReferentFailure): ReferentFailure | null {
-  return result.ok ? null : (result as ReferentFailure);
 }
 
 export function lsDomainsOf(env: Env): string[] {

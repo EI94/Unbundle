@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { PublicCard, PublicCardText, PublicShell, PublicStateCard } from "@/components/public";
+import { PublicShell, PublicStateCard } from "@/components/public";
 import { ErrorCard } from "./screen";
 
 /**
@@ -21,15 +21,6 @@ export function ReferentShell({ children, footer, client }: { children: ReactNod
     <PublicShell footer={footer} client={client}>
       {children}
     </PublicShell>
-  );
-}
-
-export function LinkCard({ title, body, children }: { title: string; body: string; children?: ReactNode }) {
-  return (
-    <PublicCard title={title}>
-      <PublicCardText>{body}</PublicCardText>
-      {children}
-    </PublicCard>
   );
 }
 

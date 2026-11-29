@@ -9,8 +9,8 @@
  * (WP7b) e cron (WP11).
  *
  * Gli altri comandi (validazione, chiarimenti, esiti, NA a due firme, deroghe,
- * ripieghi, riaperture, inserimenti di Lateral Space, commenti, voci nuove e
- * riclassificazione) costruiscono le loro transizioni e passano da qui.
+ * ripieghi, riaperture, inserimenti di Lateral Space, commenti e riclassificazione)
+ * costruiscono le loro transizioni e passano da qui.
  *
  * Modulo senza import dell'app: l'esecutore arriva da fuori.
  */
@@ -19,13 +19,13 @@ import { z } from "zod";
 import { answerContext, normalizeAnswer } from "../../uc/answers/normalize.ts";
 import { checkReclassification, isPermanentBlocker, parseBlockerScope, type BlockerDef, type ItemBlockerFacts } from "../../uc/blockers.ts";
 import { checkCaseTransition } from "../../uc/case-state.ts";
-import { computeStaleAt, defaultRequiresValidityPeriod, romeDateOf } from "../../uc/freshness.ts";
-import { checkFallback, checkWaiver, gateScopeForItem, isItemOk, isRequired } from "../../uc/gates.ts";
+import { computeStaleAt, romeDateOf } from "../../uc/freshness.ts";
+import { checkFallback, checkWaiver, isItemOk, isRequired } from "../../uc/gates.ts";
 import { checkItemTransition, checkNaProposal, checkNaRejection, type ItemPatch, type ItemSideEffect } from "../../uc/item-state.ts";
 import { addSignature, can, naSignaturePatch, type Signer } from "../../uc/permissions.ts";
 import { sha256Hex, stableStringify } from "../../uc/snapshot.ts";
 import { caseBlockersSql, caseCoreSql, parseCaseCore, rowToCaseBlocker, type CaseCore } from "../../uc/sql/readiness.ts";
-import { cast, join, jsonb, raw, requireRows, toStatement, ucSql, type SqlFragment, type UcStatement } from "../../uc/sql/statement.ts";
+import { cast, join, jsonb, raw, toStatement, ucSql, type SqlFragment, type UcStatement } from "../../uc/sql/statement.ts";
 import {
   NO_ACTIVE_BLOCKER,
   NO_OPEN_CLARIFICATION,
@@ -51,19 +51,15 @@ import {
   type PlannedTransition,
   type TransitionRequest,
 } from "../../uc/sql/transitions.ts";
-import { checkItemKey } from "../../uc/template/ids.ts";
-import { fail, ok, type Actor, type Fallback, type Json, type Result, type Waiver } from "../../uc/types.ts";
+import { fail, ok, type Actor, type Fallback, type Result, type Waiver } from "../../uc/types.ts";
 import {
   CONFIDENCE,
-  ITEM_KINDS,
-  ITEM_SECTIONS,
   LEVERS,
   PERIMETERS,
   PERSONAL_PRIVACY_CLASSES,
   PHASES,
   PRIORITIES,
   PRIVACY_CLASSES,
-  RESPONSE_TYPES,
   SOURCE_BASIS,
   VALUE_VISIBILITY,
   HEALTH_PRIVACY_CLASS,
@@ -950,29 +946,6 @@ const ItemFieldsSchema = z.object({
   requiresValidityPeriod: z.boolean(),
 });
 
-const AddItemSchema = ItemFieldsSchema.partial({
-  explanation: true,
-  why: true,
-  example: true,
-  help: true,
-  priority: true,
-  valueVisibility: true,
-  servesFor: true,
-  availability: true,
-  perimeter: true,
-  levers: true,
-  ownerRoleKey: true,
-  freshnessDays: true,
-  requiresValidityPeriod: true,
-}).extend({
-  key: z.string().trim().min(3).max(160),
-  kind: z.enum(ITEM_KINDS),
-  section: z.enum(ITEM_SECTIONS),
-  parentKey: z.string().trim().max(160).nullish(),
-  responseType: z.enum(RESPONSE_TYPES).nullish(),
-  responseConfig: z.record(z.string(), z.unknown()).optional(),
-});
-
 /** Nomi dei campi per il payload dell'evento (snake_case, solo codici). */
 function eventFields(keys: readonly string[]): string[] {
   return keys
@@ -985,83 +958,6 @@ function textsOf(v: { title?: string | null; explanation?: string | null; why?: 
   const out: Record<string, string> = {};
   for (const k of ["title", "explanation", "why", "example", "help"] as const) if (typeof v[k] === "string") out[k] = v[k]!;
   return out;
-}
-
-/**
- * Voce nuova nel catalogo (ls_lead o ls_analista). Chiave secondo lo schema
- * degli ID del tipo, testi scansionati, blocchi ricalcolati (`checkReclassification`):
- * nasce `bloccata` se un blocco attivo la riguarda. `settings.client_text` torna vero.
- */
-export async function addItem(executor: UcExecutor, ctx: UcCommandContext, input: unknown): Promise<Result<{ itemId: string; status: ItemStatus }>> {
-  if (!can(actorRoles(ctx), "proporre_voci")) return fail("attore_non_ammesso", "Solo Lateral Space aggiunge voci al catalogo.");
-  const parsed = AddItemSchema.safeParse(input);
-  if (!parsed.success) return fail("dati_non_validi", parsed.error.issues[0]?.message ?? "Controlla la voce.");
-  const v = parsed.data;
-  const text = checkLsText({ ...textsOf(v), config: (v.responseConfig ?? {}) as Json });
-  if (!text.ok) return text;
-  if (JSON.stringify(v.responseConfig ?? {}).length > 20_000) return fail("dati_non_validi", "La configurazione della risposta è troppo lunga.");
-  const c = cast(ctx.caseId, "uuid");
-  const [caseRows, entityRows, parentRows] = await executor.batch([
-    caseCoreSql(ctx.workspaceId, ctx.caseId),
-    toStatement(ucSql`SELECT key FROM uc_items WHERE case_id = ${c} AND kind = 'entita' AND deleted_at IS NULL`),
-    toStatement(ucSql`SELECT id, key FROM uc_items WHERE case_id = ${c} AND key = ${cast(v.parentKey ?? "", "text")} AND deleted_at IS NULL`),
-  ]);
-  const core = parseCaseCore(caseRows[0]);
-  if (!core) return fail("non_trovato", CASE_NOT_FOUND);
-  if (core.status === "chiuso") return fail("caso_chiuso", ITEM_MESSAGES.caso_chiuso);
-  const keyIssue = checkItemKey({ key: v.key, kind: v.kind, parent: v.parentKey ?? null }, new Set(entityRows.map((r) => String(r.key))));
-  if (keyIssue) return fail(keyIssue.code, keyIssue.message);
-  const parentId = v.parentKey ? (parentRows[0] ? String(parentRows[0].id) : null) : null;
-  if (v.parentKey && !parentId) return fail("parent_non_trovato", "La voce genitore non esiste nel caso.");
-  const blockers = await loadBlockerDefs(executor, ctx.caseId);
-  const facts: ItemBlockerFacts = { kind: v.kind, privacyClass: v.privacyClass, availability: v.availability ?? [], perimeter: v.perimeter ?? null, explicitBlockedBy: [] };
-  const reclass = checkReclassification({ before: null, after: facts, itemStatus: null, existingLinks: [], defs: blockers.defs, blockerStatus: blockers.status });
-  if (!reclass.ok) return reclass;
-  const status: ItemStatus = reclass.value.initialStatus ?? "da_chiedere";
-  const scope = gateScopeForItem({ requestModuleKey: null, servesFor: v.servesFor ?? [], perimeter: v.perimeter ?? null }, core.policy);
-  const itemId = randomUUID();
-  const responseType = v.responseType ?? null;
-  const spec: Record<string, Json> = scope.defaultsApplied.length ? { defaults_applied: scope.defaultsApplied } : {};
-  const statusReason = status === "bloccata" ? `Bloccata: ${[...reclass.value.activeKeys].sort().join(", ")}`.slice(0, 500) : null;
-  const statements: UcStatement[] = [
-    caseRevisionSql({ workspaceId: ctx.workspaceId, caseId: ctx.caseId, expectStatus: [core.status] }),
-    toStatement(
-      requireRows(
-        ucSql`INSERT INTO uc_items (id, case_id, key, kind, section, parent_item_id, title, explanation, why, example, help, spec, priority, serves_for,
-  privacy_class, value_visibility, availability, perimeter, levers, response_type, response_config, in_gate_scope, status, status_reason,
-  status_changed_at, owner_role_key, requires_validity_period, freshness_days, sort_order, created_by_user_id)
-VALUES (${cast(itemId, "uuid")}, ${c}, ${cast(v.key, "text")}, ${cast(v.kind, "text")}, ${cast(v.section, "text")}, ${cast(parentId, "uuid")},
-  ${cast(v.title, "text")}, ${cast(v.explanation ?? null, "text")}, ${cast(v.why ?? null, "text")}, ${cast(v.example ?? null, "text")}, ${cast(v.help ?? null, "text")},
-  ${jsonb(spec)}, ${cast(v.priority ?? null, "text")}, ${jsonb(scope.servesFor)}, ${cast(v.privacyClass, "text")}, ${cast(v.valueVisibility ?? "owner_e_ls", "text")},
-  ${jsonb(v.availability ?? [])}, ${cast(scope.perimeter, "text")}, ${jsonb(v.levers ?? [])}, ${cast(responseType, "text")}, ${jsonb(v.responseConfig ?? {})},
-  ${cast(scope.inGateScope, "boolean")}, ${cast(status, "text")}, ${cast(statusReason, "text")}, now(), ${cast(v.ownerRoleKey ?? null, "text")},
-  ${cast(v.requiresValidityPeriod ?? defaultRequiresValidityPeriod(responseType), "boolean")}, ${cast(v.freshnessDays ?? null, "int")},
-  (SELECT coalesce(max(sort_order), 0) + 1 FROM uc_items WHERE case_id = ${c}), ${cast(actorUserId(ctx), "uuid")})
-ON CONFLICT (case_id, key) DO NOTHING RETURNING id`,
-        1,
-        "chiave_in_uso",
-      ),
-    ),
-  ];
-  const links = reclass.value.add.flatMap((l) => (blockers.ids.get(l.key) ? [{ itemId, blockerId: blockers.ids.get(l.key)!, origin: l.origin }] : []));
-  if (links.length) statements.push(itemBlockerLinksInsertSql(links));
-  statements.push(
-    toStatement(ucSql`UPDATE uc_cases SET settings = jsonb_set(settings, '{client_text}', 'true'::jsonb) WHERE id = ${c}`),
-    toStatement(
-      eventInsertSql({
-        type: "voce.creata",
-        workspaceId: ctx.workspaceId,
-        caseId: ctx.caseId,
-        actor: eventActorFrom(ctx.actor),
-        targetType: "voce",
-        targetId: itemId,
-        toState: status,
-        payload: { item_key: v.key, kind: v.kind, fields: eventFields(Object.keys(v)) },
-      }),
-    ),
-  );
-  const run = await runCommand(executor, statements, ITEM_MESSAGES);
-  return run.ok ? ok({ itemId, status }) : run;
 }
 
 const UpdateItemSchema = ItemFieldsSchema.partial().extend({

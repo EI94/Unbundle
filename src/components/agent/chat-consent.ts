@@ -57,8 +57,3 @@ export async function loadChatConsent(workspaceId: string, fetchImpl: (input: st
 export function isConsentError(error: { message?: unknown } | null | undefined): boolean {
   return typeof error?.message === "string" && error.message.includes(CHAT_CONSENT_ERROR);
 }
-
-/** Il campo per scrivere si vede, tranne quando manca l'ok; mentre si controlla resta spento. */
-export function composerState(consent: ChatConsent): "aperto" | "spento" | "avviso" {
-  return consent.state === "missing" ? "avviso" : consent.state === "checking" ? "spento" : "aperto";
-}

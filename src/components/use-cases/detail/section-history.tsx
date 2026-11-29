@@ -12,7 +12,6 @@ import { cn } from "@/lib/utils";
 
 /** I testi del capitolo (§6.6, §14.3). */
 export const HISTORY_TEXT = Object.freeze({
-  title: "Storia",
   created: "Creato",
   decision: "Decisione:",
   edited: "Modificato",

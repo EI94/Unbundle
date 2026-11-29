@@ -17,8 +17,6 @@ import type { GranolaTokens } from "./token-crypto.ts";
 
 export const GRANOLA_CLIENT_NAME = "Unbundle";
 export const GRANOLA_SCOPES = ["openid", "email", "profile", "offline_access"] as const;
-/** Quanto vale uno stato del collegamento: 10 minuti. */
-export const GRANOLA_STATE_TTL_MS = 10 * 60 * 1000;
 const TOKEN_TIMEOUT_MS = 15_000;
 
 // ─── Indirizzi e documento del cliente ───────────────────────────────

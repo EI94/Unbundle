@@ -23,7 +23,6 @@ export const INPUT_ERRORS = Object.freeze({
   askLong: `Al massimo ${PROGRAM_LIMITS.askText} caratteri.`,
   asksMany: `Al massimo ${PROGRAM_LIMITS.asksMax} decisioni.`,
   date: "Scegli un giorno.",
-  note: `Al massimo ${PROGRAM_LIMITS.checkinNote} caratteri.`,
 });
 
 const MULTIPLIERS: ReadonlyArray<[RegExp, number]> = [

@@ -10,7 +10,6 @@ import "server-only";
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { contextStoreReady } from "@/lib/db/queries/context-store";
-import { contextEvents } from "@/lib/db/schema";
 import { CONTEXT_TEXT } from "@/lib/context/text";
 import { contextAbilities, type ContextAbilities, type ContextActor } from "@/lib/context/visibility";
 import type { ContextChannel, ContextEventAction } from "@/lib/context/vocab";
@@ -122,21 +121,6 @@ export function bumpProposalsOnFactsStatement(workspaceId: string, factIds: read
       FOR UPDATE OF p
     )
     UPDATE context_proposals p SET version = p.version + 1, updated_at = now() FROM locked WHERE p.id = locked.id`);
-}
-
-/** Una riga di storia scritta da sola (fuori da un batch). */
-export async function writeEvent(e: ContextEventInput): Promise<void> {
-  await db.insert(contextEvents).values({
-    workspaceId: e.workspaceId,
-    action: e.action,
-    channel: e.channel,
-    actorUserId: e.actorUserId ?? null,
-    sourceId: e.sourceId ?? null,
-    factId: e.factId ?? null,
-    commitmentId: e.commitmentId ?? null,
-    questionId: e.questionId ?? null,
-    detail: e.detail ?? {},
-  });
 }
 
 // ─── Transazioni senza passi interattivi ─────────────────────────────
