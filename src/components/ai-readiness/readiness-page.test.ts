@@ -62,6 +62,20 @@ await installAppModules({
   ]
     .map((name) => `export async function ${name}() { return { ok: true }; }`)
     .join("\n"),
+  // (Aree predefinite) Le cifre del blocco «Aree aziendali» e le sue azioni.
+  "@/lib/db/queries/ai-readiness-areas": ["listAreaPeople", "listAreaSources"].map((name) => `export const ${name} = ${read(name)};`).join("\n"),
+  "@/lib/actions/ai-readiness-areas": [
+    "setReadinessAreasOptionsAction",
+    "addReadinessAreasAction",
+    "renameReadinessAreaAction",
+    "moveReadinessAreaAction",
+    "deleteReadinessAreaAction",
+    "resolveUnmatchedAreaAction",
+    "copyReadinessAreasAction",
+    "changeRespondentAreaAction",
+  ]
+    .map((name) => `export async function ${name}() { return { ok: true }; }`)
+    .join("\n"),
 });
 await enableTsxImports();
 // Il router finto: `replace` e `push` li racconta a `fake.onNavigate`, per seguire le ancore di prima nel browser.
@@ -99,6 +113,10 @@ interface Scenario {
   people?: number;
   proposals?: number;
   exports?: number;
+  /** (Aree predefinite) L'elenco della rilevazione: i nomi, nell'ordine. */
+  areas?: { enabled: boolean; allowOther?: boolean; list: string[]; transversal?: string[] };
+  /** (Aree predefinite) Quante altre rilevazioni del workspace hanno un elenco da copiare. */
+  sources?: number;
 }
 
 function setUp(s: Scenario = {}) {
@@ -114,6 +132,9 @@ function setUp(s: Scenario = {}) {
     scoringConfig: {
       ...(s.link === false ? {} : { openLinkTokenHash: "h".repeat(64), openLinkCopies: [{ h: "copia-hash-1", at: now.toISOString() }] }),
       ...(s.expected === null ? {} : { expectedRespondents: s.expected ?? 120 }),
+      ...(s.areas
+        ? { areas: { enabled: s.areas.enabled, allowOther: s.areas.allowOther ?? false, list: s.areas.list.map((name, i) => ({ id: `area0000${i}`, name })), transversal: s.areas.transversal ?? [] } }
+        : {}),
     },
   };
   const people = Array.from({ length: s.people ?? 0 }, (_, i) => ({
@@ -148,8 +169,17 @@ function setUp(s: Scenario = {}) {
       aggregationThresholdMet: responses >= 5,
       pillarScores,
       sectionScores,
-      units: responses ? [{ unit: "Vendite", respondentCount: 6, aggregationThresholdMet: true, overallScore: 3.4, bottleneckPillar: "context", pillarScores: {} }, { unit: "Amministrazione", respondentCount: 2, aggregationThresholdMet: false, overallScore: null, bottleneckPillar: null, pillarScores: {} }] : [],
+      units: s.areas?.enabled
+        ? // Accese: ogni area dell'elenco, nell'ordine, anche senza risposte (la prima sopra la soglia).
+          s.areas.list.map((name, i) => ({ unit: name, respondentCount: i === 0 ? 6 : i === 1 ? 2 : 0, aggregationThresholdMet: i === 0, overallScore: i === 0 ? 3.4 : null, bottleneckPillar: i === 0 ? "context" : null, pillarScores: {} }))
+        : responses
+          ? [{ unit: "Vendite", respondentCount: 6, aggregationThresholdMet: true, overallScore: 3.4, bottleneckPillar: "context", pillarScores: {} }, { unit: "Amministrazione", respondentCount: 2, aggregationThresholdMet: false, overallScore: null, bottleneckPillar: null, pillarScores: {} }]
+          : [],
+      areaSummary: s.areas?.enabled ? { transversal: 1, unmatched: 2 } : null,
     }),
+    listAreaPeople: async () => people.map((p, i) => ({ unit: p.organizationUnit, submitted: i < responses, invited: Boolean(p.email) })),
+    listAreaSources: async () =>
+      Array.from({ length: s.sources ?? 0 }, (_, i) => ({ id: `00000000-0000-4000-8000-00000000000${i}`, name: `Rilevazione precedente ${i + 1}`, areas: [{ id: "areaprec1", name: "Logistica" }] })),
     listRespondentsByAssessment: async () => people,
     listUseCaseSubmissionsByAssessment: async () =>
       Array.from({ length: s.proposals ?? 0 }, (_, i) => ({ id: `u${i}`, title: `Idea di prova ${i + 1}`, riskLevel: "Alta", frequency: "Ogni settimana", linkedUseCaseId: i === 0 ? "00000000-0000-4000-8000-0000000000c1" : null })),
@@ -399,6 +429,91 @@ test("the page payload: people, invites and the link only to whoever manages; to
     if (scheda === "raccolta") assert.ok(people.slice(0, 3).every((piece) => json.includes(piece)), "chi gestisce vede le persone");
     for (const secret of toNobody) assert.ok(!json.includes(secret), `chi gestisce, ${scheda}: ${secret} nella pagina`);
   }
+});
+
+// ── (Aree predefinite, docs/ai-readiness/AREE-PREDEFINITE.md) ────────────────────────────────────────────────────
+// Nomi di aree generici, come nella specifica; nessun nome di cliente.
+
+const NINE = ["Vendite", "Finanza", "Operazioni", "Sviluppo", "Acquisti", "Marketing", "Qualità", "Logistica", "Legale"];
+
+test("(aree predefinite) Impostazioni: «Aree aziendali» to whoever manages, with counts per area, the warning, «Da abbinare» and the copy folded", async () => {
+  const scenario: Scenario = { responses: 3, people: 6, expected: 24, areas: { enabled: true, list: NINE }, sources: 1 };
+  const html = await render(scenario, { scheda: "impostazioni" });
+  const text = checkScreen(html, "aree");
+  for (const piece of ["Aree aziendali", "Usa aree predefinite", "Consenti «Un'altra area»", "Le aree, nell'ordine del menu", "Aggiungi aree", "Copia da un'altra rilevazione"]) assert.ok(text.includes(piece), piece);
+  // RF-2: accanto a ogni area le risposte e gli inviti collegati; Vendite ha le persone 0, 2, 4 (risposte 0 e 2).
+  assert.ok(text.includes("Vendite 2 risposte · 0 inviti"), "Vendite con le sue cifre");
+  assert.ok(text.includes("Finanza 0 risposte · 0 inviti"), "un'area senza persone ha le sue cifre");
+  // RF-6: l'avviso, con le parole della specifica.
+  assert.ok(text.includes("Con 24 risposte attese e 9 aree, è probabile che alcune aree restino sotto soglia."));
+  // RF-7, CA-6: l'area libera «Amministrazione» (persone 1, 3, 5: un invito, una risposta) è da abbinare, nella piega chiusa.
+  assert.deepEqual(folds(html), [{ id: "aree-da-abbinare", open: false }, { id: "aree-copia", open: false }]);
+  assert.match(html, /Amministrazione<\/span><span class="text-muted-foreground">1 risposta · 1 invito</);
+  // Il pieno resta uno: il blocco non ne aggiunge.
+  const without = await render({ ...scenario, areas: undefined, sources: 0 }, { scheda: "impostazioni" });
+  assert.equal(filledButtons(html).length, filledButtons(without).length);
+  assert.ok(visibleText(without).includes("Aree aziendali") && visibleText(without).includes("Spento: chi risponde sceglie"), "spento: il blocco c'è, l'interruttore spento");
+  // Chi non gestisce: niente blocco, niente cifre.
+  for (const role of ["analyst", "contributor"]) {
+    const other = await render({ ...scenario, role }, { scheda: "impostazioni" });
+    assert.doesNotMatch(visibleText(other), /Aree aziendali|Usa aree predefinite|da abbinare/i, role);
+  }
+});
+
+test("(aree predefinite) Risultati: every area of the list in its order, also without answers; «sotto soglia» without scores (CA-3, CA-13)", async () => {
+  const list = ["Sales", "Corporate Finance", "Operations & Administration", "Deal Flow"];
+  const html = await render({ responses: 9, people: 9, areas: { enabled: true, list } });
+  const text = checkScreen(html, "risultati per area");
+  // Le righe stanno nella piega chiusa: si leggono nel HTML.
+  const row = (name: string, fact: string) => `>${name.replace(/&/g, "&amp;")}</span><span class="text-muted-foreground">${fact}<`;
+  const at = list.map((name) => html.indexOf(`>${name.replace(/&/g, "&amp;")}</span>`));
+  assert.ok(at.every((i) => i >= 0) && at.every((i, k) => k === 0 || i > at[k - 1]), `le aree nell'ordine dell'elenco: ${at.join(", ")}`);
+  assert.ok(html.includes(row("Sales", "6 risposte · 3,4 · più debole: Contesto")), "sopra la soglia: il punteggio");
+  assert.ok(html.includes(row("Corporate Finance", "2 risposte · sotto soglia: servono 5 risposte")), "CA-13: sotto soglia, senza punteggio");
+  assert.ok(html.includes(row("Deal Flow", "0 risposte · sotto soglia: servono 5 risposte")), "un'area senza risposte compare");
+  assert.ok(html.includes('data-testid="readiness-outside-areas">Fuori dalle aree: 1 trasversale, 2 da abbinare. Restano nei risultati generali.<'));
+  assert.deepEqual(folds(html), [{ id: "per-area", open: false }, { id: "per-team", open: false }]);
+  assert.ok(text.includes("Per sezione") && text.includes("Per area 4 aree"), "D5: sezioni del questionario, aree aziendali");
+  // Spente: i team di prima, solo quelli con risposte, senza «sotto soglia».
+  const off = await render({ responses: 9, people: 9 });
+  assert.ok(off.includes(row("Amministrazione", "2 risposte · servono 5 risposte")) && !off.includes("Fuori dalle aree"));
+});
+
+test("(aree predefinite) Raccolta: a person opens «Cambia area», also with the areas off; on, the area of the list, «Trasversale» or «da abbinare»", async () => {
+  const off = await render({ responses: 2, people: 3 }, { scheda: "raccolta" });
+  assert.equal(off.match(/<button[^>]*aria-haspopup="dialog"[^>]*data-row="persona"/g)?.length, 3, "RF-5: sempre, dalla riga");
+  const on = await render({ responses: 2, people: 3, areas: { enabled: true, list: ["Vendite", "Finanza"] } }, { scheda: "raccolta" });
+  const text = visibleText(on);
+  assert.ok(text.includes("Scheda per i referenti · Vendite · Capoturno magazzino"));
+  assert.ok(text.includes("Questionario per tutti · da abbinare: Amministrazione"), "RF-7: un'area libera resta da abbinare");
+  const marked = visibleText(await render({ responses: 2, people: 3, areas: { enabled: true, list: ["Vendite"], transversal: ["amministrazione"] } }, { scheda: "raccolta" }));
+  assert.ok(marked.includes("Questionario per tutti · Trasversale"), "CA-7: segnata «Trasversale»");
+});
+
+test("(aree predefinite) the page payload: counts, groups to match and the copy sources only to whoever manages", async () => {
+  const scenario: Scenario = { responses: 6, people: 6, areas: { enabled: true, list: NINE }, sources: 1 };
+  const payload = async (role: string, scheda: string) => {
+    setUp({ ...scenario, role });
+    return serverPayload(await page.default({ params: Promise.resolve({ workspaceId: WS }), searchParams: Promise.resolve({ assessment: AS, scheda }) }));
+  };
+  const managerOnly = ["Rilevazione precedente", '"unmatched"', '"invites"', "da abbinare: Amministrazione", '"choice"', "area00000"];
+  for (const role of ["contributor", "analyst", "function_lead"]) {
+    for (const scheda of ["risultati", "raccolta", "insight", "impostazioni"]) {
+      const json = await payload(role, scheda);
+      for (const secret of managerOnly) assert.ok(!json.includes(secret), `${role}, ${scheda}: ${secret} nella pagina`);
+    }
+  }
+  const settings = await payload("transformation_lead", "impostazioni");
+  for (const piece of ["Rilevazione precedente", '"unmatched"', '"invites"']) assert.ok(settings.includes(piece), `chi gestisce: ${piece}`);
+  assert.ok((await payload("transformation_lead", "raccolta")).includes('"choice"'), "chi gestisce: la scelta di «Cambia area»");
+});
+
+test("(aree predefinite, RF-8) creating: «Aree aziendali (facoltative)» folded, off unless ticked", async () => {
+  const html = await render({}, { new: "1" });
+  assert.ok(visibleText(html).includes("Aree aziendali (facoltative)"));
+  assert.match(html, /<div id="[^"]+" hidden="" class="grid gap-3 pt-3" data-testid="create-company-areas">/, "chiusa");
+  assert.match(html, /<input type="checkbox" class="mt-0.5 size-4" name="companyAreas" value="1"\/>/, "spenta finché non si spunta");
+  assert.equal(filledButtons(html).length, 1, "il pieno resta «Crea la rilevazione»");
 });
 
 test("«Domande»: closed rows, «Per tutti (N) | Referenti (N)», «Scarica»; only for whoever manages", async () => {

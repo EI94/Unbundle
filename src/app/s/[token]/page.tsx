@@ -7,7 +7,8 @@ import {
   filterTemplateForTrack,
   questionScopeFromUnknown,
 } from "@/lib/ai-readiness/template-scope";
-import { SURVEY_TEXT, fillSurvey, surveyAreas, surveyFacts, surveyMinutes } from "@/lib/public/survey";
+import { SURVEY_TEXT, fillSurvey, openStartMenu, surveyAreas, surveyFacts, surveyMinutes } from "@/lib/public/survey";
+import { areasActive, areasConfigOf } from "@/lib/ai-readiness/areas";
 import { OpenSurveyStartForm } from "@/components/ai-readiness/open-survey-start-form";
 import { PublicContact, PublicShell } from "@/components/public/public-shell";
 import { PublicCard, PublicCardText, PublicInvalidScreen } from "@/components/public/state-card";
@@ -23,7 +24,7 @@ export const dynamic = "force-dynamic";
  * (Rilascio 10, ondata 4, docs/ui-10/PROPOSTA-10.md §3.11, audit Fuori §3.8) Il guscio unico delle pagine pubbliche,
  * chiaro: il nome del cliente in alto, non cliccabile; H1 «Com'è l'AI nel tuo lavoro?»; «10 minuti · risposte pseudonime ·
  * si salva da solo»; «La tua area» dall'elenco delle aree che la rilevazione conosce già, più «Un'altra area» (senza aree,
- * il campo da scrivere); «Inizia» a tutta larghezza. Niente metodologia interna, nome della rilevazione,
+ * il campo da scrivere; con le aree predefinite solo quelle, `openStartMenu`); «Inizia» a tutta larghezza. Niente metodologia interna, nome della rilevazione,
  * interruttore del tema, email facoltativa (D12). In fondo «Come usiamo le tue risposte» (l'informativa unica, chiusa) e
  * il contatto. Un link sbagliato ha la scheda unica; una raccolta chiusa lo dice. I testi stanno in
  * `src/lib/public/survey.ts`.
@@ -99,7 +100,12 @@ export default async function OpenSurveyLandingPage({
   }
 
   // «La tua area»: le aree che la rilevazione conosce già, scritte come sono (solo lettura). Senza, il campo da scrivere.
-  const areas = surveyAreas((await listRespondentsByAssessment(found.assessment.id)).map((respondent) => respondent.organizationUnit));
+  // (Aree predefinite, RF-4) Accese: solo l'elenco della rilevazione, letto adesso: lo stesso link mostra subito le
+  // modifiche (CA-12).
+  const areasConfig = areasConfigOf(found.assessment.scoringConfig);
+  const menu = areasActive(areasConfig)
+    ? openStartMenu(areasConfig, [])
+    : { areas: surveyAreas((await listRespondentsByAssessment(found.assessment.id)).map((respondent) => respondent.organizationUnit)), other: true };
 
   return (
     <PublicShell
@@ -116,7 +122,7 @@ export default async function OpenSurveyLandingPage({
       <div data-survey-track="everyone">
         <h1 className="mt-6 text-2xl font-semibold tracking-tight break-words">{SURVEY_TEXT.title}</h1>
         <p className="mt-2 text-muted-foreground">{surveyFacts(surveyMinutes(scoredQuestions(found)), named)}</p>
-        <OpenSurveyStartForm openToken={token} named={named} areas={areas} />
+        <OpenSurveyStartForm openToken={token} named={named} areas={menu.areas} other={menu.other} />
       </div>
     </PublicShell>
   );

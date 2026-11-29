@@ -37,7 +37,8 @@ function readExistingUrl(openToken: string): string | null {
 /**
  * L'avvio del questionario dal link aperto (`/s/<token>`). (Rilascio 10, ondata 4, PROPOSTA-10 §3.11) «La tua area»
  * dall'elenco delle aree che la rilevazione conosce già (`areas`, scritte come sono: nessuna si divide in due), con
- * «Un'altra area» da scrivere; senza aree, il campo da scrivere di prima. Niente email facoltativa (D12: a
+ * «Un'altra area» da scrivere; senza aree, il campo da scrivere di prima. (Aree predefinite) Con le aree decise da chi
+ * gestisce, solo quelle, e «Un'altra area» solo se consentita (`other`). Niente email facoltativa (D12: a
  * quell'indirizzo non arrivava niente; il server accetta l'avvio senza, come prima). «Inizia» a tutta larghezza, alto
  * 48 px; da un dispositivo che l'ha già iniziato il pieno è «Riprendi da dove eri» e l'avvio diventa bordato. Campi a 16 px.
  */
@@ -45,11 +46,14 @@ export function OpenSurveyStartForm({
   openToken,
   named,
   areas,
+  other = true,
 }: {
   openToken: string;
   named: boolean;
-  /** Le aree che la rilevazione conosce già (`surveyAreas`); vuoto: si scrive. */
+  /** Le aree che la rilevazione conosce già (`surveyAreas`) o, accese, le aree predefinite (`openStartMenu`); vuoto: si scrive. */
   areas: readonly string[];
+  /** «Un'altra area» in fondo al menu: sempre con le aree spente; con le aree predefinite solo se consentita (RF-3). */
+  other?: boolean;
 }) {
   const router = useRouter();
   const action = startOpenSurveyAction.bind(null, openToken);
@@ -110,6 +114,7 @@ export function OpenSurveyStartForm({
             firstName: String(data.get("firstName") ?? ""),
             lastName: String(data.get("lastName") ?? ""),
             organizationUnit: String(data.get("organizationUnit") ?? ""),
+            areas,
           });
           if (Object.keys(errors).length > 0) {
             event.preventDefault();
@@ -166,7 +171,7 @@ export function OpenSurveyStartForm({
                   {name}
                 </option>
               ))}
-              <option value={OTHER_AREA}>{S.areaOther}</option>
+              {other ? <option value={OTHER_AREA}>{S.areaOther}</option> : null}
             </select>
           ) : (
             // Nessuna area ancora: si scrive, come prima.

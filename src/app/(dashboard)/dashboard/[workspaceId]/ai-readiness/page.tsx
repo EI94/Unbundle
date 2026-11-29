@@ -11,6 +11,8 @@ import {
   listRespondentsByAssessment,
   listUseCaseSubmissionsByAssessment,
 } from "@/lib/db/queries/ai-readiness";
+import { listAreaPeople, listAreaSources } from "@/lib/db/queries/ai-readiness-areas";
+import { areaThresholdWarning, areasActive, areasConfigOf, summarizeAreas } from "@/lib/ai-readiness/areas";
 import { readinessPillarText } from "@/lib/programma/text";
 import { questionScopeFromUnknown } from "@/lib/ai-readiness/template-scope";
 import { findUncoveredInternalPillarIds } from "@/lib/ai-readiness/survey-track";
@@ -139,6 +141,9 @@ export default async function AiReadinessPage({
   const expected = expectedRespondentsOf(assessment.scoringConfig);
   const scoring = record(assessment.scoringConfig);
   const hasOpenLink = typeof scoring.openLinkTokenHash === "string";
+  // (Aree predefinite) L'elenco della rilevazione; acceso, la lettura per area e gli inviti seguono quello.
+  const areasConfig = areasConfigOf(assessment.scoringConfig);
+  const activeAreas = areasActive(areasConfig) ? areasConfig.list : null;
   const draftInsights = insights.filter((insight) => insight.validationStatus === "draft").length;
   const stage = readinessStage({
     status: assessment.status,
@@ -192,8 +197,16 @@ export default async function AiReadinessPage({
         attention={attention}
         missingInternal={missing.map((id) => readinessPillarText(id))}
         inviteHref={manages ? href("raccolta", INVITE_PANEL) : null}
+        // (Aree predefinite, RF-6) Accese: ogni area dell'elenco, nell'ordine, anche senza risposte; fuori dalle aree
+        // solo i conteggi di «Trasversale» e «Da abbinare».
+        areaMode={activeAreas !== null}
+        outside={
+          activeAreas && dashboard?.areaSummary && dashboard.areaSummary.transversal + dashboard.areaSummary.unmatched > 0
+            ? T.results.outsideAreas(dashboard.areaSummary.transversal, dashboard.areaSummary.unmatched)
+            : null
+        }
         teams={(dashboard?.units ?? [])
-          .filter((unit) => unit.respondentCount > 0)
+          .filter((unit) => activeAreas !== null || unit.respondentCount > 0)
           // Sotto la soglia un team non ha punteggi: il calcolo non li fa, e la pagina non li passa comunque.
           .map((unit) => ({
             unit: unit.unit,
@@ -225,7 +238,8 @@ export default async function AiReadinessPage({
                 everyoneSections: sectionOptions.filter((s) => s.audience !== "internal").map(({ id, title, area }) => ({ id, title, area })),
                 sections: sectionOptions.map(({ id, title, audience, area }) => ({ id, title, audience, area })),
                 useCaseBlocks: USE_CASE_FORM_BLOCKS.map((block) => ({ id: block.id, title: block.title, subtitle: block.subtitle })),
-                people: respondents.map((r) => ({ id: r.id, ...personRowView(r) })),
+                people: respondents.map((r) => ({ id: r.id, ...personRowView(r, areasConfig) })),
+                areas: activeAreas,
                 useCaseBase: hub ? `/dashboard/${workspaceId}/use-cases/` : `/dashboard/${workspaceId}/portfolio/review/`,
               }
             : null
@@ -263,6 +277,23 @@ export default async function AiReadinessPage({
     );
   } else {
     const privacy = record(assessment.privacyConfig);
+    // (Aree predefinite) Il blocco «Aree aziendali» con le sue cifre (risposte e inviti per area, gruppi da abbinare):
+    // si calcola e si manda solo a chi gestisce.
+    const areasView = manages
+      ? await (async () => {
+          const [people, sources] = await Promise.all([listAreaPeople(assessment.id), listAreaSources(workspaceId, assessment.id)]);
+          const summary = summarizeAreas(people, areasConfig);
+          return {
+            enabled: areasConfig.enabled,
+            allowOther: areasConfig.allowOther,
+            list: summary.areas.map(({ id, name, responses, invites, people: linked }) => ({ id, name, responses, invites, people: linked })),
+            unmatched: summary.unmatched.map(({ key, label, responses, invites }) => ({ key, label, responses, invites })),
+            transversal: { responses: summary.transversal.responses, people: summary.transversal.people },
+            warning: activeAreas ? areaThresholdWarning({ expected, areas: activeAreas.length, threshold: assessment.aggregationThreshold }) : null,
+            sources: sources.map((source) => ({ id: source.id, label: T.areas.copyOption(source.name, source.areas.length) })),
+          };
+        })()
+      : null;
     body = (
       <SettingsTab
         workspaceId={workspaceId}
@@ -279,6 +310,7 @@ export default async function AiReadinessPage({
           when: DATE_TIME.format(item.createdAt),
           personal: item.includedPersonalData,
         }))}
+        areas={areasView}
       />
     );
   }

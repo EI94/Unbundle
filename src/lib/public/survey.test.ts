@@ -152,12 +152,14 @@ test("«La tua area»: the areas the assessment already knows, written as they a
   ]);
   assert.deepEqual(surveyAreas([]), []);
   const page = code("src/app/s/[token]/page.tsx");
-  assert.match(page, /const areas = surveyAreas\(\(await listRespondentsByAssessment\(found\.assessment\.id\)\)\.map\(\(respondent\) => respondent\.organizationUnit\)\);/);
-  assert.match(page, /<OpenSurveyStartForm openToken=\{token\} named=\{named\} areas=\{areas\} \/>/);
+  // (Aree predefinite, CA-1) Spente, come prima; accese, l'elenco della rilevazione (`openStartMenu`, provato in areas.test.ts).
+  assert.match(page, /: \{ areas: surveyAreas\(\(await listRespondentsByAssessment\(found\.assessment\.id\)\)\.map\(\(respondent\) => respondent\.organizationUnit\)\), other: true \};/);
+  assert.match(page, /const menu = areasActive\(areasConfig\)\s*\? openStartMenu\(areasConfig, \[\]\)/);
+  assert.match(page, /<OpenSurveyStartForm openToken=\{token\} named=\{named\} areas=\{menu\.areas\} other=\{menu\.other\} \/>/);
   const form = code("src/components/ai-readiness/open-survey-start-form.tsx");
   assert.match(form, /\{areas\.length > 0 \? \(\s*<select/, "con aree: l'elenco");
   assert.match(form, /\{areas\.map\(\(name\) => \(/);
-  assert.match(form, /<option value=\{OTHER_AREA\}>\{S\.areaOther\}<\/option>/, "più «Un'altra area», da scrivere");
+  assert.match(form, /\{other \? <option value=\{OTHER_AREA\}>\{S\.areaOther\}<\/option> : null\}/, "più «Un'altra area», da scrivere (con le aree predefinite solo se consentita)");
   assert.match(form, /\) : \(\s*<Input\s+id="organizationUnit"\s+name="organizationUnit"/, "senza aree: il campo da scrivere di prima");
   assert.ok(!("areas" in SURVEY_TEXT), "nessun elenco scritto a mano");
 });
