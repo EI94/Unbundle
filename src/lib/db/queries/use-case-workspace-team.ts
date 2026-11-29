@@ -38,6 +38,7 @@ import { WORKSPACE_TEAM_PROBE_SQL, WORKSPACE_TEAM_ROLES, type WorkspaceTeamRole 
 import { addCaseMember, loadCaseRoles, loadUserContext, removeCaseMember, type UcCommandContext } from "./uc-cases.ts";
 import {
   addCaseOnlyGrantStatements,
+  caseGrantRows,
   caseOnlyDossierTarget,
   caseOnlyLeaveCaseStatements,
   caseOnlyMemberIds,
@@ -834,29 +835,20 @@ export interface BuilderRow {
 async function caseOnlyRowsOf(executor: UcExecutor, workspaceId: string, userIds: readonly string[], withCli: ReadonlySet<string>): Promise<Map<string, NonNullable<BuilderRow["caseOnly"]>>> {
   const out = new Map<string, NonNullable<BuilderRow["caseOnly"]>>();
   if (!userIds.length) return out;
-  const [rows] = await executor.batch([
-    toStatement(ucSql`SELECT g.user_id, u.id AS use_case_id, coalesce(u.code, '') AS code, d.id AS case_id, d.status AS case_status,
-  EXISTS (SELECT 1 FROM uc_case_members m WHERE m.case_id = d.id AND m.user_id = g.user_id) AS member
-FROM use_case_external_builders g
-JOIN use_cases u ON u.id = g.use_case_id AND u.workspace_id = g.workspace_id
-LEFT JOIN LATERAL (SELECT c.id, c.status FROM uc_cases c WHERE c.workspace_id = g.workspace_id AND c.portfolio_use_case_id = u.id AND c.setup_completed_at IS NOT NULL
-  ORDER BY (c.status <> 'chiuso') DESC, c.created_at DESC LIMIT 1) d ON true
-WHERE g.workspace_id = ${cast(workspaceId, "uuid")} AND g.user_id = ANY (${cast([...userIds], "uuid[]")})
-ORDER BY u.code NULLS LAST, u.id`),
-  ]);
+  const rows = await caseGrantRows(executor, { workspaceId, userIds });
   for (const userId of userIds) {
-    const mine = rows.filter((r) => String(r.user_id).toLowerCase() === userId);
-    const codes = mine.map((r) => String(r.code)).filter(Boolean);
-    const closed = mine.find((r) => r.case_status === "chiuso");
-    const toAdd = mine.find((r) => r.case_id && r.case_status !== "chiuso" && r.member !== true);
+    const mine = rows.filter((r) => r.userId === userId.toLowerCase());
+    const codes = mine.map((r) => r.code).filter(Boolean);
+    const closed = mine.find((r) => r.caseStatus === "chiuso");
+    const toAdd = mine.find((r) => r.caseId && r.caseStatus !== "chiuso" && !r.member);
     const state: CaseOnlyRowState = !mine.length
       ? { kind: "senza_caso" }
       : closed
-        ? { kind: "chiuso", code: String(closed.code) }
+        ? { kind: "chiuso", code: closed.code }
         : toAdd
-          ? { kind: "da_aggiungere", code: String(toAdd.code) }
+          ? { kind: "da_aggiungere", code: toAdd.code }
           : { kind: "cli", connected: withCli.has(userId) };
-    out.set(userId, { codes, useCaseIds: mine.map((r) => String(r.use_case_id)), state });
+    out.set(userId, { codes, useCaseIds: mine.map((r) => r.useCaseId), state });
   }
   return out;
 }

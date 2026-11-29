@@ -55,7 +55,7 @@ test("la conferma di «Togli» la sceglie removeRoleConfirmText, con i ruoli del
   // (8.0d-2) Prima la riga di «Solo questo use case» (esce dal caso e, senza altri casi, dal workspace), poi la regola di prima.
   assert.match(
     source,
-    /caseOnlyRow\(member, role\) \? caseOnlyRemoveRoleText\(caseOnlyOf\.get\(member\.userId\.toLowerCase\(\)\) \?\? 0\) : removeRoleConfirmText\(member\.roles, role, builds\(member, role\)\)/,
+    /caseOnlyRow\(member, role\) \? caseOnlyRemoveRoleText\(caseOnlyOf\.get\(member\.userId\.toLowerCase\(\)\) \?\? false\) : removeRoleConfirmText\(member\.roles, role, builds\(member, role\)\)/,
   );
   assert.match(source, /<DialogDescription>\s*\{removeText\(removing\.member, removing\.role\)\}\s*<\/DialogDescription>/);
   assert.doesNotMatch(source, /Smette subito/, "nessun testo di conferma scritto nel pannello");
@@ -76,14 +76,14 @@ test("(8.0d-2) la riga di «Solo questo use case»: «Osservatore · costruisce 
       candidates: [],
       canManage: true,
       builderIds: [E, P],
-      caseOnlyMembers: [{ userId: E.toUpperCase(), otherCases: 0 }],
+      caseOnlyMembers: [{ userId: E.toUpperCase(), otherCases: false }],
     }),
   );
   assert.match(html, /Ettore Esterno[\s\S]*Osservatore · costruisce · solo questo use case/);
   assert.match(html, /Paola Prova[\s\S]*>Osservatore · costruisce</, "chi costruisce da fuori nella 8.0c come prima");
   assert.equal(people.MEMBER_CASE_ONLY_LABEL, "Osservatore · costruisce · solo questo use case");
-  assert.equal(people.caseOnlyRemoveRoleText(0), "Esce anche dal workspace: lavorava solo a questo use case.");
-  assert.match(people.caseOnlyRemoveRoleText(1), /^Esce da questo use case: i compiti che ha qui tornano da prendere\./);
+  assert.equal(people.caseOnlyRemoveRoleText(false), "Esce anche dal workspace: lavorava solo a questo use case.");
+  assert.match(people.caseOnlyRemoveRoleText(true), /^Esce da questo use case: i compiti che ha qui tornano da prendere\./);
   assert.equal(people.MEMBER_CASE_ONLY_ROLE_TEXT, "Lavora solo a questo use case: nel team resta osservatore.");
 });
 

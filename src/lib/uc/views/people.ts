@@ -90,8 +90,8 @@ export { CASE_ONLY_ADD_PARAM } from "../../auth/case-only.ts";
  * (8.0d-2) La conferma quando si toglie la riga di chi è «Solo questo use case»: senza altri casi esce anche dal workspace
  * (§2.4, §2.9); con altri casi esce solo da questo, e i suoi compiti qui tornano da prendere.
  */
-export function caseOnlyRemoveRoleText(otherCases: number): string {
-  return otherCases > 0
+export function caseOnlyRemoveRoleText(otherCases: boolean): string {
+  return otherCases
     ? "Esce da questo use case: i compiti che ha qui tornano da prendere. Lavora ancora agli altri suoi casi."
     : "Esce anche dal workspace: lavorava solo a questo use case.";
 }

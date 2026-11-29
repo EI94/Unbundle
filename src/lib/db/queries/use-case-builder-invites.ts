@@ -34,6 +34,7 @@ import { cast, raw, requireRows, toStatement, ucSql, type SqlFragment, type UcSt
 import { fail, ok, type Result } from "../../uc/types.ts";
 import { createInviteToken, hashInviteToken, normalizeInviteEmail, WORKSPACE_INVITE_EXPIRES_IN_DAYS } from "../../workspace-invite-token.ts";
 import { EXTERNAL_BUILDERS_PROBE_SQL } from "../use-case-hub-builders-ddl.ts";
+import { caseGrantSql } from "./use-case-builders.ts";
 import { CASE_ONLY_PROBE_SQL } from "../use-case-hub-case-only-ddl.ts";
 import { runUcBatch, type UcExecutor } from "../uc-executor.ts";
 
@@ -318,9 +319,8 @@ RETURNING i.id`),
   SELECT inv.id, ${ws}, ${uc} FROM inv
   RETURNING invitation_id
 )
-SELECT uc_require(count(*) = 1, 'condizioni_cambiate') AS ok, min(bi.invitation_id::text) AS invitation_id,
-  (SELECT w.name FROM workspaces w WHERE w.id = ${ws}) AS client_name
-FROM bi`),
+SELECT uc_require(EXISTS (SELECT 1 FROM bi), 'condizioni_cambiate') AS ok, (SELECT bi.invitation_id::text FROM bi LIMIT 1) AS invitation_id,
+  (SELECT w.name FROM workspaces w WHERE w.id = ${ws}) AS client_name`),
   ];
   const run = await runUcBatch(executor, statements);
   if (!run.ok) {
@@ -477,7 +477,7 @@ JOIN use_case_builder_invites bi ON bi.invitation_id = i.id
 WHERE i.id = ${cast(i.invitationId, "uuid")} AND i.workspace_id = ${cast(i.workspaceId, "uuid")} AND i.role::text = ${cast(CASE_ONLY_ROLE, "text")}
   AND i.created_by_user_id IS NOT NULL
   AND EXISTS (SELECT 1 FROM workspace_invitation_acceptances a WHERE a.invitation_id = i.id AND a.user_id = ${cast(i.userId, "uuid")})
-  AND EXISTS (SELECT 1 FROM use_case_external_builders g WHERE g.workspace_id = i.workspace_id AND g.user_id = ${cast(i.userId, "uuid")} AND g.use_case_id = bi.use_case_id)
+  AND ${caseGrantSql(raw("i.workspace_id"), cast(i.userId, "uuid"), raw("bi.use_case_id"))}
 ON CONFLICT (dedupe_key) DO NOTHING
 RETURNING id`),
   ]);
@@ -504,7 +504,7 @@ export async function caseOnlyAcceptedFacts(executor: UcExecutor, i: { workspace
   const [rows] = await executor.batch([
     toStatement(ucSql`SELECT u.code, u.title, coalesce(nullif(btrim(p.name), ''), split_part(p.email, '@', 1)) AS name,
   coalesce((SELECT array_agg(DISTINCT r.repo ORDER BY r.repo) FROM use_case_repos r WHERE r.use_case_id = u.id AND r.workspace_id = u.workspace_id), ARRAY[]::text[]) AS repos,
-  EXISTS (SELECT 1 FROM use_case_external_builders g WHERE g.workspace_id = u.workspace_id AND g.user_id = p.id AND g.use_case_id = u.id) AS granted
+  ${caseGrantSql(raw("u.workspace_id"), raw("p.id"), raw("u.id"))} AS granted
 FROM use_cases u JOIN users p ON p.id = ${user}
 WHERE u.id = ${uc} AND u.workspace_id = ${ws}`),
   ]);

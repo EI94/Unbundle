@@ -740,6 +740,50 @@ RETURNING use_case_id`),
   ];
 }
 
+/**
+ * (8.0d-2) Vero se `user` ha la concessione per lo use case `useCase` nel workspace `workspace`: per quel caso, mai
+ * «tutti». Per la coda e i fatti di `invito_accettato` (use-case-builder-invites.ts), che non leggono la tabella da sé.
+ */
+export function caseGrantSql(workspace: SqlFragment, user: SqlFragment, useCase: SqlFragment): SqlFragment {
+  return ucSql`EXISTS (SELECT 1 FROM use_case_external_builders xb_cg WHERE xb_cg.workspace_id = ${workspace} AND xb_cg.user_id = ${user} AND xb_cg.use_case_id = ${useCase})`;
+}
+
+/** (8.0d-2) Una concessione per caso di una persona, con il dossier del caso e la sua riga lì: per «Chi costruisce». */
+export interface CaseGrantRow {
+  userId: string;
+  useCaseId: string;
+  code: string;
+  /** Il dossier del caso (aperto prima, poi il più recente), o null senza dossier. */
+  caseId: string | null;
+  caseStatus: string | null;
+  /** Ha una riga nel team di quel dossier. */
+  member: boolean;
+}
+
+/** (8.0d-2) Le concessioni per caso delle persone, per codice: le righe di «Solo questo use case» in «Chi costruisce». */
+export async function caseGrantRows(executor: UcExecutor, i: { workspaceId: string; userIds: readonly string[] }): Promise<CaseGrantRow[]> {
+  const users = i.userIds.filter((id) => UUID_RE.test(id));
+  if (!UUID_RE.test(i.workspaceId) || !users.length) return [];
+  const [rows] = await executor.batch([
+    toStatement(ucSql`SELECT g.user_id, u.id AS use_case_id, coalesce(u.code, '') AS code, d.id AS case_id, d.status AS case_status,
+  EXISTS (SELECT 1 FROM uc_case_members m WHERE m.case_id = d.id AND m.user_id = g.user_id) AS member
+FROM use_case_external_builders g
+JOIN use_cases u ON u.id = g.use_case_id AND u.workspace_id = g.workspace_id
+LEFT JOIN LATERAL (SELECT c.id, c.status FROM uc_cases c WHERE c.workspace_id = g.workspace_id AND c.portfolio_use_case_id = u.id AND c.setup_completed_at IS NOT NULL
+  ORDER BY (c.status <> 'chiuso') DESC, c.created_at DESC LIMIT 1) d ON true
+WHERE g.workspace_id = ${cast(i.workspaceId, "uuid")} AND g.user_id = ANY (${cast(users, "uuid[]")})
+ORDER BY u.code NULLS LAST, u.id`),
+  ]);
+  return rows.map((r) => ({
+    userId: String(r.user_id).toLowerCase(),
+    useCaseId: String(r.use_case_id),
+    code: String(r.code ?? ""),
+    caseId: r.case_id ? String(r.case_id) : null,
+    caseStatus: r.case_status ? String(r.case_status) : null,
+    member: r.member === true,
+  }));
+}
+
 /** (8.0d-2) Una persona «Solo questo use case» con la concessione per il caso di un dossier, per il team del dossier. */
 export interface CaseOnlyGrantee {
   userId: string;
@@ -747,8 +791,8 @@ export interface CaseOnlyGrantee {
   email: string | null;
   /** Ha già una riga nel team del dossier. */
   member: boolean;
-  /** Quanti altri casi costruisce nel workspace: senza, togliere la riga la fa uscire dal workspace. */
-  otherCases: number;
+  /** Costruisce anche altri casi nel workspace: senza, togliere la riga la fa uscire dal workspace. */
+  otherCases: boolean;
 }
 
 /**
@@ -761,7 +805,7 @@ export async function caseOnlyGranteesOfCase(executor: UcExecutor, i: { workspac
   const [rows] = await executor.batch([
     toStatement(ucSql`SELECT p.id, coalesce(nullif(btrim(p.name), ''), split_part(p.email, '@', 1)) AS name, p.email,
   EXISTS (SELECT 1 FROM uc_case_members m WHERE m.case_id = c.id AND m.user_id = p.id) AS member,
-  (SELECT count(*)::int FROM use_case_external_builders h WHERE h.workspace_id = c.workspace_id AND h.user_id = p.id AND h.use_case_id IS DISTINCT FROM c.portfolio_use_case_id) AS other_cases
+  EXISTS (SELECT 1 FROM use_case_external_builders h WHERE h.workspace_id = c.workspace_id AND h.user_id = p.id AND h.use_case_id IS DISTINCT FROM c.portfolio_use_case_id) AS other_cases
 FROM uc_cases c
 JOIN use_case_external_builders g ON g.workspace_id = c.workspace_id AND g.use_case_id = c.portfolio_use_case_id
 JOIN users p ON p.id = g.user_id
@@ -774,7 +818,7 @@ ORDER BY lower(coalesce(nullif(btrim(p.name), ''), p.email))`),
     name: String(r.name ?? ""),
     email: r.email ? String(r.email) : null,
     member: r.member === true,
-    otherCases: Number(r.other_cases ?? 0),
+    otherCases: r.other_cases === true,
   }));
 }
 

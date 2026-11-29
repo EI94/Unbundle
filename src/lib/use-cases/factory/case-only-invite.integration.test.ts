@@ -398,8 +398,8 @@ test("il to-do «Aggiungi … al team» si completa da Persone: il responsabile 
   assert.deepEqual(
     new Map(grantees.map((g) => [g.userId, [g.member, g.otherCases]])),
     new Map([
-      [ids.e5, [false, 0]],
-      [ids.x1, [true, 1]],
+      [ids.e5, [false, false]],
+      [ids.x1, [true, true]],
     ]),
   );
   assert.deepEqual(await builders.caseOnlyGranteesOfCase(exec, { workspaceId: ids.wsA, caseId: ids.caseA3 }), [], "in A3 nessuno");

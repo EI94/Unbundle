@@ -71,8 +71,8 @@ export function MembersPanel({
   canManage: boolean;
   /** (8.0c) Chi ha una concessione di «Chi costruisce» che copre il caso. */
   builderIds?: readonly string[];
-  /** (8.0d-2) Chi è «Solo questo use case» con la concessione per questo caso, e quanti altri casi costruisce. */
-  caseOnlyMembers?: readonly { userId: string; otherCases: number }[];
+  /** (8.0d-2) Chi è «Solo questo use case» con la concessione per questo caso, e se costruisce anche altri casi. */
+  caseOnlyMembers?: readonly { userId: string; otherCases: boolean }[];
   /** (8.0d-2) La persona «Solo questo use case» su cui aprire «Aggiungi una persona» (`?aggiungi=`), se si può aggiungere. */
   initialAdd?: string | null;
 }) {
@@ -96,7 +96,7 @@ export function MembersPanel({
   const builds = (member: MemberView, role: CaseRole) => role === "osservatore" && builderIds.includes(member.userId.toLowerCase());
   const roleText = (member: MemberView, role: CaseRole) => (caseOnlyRow(member, role) ? MEMBER_CASE_ONLY_LABEL : builds(member, role) ? MEMBER_BUILDS_LABEL : CASE_ROLE_LABEL[role]);
   const removeText = (member: MemberView, role: CaseRole) =>
-    caseOnlyRow(member, role) ? caseOnlyRemoveRoleText(caseOnlyOf.get(member.userId.toLowerCase()) ?? 0) : removeRoleConfirmText(member.roles, role, builds(member, role));
+    caseOnlyRow(member, role) ? caseOnlyRemoveRoleText(caseOnlyOf.get(member.userId.toLowerCase()) ?? false) : removeRoleConfirmText(member.roles, role, builds(member, role));
 
   function closeAdd() {
     setAdding(false);
