@@ -197,6 +197,19 @@ const STATUS_OF: Readonly<Record<string, number>> = {
   repo_modello: 400,
   // (8.0d, D4) Un caso di «Solo questo use case» sta in un repository suo, mai condiviso con altri casi.
   repo_condiviso: 409,
+  // (8.3a) L'esercizio: lo stato non permette l'azione adesso (la regola, non i dati).
+  esterno: 403,
+  allarme_critico: 409,
+  un_gradino_alla_volta: 409,
+  prima_il_collaudo: 409,
+  cowork: 409,
+  gia_fermo: 409,
+  gia_acceso: 409,
+  fermo: 409,
+  nessuna_richiesta: 409,
+  gia_rivisto: 409,
+  caso_chiuso: 409,
+  caso_sospeso: 409,
 };
 
 /** Una chiave di idempotenza valida: quella che la CLI genera (un UUID) o una del chiamante, 8-128 caratteri. */

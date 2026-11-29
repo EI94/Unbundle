@@ -97,11 +97,11 @@ test("il MCP del team: una chiave della CI nell'indirizzo, 400 token_in_url e la
   for (const lines of [ok.logs, failing.logs]) assert.ok(!lines.join("\n").includes(key), "mai la chiave nel log");
 });
 
-test("nell'app le due rotte MCP revocano con la stessa funzione della CLI, caricata solo per una chiave della CI", () => {
+test("nell'app le due rotte MCP revocano con la stessa funzione della CLI, caricata solo per una chiave della CI o (8.3a) dell'agente", () => {
   const connector = readFileSync(new URL("../../connector/app-deps.ts", import.meta.url), "utf8");
   const team = readFileSync(new URL("../mcp/app-deps.ts", import.meta.url), "utf8");
   const helper = connector.slice(connector.indexOf("export async function revokeCiKeysFoundInUrl("), connector.indexOf("\n}\n", connector.indexOf("export async function revokeCiKeysFoundInUrl(")));
-  assert.match(helper, /if \(ciKeyCandidates\(candidates\)\.length === 0\) return;/);
+  assert.match(helper, /if \(ciKeyCandidates\(candidates\)\.length === 0 && agentKeyCandidates\(candidates\)\.length === 0\) return;/);
   assert.match(helper, /await import\("@\/lib\/use-cases\/cli\/route-kit"\)/);
   assert.match(helper, /await revokeCiKeysInUrl\(candidates\);/);
   assert.match(connector, /revokeCiKeys: revokeCiKeysFoundInUrl,\n {2}\};/);

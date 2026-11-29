@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 import {
   SLACK_WORKSPACE_CONTEXT_COOKIE,
   SLACK_WORKSPACE_CONTEXT_MAX_AGE,
@@ -13,6 +13,8 @@ import {
 import { notesViewAlias } from "@/lib/context/view-alias";
 import { legacyRouteRedirect, stubLogEntry } from "@/lib/use-cases/legacy-routes";
 import { isUseCaseHubWorkspace } from "@/lib/use-cases/rollout";
+import { leakedKeysInUrl, URL_KEY_REFUSAL } from "@/lib/connector/url-key-guard";
+import { logSafeError } from "@/lib/log/safe-error";
 
 const SESSION_COOKIE = SESSION_COOKIE_NAME;
 
@@ -22,8 +24,32 @@ function nextWithPath(req: NextRequest) {
   return NextResponse.next({ request: { headers: requestHeaders } });
 }
 
+/**
+ * (8.3a, revisione di sicurezza) Ogni indirizzo di `/api/*`: una chiave dell'agente o della CI dentro l'indirizzo si revoca
+ * subito e la richiesta si rifiuta (400), in ogni rotta, anche in quelle che non la usano. Gli altri indirizzi passano
+ * senza niente: il controllo è una stringa, la revoca solo quando serve. Fuori dal proxy restano i percorsi OAuth della fase 2
+ * del connettore (`/api/oauth/*`, `/api/mcp/connettore/*`, docs/connettore/OAUTH-FASE2.md §17): lì le chiavi le cerca e le
+ * revoca il loro ingresso (`gateConnectorRequest`, `src/lib/connector/oauth/gate.ts`).
+ */
+function apiUrlGuard(req: NextRequest): NextResponse {
+  const leaked = leakedKeysInUrl(req.url);
+  if (leaked.length === 0) return NextResponse.next();
+  // La revoca subito dopo la risposta (`after` vale anche nel proxy): la richiesta intanto si rifiuta.
+  after(async () => {
+    try {
+      const { revokeCiKeysInUrl } = await import("@/lib/use-cases/cli/route-kit");
+      await revokeCiKeysInUrl(leaked);
+    } catch (error) {
+      // La revoca fa del suo meglio: nel log una riga con un codice, mai la chiave né l'indirizzo.
+      logSafeError("proxy", "url_key_revoke_failed", error);
+    }
+  });
+  return NextResponse.json({ errore: { codice: "chiave_nell_indirizzo", messaggio: URL_KEY_REFUSAL } }, { status: 400, headers: { "cache-control": "no-store" } });
+}
+
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  if (pathname.startsWith("/api/")) return apiUrlGuard(req);
   const sessionCookie = req.cookies.get(SESSION_COOKIE)?.value;
   // Un cookie scaduto/malformato è riconoscibile senza roundtrip (claim exp,
   // non è una verifica di firma: serve solo a cancellarlo, mai a dare accesso)
@@ -107,5 +133,5 @@ export function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/login", "/register", "/install/slack"],
+  matcher: ["/dashboard/:path*", "/login", "/register", "/install/slack", "/api/((?!oauth/|mcp/connettore/).*)"],
 };

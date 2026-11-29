@@ -15,6 +15,8 @@ const MOUNTED = [
   "src/lib/db/queries/uc-realization.ts",
   "src/lib/uc/views/realization.ts",
   "src/lib/actions/uc-realization.ts",
+  // (8.3a) «Agente fermo» sulle card della Panoramica: la lettura e le query dell'esercizio che usa.
+  "src/lib/db/queries/use-case-esercizio-card.ts",
   ...readdirSync(join(root, component))
     .filter((f) => f.endsWith(".tsx") || f.endsWith(".ts"))
     .map((f) => `${component}/${f}`),

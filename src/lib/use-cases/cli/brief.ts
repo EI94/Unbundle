@@ -95,6 +95,8 @@ export interface BriefInput {
   repos: { repo: string; folder: string }[];
   /** (8.1a) La riga dei compiti (`tasksBriefLine`): «T-2 tuo, in corso · …», senza nomi; null senza compiti. */
   tasksLine?: string | null;
+  /** (8.3a) La riga dell'esercizio (`exerciseBriefLine`): «In esercizio: gradino 2 · 1 allarme aperto (errori)»; null senza agente. */
+  exerciseLine?: string | null;
   /**
    * (9b) Le novità del contesto del cliente dopo l'ultimo pacchetto: le righe di `CONTESTO.md` che il prossimo «Aggiorna il
    * pacchetto» cambierebbe (tutte, se l'ultima versione non ce l'ha); senza pacchetto quanti fatti ci sono
@@ -169,6 +171,7 @@ export function composeBrief(input: BriefInput): string {
   const contextLine = input.contextLayer === true ? contextBriefLine({ code: input.code, delta: input.contextDelta ?? 0, packageVersion: input.latestPackage?.version ?? null }) : null;
   if (contextLine) lines.push(cut(contextLine, 160));
   if (input.tasksLine) lines.push(cut(input.tasksLine, 200));
+  if (input.exerciseLine) lines.push(cut(input.exerciseLine, 160));
   if (project?.newTools.length) {
     lines.push(cut(`Strumenti nuovi: ${project.newTools.map((t) => hide(t.nome)).join(", ")}${project.aiBoardOkAt ? ` (ok AI Board ${day(project.aiBoardOkAt)})` : " (manca l'ok dell'AI Board)"}.`, 160));
   }
@@ -255,7 +258,9 @@ export function composeDecisionsLayer(input: Pick<BriefInput, "code" | "decision
  */
 export const SETUP_GUIDE: Readonly<Record<SetupTopic, string>> = Object.freeze({
   funzionalita: "Che cosa fa l'agente, in una frase, e che cosa non fa mai? Parti dal «Come cambia» della scheda.",
-  journey: "Come arriva il lavoro all'agente e come ne esce: chi vede cosa, e da quale gradino di autonomia si parte (0 in ombra, 1 con un tocco umano, 2 da solo con controlli a campione).",
+  // (8.3a, D3) I cinque gradini del catalogo, gli stessi in Unbundle, nel modello e qui.
+  journey:
+    "Come arriva il lavoro all'agente e come ne esce: chi vede cosa, e da quale gradino di autonomia si parte (0 in ombra, 1 propone, 2 una persona approva, 3 da solo entro i limiti, 4 da solo). Si sale un gradino alla volta, con l'ok dell'AI Board.",
   dati: "Quali dati legge e scrive, dove stanno e in quale regione; che cosa non esce mai dal flusso.",
   framework: "Il più semplice che regge le regole del caso: codice (predefinito per gli agenti autonomi), LangGraph/LangChain, Claude Agent SDK, Claude Cowork, n8n, altro.",
   backend: "Dove gira (funzioni Vercel, istanza del cliente, n8n), con quali tempi e limiti.",

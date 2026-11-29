@@ -21,7 +21,8 @@
 import type { FactoryCaseRow, FactoryOverview, FactoryTodo } from "../../lib/db/queries/use-case-factory-line.ts";
 import { agentToneOf, titleAgent, type AgentPalette, type AgentTone } from "../../lib/use-cases/agents.ts";
 import { formatCost, formatQuality } from "../../lib/use-cases/factory/benchmark.ts";
-import { AGENT_FACTORY_TEMPLATE_VERSION, STATIONS, STATION_LABEL, benchFacts, compareVersions, evalsFact, type Station } from "../../lib/use-cases/factory/line.ts";
+import { AGENT_FACTORY_TEMPLATE_VERSION, STATIONS, STATION_LABEL, benchFacts, compareVersions, evalsFact, exerciseRowFact, type Station } from "../../lib/use-cases/factory/line.ts";
+import { EXERCISE_FACTORY_TEXT } from "../../lib/use-cases/esercizio/text.ts";
 import { accountHref, caseOnlyAccountHref } from "../../lib/shell/account.ts";
 import { CASE_ONLY_ADD_PARAM } from "../../lib/auth/case-only.ts";
 import { CI_TEXT, ciRepoShortName, familyAnchor } from "./ci-text.ts";
@@ -34,7 +35,7 @@ const T = FACTORY_TEXT;
 export const FACTORY_TODO_ROWS = 3;
 
 /** I pannelli della pagina che non sono un caso (`?apri=`). */
-export const FACTORY_PANELS = Object.freeze({ builders: "chi-costruisce", queue: "repository", todos: "da-fare" } as const);
+export const FACTORY_PANELS = Object.freeze({ builders: "chi-costruisce", queue: "repository", judges: "giudici", todos: "da-fare" } as const);
 
 /** Le stazioni nell'indirizzo (`?stazione=`), a parole. */
 export const STATION_PARAM: Readonly<Record<Station, string>> = Object.freeze({
@@ -104,6 +105,8 @@ export function factoryTodoHref(workspaceId: string, t: FactoryTodo, caseOnly = 
   if (t.kind === "domande") return `/dashboard/${workspaceId}/use-cases/${t.useCaseId}/proposte`;
   // (Rilascio 10) Dritti alla Costruzione: passando dal 308 di `/progetto` la navigazione nell'app perderebbe l'ancora.
   if (t.kind === "banco" || t.kind === "evals") return `/dashboard/${workspaceId}/casi-duso/${t.caseId}/costruzione#banco`;
+  // (8.3a) L'esercizio: la sezione «Esercizio» del progetto dell'agente.
+  if (t.kind.startsWith("esercizio_")) return `/dashboard/${workspaceId}/casi-duso/${t.caseId}/costruzione#esercizio`;
   return `/dashboard/${workspaceId}/casi-duso/${t.caseId}/costruzione${t.kind === "approva" ? "" : "#compiti"}`;
 }
 
@@ -147,8 +150,28 @@ export function factoryTodoView(workspaceId: string, t: FactoryTodo, index: numb
       return { ...base, row: T.todo.togliEsterno(t.person ?? ""), button: T.todo.togliEsterno(t.person ?? ""), why: t.text };
     case "aggiungi_esterno":
       return { ...base, row: T.todo.aggiungiEsterno(t.person ?? ""), button: T.todo.aggiungiEsterno(t.person ?? ""), why: t.text };
+    // (8.3a) L'esercizio: il verbo breve nella riga e nel pulsante, la frase della specifica nel «?».
+    case "esercizio_allarme":
+      return { ...base, row: X.allarme, button: X.allarme, why: t.text };
+    case "esercizio_pronto":
+      return { ...base, row: X.pronto, button: X.pronto, why: t.text };
+    case "esercizio_aspetta":
+      return { ...base, row: X.aspetta, button: X.aspetta, why: t.text };
+    case "esercizio_giudizi":
+      return { ...base, row: X.giudizi, button: X.giudizi, why: t.text };
+    case "esercizio_prova":
+      return { ...base, row: X.prova, button: X.prova, why: t.text };
+    case "esercizio_fermo":
+      return { ...base, row: X.fermo, button: X.fermo, why: t.text };
+    case "esercizio_in_uso":
+      return { ...base, row: X.inUso, button: X.inUso, why: t.text };
+    case "esercizio_chiave":
+      return { ...base, row: X.chiave, button: X.chiave, why: t.text };
   }
 }
+
+/** (8.3a) I verbi brevi delle voci dell'esercizio. */
+const X = EXERCISE_FACTORY_TEXT.todoButton;
 
 /** Il verbo breve di una voce della CI, per il pulsante pieno (la frase della 8.2b resta nella riga e nel «?»). */
 const CI_BUTTON: Readonly<Record<CiTodo["kind"], string>> = { metti: T.todo.ciPut, ruota: CI_TEXT.action.rotate, collega: CI_TEXT.action.connect };
@@ -191,6 +214,15 @@ const TODO_URGENCY: Readonly<Record<string, number>> = {
   evals: 2,
   banco: 2,
   "ci-collega": 2,
+  // (8.3a) L'esercizio: un allarme critico e l'ok che aspetta subito; il resto da decidere o da migliorare.
+  esercizio_allarme: 0,
+  esercizio_aspetta: 0,
+  esercizio_fermo: 0,
+  esercizio_chiave: 0,
+  esercizio_pronto: 1,
+  esercizio_giudizi: 1,
+  esercizio_prova: 1,
+  esercizio_in_uso: 1,
 };
 
 /**
@@ -217,8 +249,19 @@ export function familyName(repo: string | null): string {
 }
 
 export interface FactoryHealth {
-  tone: "verde" | "giallo";
+  /** (8.3a) «rosso» solo per l'esercizio: l'agente fermo, o un allarme critico. */
+  tone: "verde" | "giallo" | "rosso";
   label: string;
+}
+
+/**
+ * (8.3a) L'esercizio come puntino più parola nella riga del caso: «fermo» in rosso, «gradino 2 · senza correzioni 93 % · 1
+ * allarme» in rosso con un allarme critico, in giallo con uno da guardare, altrimenti in verde.
+ */
+export function exerciseHealth(e: NonNullable<FactoryCaseRow["exercise"]>): FactoryHealth {
+  const label = exerciseRowFact(e);
+  if (!e.active) return { tone: "rosso", label };
+  return { tone: e.critical ? "rosso" : e.alerts > 0 ? "giallo" : "verde", label };
 }
 
 /** La qualità delle evals del caso, come puntino più parola; null senza evals. */
@@ -289,6 +332,7 @@ export function factoryCaseView(workspaceId: string, c: FactoryCaseRow, palette:
       ? [{ label: T.panel.cost, value: [manager && c.sessions.costUsd > 0 ? T.panel.total(formatCost(c.sessions.costUsd), COUNT.format(c.sessions.tokens)) : null, perChange].filter(Boolean).join(" · ") }]
       : []),
     ...(c.evals ? [{ label: T.panel.quality, value: evalsFact(c.evals) ?? "" }] : []),
+    ...(c.exercise ? [{ label: T.panel.exercise, value: exerciseRowFact(c.exercise) }] : []),
     ...benchFacts(c.benches).map((value) => ({ label: T.panel.bench, value })),
     ...(c.repo ? [{ label: T.panel.repo, value: c.repo }] : []),
   ];
@@ -301,9 +345,9 @@ export function factoryCaseView(workspaceId: string, c: FactoryCaseRow, palette:
     fullTitle: c.title,
     tag: agent ? { label: agent.label, tone: agentToneOf(palette, agent.agent) } : null,
     station: c.station,
-    stationLabel: STATION_LABEL[c.station],
+    stationLabel: c.rodaggio ? T.panel.rodaggio : STATION_LABEL[c.station],
     next: c.nextStep,
-    health: caseHealth(c.evals),
+    health: c.exercise ? exerciseHealth(c.exercise) : caseHealth(c.evals),
     href: `/dashboard/${workspaceId}/casi-duso/${c.caseId}/costruzione`,
     facts,
     how,
@@ -346,6 +390,10 @@ export interface FactoryScreenModel {
   cases: FactoryCaseView[];
   totalCases: number;
   queue: { repo: string; text: string }[];
+  /** (8.3a) I giudici da tarare, nella coda della fabbrica, a parte dai repository (solo il manager). */
+  judges: { key: string; code: string; text: string }[];
+  /** (8.3a) I casi con l'agente al lavoro oltre quelli letti: la pagina dice «e altri N», mai un taglio muto. */
+  exerciseMore: number;
 }
 
 /**
@@ -357,7 +405,7 @@ export function factoryScreenModel(input: {
   manager: boolean;
   /** (8.0d) «Solo questo use case» (mai insieme a `manager`). */
   caseOnly?: boolean;
-  overview: Pick<FactoryOverview, "cases" | "families" | "todos" | "queue">;
+  overview: Pick<FactoryOverview, "cases" | "families" | "todos" | "queue"> & Partial<Pick<FactoryOverview, "judgeQueue" | "exerciseMore">>;
   ciTodos: readonly CiTodo[];
   palette: AgentPalette | null;
   station: Station | null;
@@ -419,16 +467,19 @@ export function factoryScreenModel(input: {
     cases,
     totalCases: cases.length,
     queue: input.manager ? [...overview.queue] : [],
+    judges: input.manager ? [...(overview.judgeQueue ?? [])] : [],
+    exerciseMore: overview.exerciseMore ?? 0,
   };
 }
 
 /** Le chiavi dei pannelli che la pagina sa aprire (`?apri=`): i casi, e per il manager «Chi costruisce» e la coda. */
-export function factoryPanelKeys(model: Pick<FactoryScreenModel, "cases" | "manager" | "queue" | "todos">): string[] {
+export function factoryPanelKeys(model: Pick<FactoryScreenModel, "cases" | "manager" | "queue" | "todos"> & Partial<Pick<FactoryScreenModel, "judges">>): string[] {
   return [
     ...model.cases.map((c) => c.key),
     ...(model.todos.length > FACTORY_TODO_ROWS + 1 ? [FACTORY_PANELS.todos] : []),
     ...(model.manager ? [FACTORY_PANELS.builders] : []),
     ...(model.manager && model.queue.length ? [FACTORY_PANELS.queue] : []),
+    ...(model.manager && model.judges?.length ? [FACTORY_PANELS.judges] : []),
   ];
 }
 

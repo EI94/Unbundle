@@ -135,7 +135,8 @@ export function caseOnlyRedirect(params: { role: string | null | undefined; path
  * - «Il tuo account» (la rotta del foglio, rilascio 10): solo «Claude e terminale», con i collegamenti della sua CLI
  *   («CLI collegata · Scollega»); niente del workspace.
  * - Le azioni: le 7 di chi costruisce (`use-case-factory.ts`), la conferma della CLI (`cli-login.ts`), «Scollega»
- *   (`cli-tokens.ts`).
+ *   (`cli-tokens.ts`); (8.3a) le 4 di chi costruisce nell'esercizio (`use-case-esercizio.ts`: fermare, scendere di
+ *   gradino, chiudere un allarme, rivedere un giudizio), mai riaccendere, chiedere, approvare o la chiave dell'agente.
  * - La CLI e l'MCP del caso: `openCli` (`route-kit.ts`); ogni caso poi vuole il predicato (`resolveCliCase`).
  */
 export const CASE_ONLY_SURFACES: readonly string[] = Object.freeze([
@@ -150,6 +151,7 @@ export const CASE_ONLY_SURFACES: readonly string[] = Object.freeze([
   "src/lib/actions/use-case-factory.ts",
   "src/lib/actions/cli-login.ts",
   "src/lib/actions/cli-tokens.ts",
+  "src/lib/actions/use-case-esercizio.ts",
   "src/lib/use-cases/cli/route-kit.ts",
   "src/app/cli/collega/page.tsx",
   "src/lib/use-cases/cli/workspace-choices.ts",

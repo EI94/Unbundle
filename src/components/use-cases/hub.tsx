@@ -6,6 +6,7 @@ import { dossierColumnOf } from "@/lib/db/queries/use-case-dossiers";
 import { listWorkspaceNeeds } from "@/lib/db/queries/use-case-needs";
 import { listInfoProgress } from "@/lib/db/queries/use-case-info-progress";
 import { listReferentStates } from "@/lib/db/queries/use-case-referent-states";
+import { listStoppedAgents } from "@/lib/db/queries/use-case-esercizio-card";
 import { loadUseCaseReferentPanel } from "@/lib/db/queries/use-case-referents";
 import type { UseCaseReferentPanel } from "@/lib/use-cases/referent/contract";
 import { referentDescription } from "@/lib/use-cases/referent/description";
@@ -162,6 +163,11 @@ export interface UseCaseHubData {
   /** (Rilascio 5) Solo ai revisori: che cosa aspetta il team dalla risposta del referente. */
   referentReview: Record<string, ReferentReview> | null;
   /**
+   * (Rilascio 8.3a, §4.2) Gli use case con l'agente fermo (id in minuscolo), per chi vede le card delle corsie: la card dice
+   * «Agente fermo», solo mentre è fermo. null fuori dalle corsie, senza la 0046 o con un guasto.
+   */
+  stoppedAgents: readonly string[] | null;
+  /**
    * (Rilascio 10) Manca l'ok del cliente ai fornitori: solo per Lateral Space, sulla Panoramica senza grafico, con la
    * sezione dei dossier accesa (`subprocessorsPendingForLs`, le stesse persone dell'avviso di prima). La pagina lo dice
    * con una riga senza pulsante quando il passo «Autorizza i fornitori» non c'è.
@@ -224,7 +230,7 @@ export async function loadUseCaseHub({ workspaceId, session, access, searchParam
   // (Rilascio 10, §3.4) «Chi propone, per area» sta nella Home (Persone). L'ok sui fornitori lo dice il passo «Autorizza i
   // fornitori» (`workspaceSteps`, regola 1), con la riga della campanella a chi può darlo; a Lateral Space, quando il passo
   // non c'è, una riga senza pulsante.
-  const [dossierColumn, suppliersPending, needs, info, connectorDisplayName, referents, stepFacts] = await Promise.all([
+  const [dossierColumn, suppliersPending, needs, info, connectorDisplayName, referents, stepFacts, stoppedAgents] = await Promise.all([
     inProgress.length ? dossierColumnOf(workspaceId, { userId: session.user.id, role: access.role }, inProgress) : null,
     // Solo a Lateral Space (la stessa regola di `getUcUserContext`): ai revisori del cliente nessuna lettura.
     reviewer && abilities.isLateralSpace && lanes ? subprocessorsPendingForLs(workspaceId, session.user.id) : false,
@@ -237,6 +243,8 @@ export async function loadUseCaseHub({ workspaceId, session, access, searchParam
     // (Rilascio 5) Lo stato del referente degli use case che chi guarda vede: per tutti i ruoli.
     listReferentStates(workspaceId, viewer, items, { now }),
     readsStep ? loadWorkspaceStepFacts({ workspaceId, userId: session.user.id, role: access.role, isLateralSpace: viewer.isLateralSpace }) : null,
+    // (Rilascio 8.3a) «Agente fermo» sulle card delle corsie: per tutti i ruoli, sugli use case che chi guarda vede.
+    lanes ? listStoppedAgents(workspaceId, items.map((item) => item.id)) : null,
   ]);
   // (Rilascio 6, B.2) Il referente dello use case aperto: la stessa lettura della scheda, dopo le esigenze.
   const openedReviewer = opened && opened.projection !== "contributore" ? opened.useCase : null;
@@ -292,6 +300,7 @@ export async function loadUseCaseHub({ workspaceId, session, access, searchParam
     info,
     referentStates: referents?.states ?? null,
     referentReview: referents?.review ?? null,
+    stoppedAgents,
     suppliersPending,
     charts,
     chart,
@@ -654,6 +663,7 @@ export function UseCaseHub({ data }: { data: UseCaseHubData }) {
                 dossierDown={dossierDown}
                 dossierColumn={data.dossierColumn}
                 referentStates={data.referentStates}
+                stoppedAgents={data.stoppedAgents}
                 basePath={basePath}
                 query={query}
                 filtersActive={filtersActive}

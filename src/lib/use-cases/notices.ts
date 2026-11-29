@@ -8,7 +8,7 @@
  * Modulo puro: import relativi `.ts`.
  */
 import type { FollowUpReason } from "../db/use-case-hub-referents-ddl.ts";
-import type { UseCaseNoticeKind0041 as UseCaseNoticeKind } from "../db/context-work-ddl.ts";
+import type { UseCaseNoticeKind0046 as UseCaseNoticeKind } from "../db/use-case-hub-esercizio-ddl.ts";
 
 export const USE_CASE_NOTICE_TEXT = Object.freeze({
   titles: Object.freeze({
@@ -50,6 +50,15 @@ export const USE_CASE_NOTICE_TEXT = Object.freeze({
     // un fatto appena confermato può chiudere una richiesta di «Cosa serve» (ai revisori).
     contesto_nuovo: "Il contesto è cambiato",
     dalla_call: "Una risposta per «Cosa serve»",
+    // (Rilascio 8.3a) L'esercizio: un allarme, l'agente fermo o di nuovo acceso, i gradini, la prova al 10 %.
+    allarme: "Un allarme in esercizio",
+    agente_fermo: "L'agente è fermo",
+    agente_acceso: "L'agente è di nuovo acceso",
+    gradino_pronto: "Pronto per un gradino in più",
+    gradino_chiesto: "Un gradino da approvare",
+    gradino_nuovo: "Il gradino è cambiato",
+    gradino_modifica: "L'AI Board chiede una modifica sul gradino",
+    prova_finita: "La prova al 10 % è finita",
   } satisfies Record<UseCaseNoticeKind, string>),
   answers: Object.freeze({ one: "1 risposta", many: "{n} risposte" }),
   documents: Object.freeze({ one: "1 documento", many: "{n} documenti" }),
@@ -86,6 +95,23 @@ export const USE_CASE_NOTICE_TEXT = Object.freeze({
   evalsDown: "Le evals di main sono sotto soglia, o giù di almeno 5 punti rispetto alle precedenti. Guarda quali gruppi non passano in «Qualità», nel progetto.",
   contextChanged: "Sono cambiati i fatti sul cliente che toccano questo use case.",
   answerFromCall: "Una richiesta si può chiudere con un fatto appena confermato.",
+  // (Rilascio 8.3a) I testi della campanella dell'esercizio (§4.2 «Testi: campanella»).
+  exercise: Object.freeze({
+    allarme: "L'agente ha un allarme: guardalo in «Esercizio», nel progetto. Si chiude da solo quando rientra.",
+    agente_fermo: "Quello che arriva passa a una persona. Il motivo e «Riaccendi» sono in «Esercizio», nel progetto.",
+    agente_acceso: "Riparte dal gradino di prima. Lo storico è in «Esercizio», nel progetto.",
+    gradino_pronto: "Le misure superano la soglia del gradino successivo: chiedilo all'AI Board da «Esercizio», nel progetto.",
+    gradino_chiesto: "Il team chiede un gradino di autonomia in più: guarda le misure e decidi in «Esercizio», nel progetto.",
+    gradino_nuovo: "L'agente lavora a un altro gradino di autonomia: quale e perché è in «Esercizio», nel progetto.",
+    gradino_modifica: "Che cosa serve è in «Esercizio», nel progetto. L'agente resta al gradino di prima.",
+    prova_finita: "Il confronto e la PR di una riga sono in «Esercizio», nel progetto.",
+  }),
+  // (Revisione 8.3a) Con l'agente che non ha mai letto lo stato (il modello 1.6.0): il cambio è registrato, l'agente non lo vede.
+  exerciseUnread: Object.freeze({
+    agente_fermo: "Registrato; l'agente non lo legge ancora: si ferma davvero con il suo interruttore. Il resto è in «Esercizio», nel progetto.",
+    agente_acceso: "Registrato; l'agente non lo legge ancora: lavora come prima. Lo storico è in «Esercizio», nel progetto.",
+    gradino_nuovo: "Registrato; l'agente non lo legge ancora: lavora come prima. Quale gradino e perché è in «Esercizio», nel progetto.",
+  }),
   contextSeparator: " · ",
 });
 
@@ -100,9 +126,12 @@ export function noticeTextOf(n: {
   unknowns: number;
   documents: number;
   followUp: FollowUpReason | null;
+  /** (8.3a) L'agente del caso non ha mai letto lo stato: la riga dell'esercizio dice «registrato». */
+  agentUnaware?: boolean;
 }): { title: string; description: string } {
   const t = USE_CASE_NOTICE_TEXT;
   const title = t.titles[n.kind];
+  if (n.agentUnaware && n.kind in t.exerciseUnread) return { title, description: t.exerciseUnread[n.kind as keyof typeof t.exerciseUnread] };
   if (n.kind === "complete") return { title, description: t.complete };
   if (n.kind === "pronto") return { title, description: t.ready };
   if (n.kind === "fornitori") return { title, description: t.suppliers };
@@ -125,6 +154,7 @@ export function noticeTextOf(n: {
   if (n.kind === "evals_in_calo") return { title, description: t.evalsDown };
   if (n.kind === "contesto_nuovo") return { title, description: t.contextChanged };
   if (n.kind === "dalla_call") return { title, description: t.answerFromCall };
+  if (n.kind in t.exercise) return { title, description: t.exercise[n.kind as keyof typeof t.exercise] };
   if (n.kind === "senza_risposta") return { title, description: t.followUp[n.followUp ?? "scaduta"] };
   const answers = safe(n.answers);
   const documents = safe(n.documents);

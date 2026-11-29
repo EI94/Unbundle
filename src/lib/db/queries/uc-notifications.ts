@@ -63,13 +63,19 @@ export const UC_NOTIFICATION_TEMPLATES = [
   "chiave_ci_bloccata",
   // (8.0d-2) Un invito «Solo questo use case» accettato: interna di Lateral Space, a chi ha invitato, senza caso.
   "invito_accettato",
+  // (8.3a) L'esercizio: in coda dal modulo delle notifiche dell'esercizio, con l'id dell'evento o dell'allarme.
+  "allarme_esercizio",
+  "agente_fermo",
+  "agente_acceso",
+  "gradino_da_approvare",
+  "gradino_cambiato",
   // Dopo l'MVP.
   "esiti_verifica",
   "scadenza_vicina",
 ] as const;
 export type UcNotificationTemplate = (typeof UC_NOTIFICATION_TEMPLATES)[number];
 
-const SECRET_PREFIX = /^(ucr_|ub_mcp_|ub_ci_|air_)/;
+const SECRET_PREFIX = /^(ucr_|ub_mcp_|ub_ci_|ub_run_|air_)/;
 const keyString = z
   .string()
   .regex(/^[A-Za-z0-9_.:-]{1,160}$/)

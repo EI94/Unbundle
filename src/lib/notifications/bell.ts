@@ -18,7 +18,8 @@
 import type { UcBellItem } from "../uc/notify/bell.ts";
 import { formatRelativeIt } from "../uc/views/format.ts";
 import type { FollowUpReason } from "../db/use-case-hub-referents-ddl.ts";
-import type { UseCaseNoticeKind0041 as UseCaseNoticeKind } from "../db/context-work-ddl.ts";
+import type { UseCaseNoticeKind0046 as UseCaseNoticeKind } from "../db/use-case-hub-esercizio-ddl.ts";
+import { ESERCIZIO_NOTICE_KINDS } from "../db/use-case-hub-esercizio-ddl.ts";
 import { TASK_NOTICE_KINDS } from "../db/use-case-hub-tasks-ddl.ts";
 import { GITHUB_NOTICE_KINDS } from "../db/use-case-hub-github-ddl.ts";
 import { PROPOSAL_NOTICE_KINDS } from "../db/use-case-hub-proposals-ddl.ts";
@@ -183,6 +184,8 @@ export interface BellUseCaseInput {
   followUp: FollowUpReason | null;
   lastEventAt: Date;
   readAt: Date | null;
+  /** (8.3a) Per le righe dell'esercizio che toccano l'agente: l'agente non ha mai letto lo stato, il cambio è solo registrato. */
+  agentUnaware?: boolean;
 }
 
 /**
@@ -264,6 +267,9 @@ export const CASE_TEAM_BELL_KINDS: readonly UseCaseNoticeKind[] = Object.freeze(
   ...PROPOSAL_NOTICE_KINDS,
   ...EVAL_NOTICE_KINDS,
   "contesto_nuovo",
+  // (8.3a) L'esercizio: arrivano per il ruolo nel caso (chi costruisce, il responsabile, l'AI Board, il responsabile del
+  // cliente), anche a chi nel workspace non rivede il portafoglio.
+  ...ESERCIZIO_NOTICE_KINDS,
 ]);
 
 /**
@@ -288,7 +294,21 @@ export interface BellSources {
  * gli strumenti nuovi, l'ok da rifare. Comunque le righe sono per persona: questi tipi non gli arrivano.
  */
 export const CASE_ONLY_BELL_KINDS: readonly UseCaseNoticeKind[] = Object.freeze(
-  CASE_TEAM_BELL_KINDS.filter((kind) => !(["progetto_appr", "domanda_agente", "strumento_nuovo", "ok_decaduto"] as readonly string[]).includes(kind)),
+  CASE_TEAM_BELL_KINDS.filter(
+    (kind) =>
+      !(
+        [
+          "progetto_appr",
+          "domanda_agente",
+          "strumento_nuovo",
+          "ok_decaduto",
+          // (8.3a) Chiedere, approvare e la modifica del gradino restano di Lateral Space e del cliente: mai a chi costruisce da fuori.
+          "gradino_pronto",
+          "gradino_chiesto",
+          "gradino_modifica",
+        ] as readonly string[]
+      ).includes(kind),
+  ),
 );
 
 export function bellSourcesFor(role: string | null | undefined): BellSources {
@@ -303,6 +323,9 @@ const TASK_KINDS: ReadonlySet<UseCaseNoticeKind> = new Set([...TASK_NOTICE_KINDS
 
 /** (8.2a) Il banco di prova e le evals: portano alla sezione «Evals e banco di prova» del progetto dell'agente. */
 const EVAL_KINDS: ReadonlySet<UseCaseNoticeKind> = new Set(EVAL_NOTICE_KINDS);
+
+/** (8.3a) L'esercizio: portano alla sezione «Esercizio» del progetto dell'agente. */
+const EXERCISE_KINDS: ReadonlySet<UseCaseNoticeKind> = new Set(ESERCIZIO_NOTICE_KINDS);
 
 /**
  * Dove porta una notifica di use case: «Pronto da avviare» alla scheda a `?capitolo=realizzazione`
@@ -329,6 +352,10 @@ export function noticeHref(workspaceId: string, n: Pick<BellUseCaseInput, "kind"
   }
   if (n.kind === "contesto_nuovo") {
     return `/dashboard/${encodeURIComponent(workspaceId)}/use-cases/${encodeURIComponent(n.useCaseId)}/progetto#contesto`;
+  }
+  // (8.3a) L'esercizio: la sezione «Esercizio» del progetto dell'agente.
+  if (EXERCISE_KINDS.has(n.kind)) {
+    return `/dashboard/${encodeURIComponent(workspaceId)}/use-cases/${encodeURIComponent(n.useCaseId)}/progetto#esercizio`;
   }
   return cosaServeHref(workspaceId, n.useCaseId);
 }

@@ -17,6 +17,8 @@
  */
 import type { CaseStatus } from "../../uc/vocab.ts";
 import { EVALS_MAIN, formatQuality, modelLabel, type BenchVerdict } from "./benchmark.ts";
+import { EXERCISE_FACTORY_TEXT } from "../esercizio/text.ts";
+import type { Step } from "../esercizio/vocab.ts";
 
 /**
  * La versione del repository modello di oggi: si aggiorna qui quando ne esce una (`CHANGELOG.md` del modello). La 1.4.0
@@ -60,10 +62,13 @@ export interface LineCase {
   tasks: { total: number; open: number; inProgress: number; inReview: number; done: number; cancelled: number };
 }
 
-/** La stazione di un caso. */
+/**
+ * La stazione di un caso. (8.3a) Il rodaggio (`stabilizzazione`) sta in «Esercizio», non più in «Collaudo»: l'agente lavora
+ * sul lavoro vero, a gradini; la riga del caso lo dice «in rodaggio».
+ */
 export function stationOf(c: LineCase): Station {
-  if (c.dossierStatus === "in_esercizio" || c.dossierStatus === "misura_roi") return "esercizio";
-  if (c.dossierStatus === "collaudo" || c.dossierStatus === "backtest" || c.dossierStatus === "stabilizzazione") return "collaudo";
+  if (c.dossierStatus === "in_esercizio" || c.dossierStatus === "misura_roi" || c.dossierStatus === "stabilizzazione") return "esercizio";
+  if (c.dossierStatus === "collaudo" || c.dossierStatus === "backtest") return "collaudo";
   if (c.projectStatus === "approvato") {
     const live = c.tasks.total - c.tasks.cancelled;
     if (live === 0) return "approvato";
@@ -80,7 +85,7 @@ export function stationOf(c: LineCase): Station {
 export function nextStepOf(c: LineCase): string {
   const station = stationOf(c);
   if (station === "esercizio") return "Tutto in ordine";
-  if (station === "collaudo") return c.dossierStatus === "collaudo" || c.dossierStatus === "backtest" || c.dossierStatus === "stabilizzazione" ? "Prova con il cliente" : "Compiti fatti: pronto per la prova";
+  if (station === "collaudo") return c.dossierStatus === "collaudo" || c.dossierStatus === "backtest" ? "Prova con il cliente" : "Compiti fatti: pronto per la prova";
   if (station === "dossier") return "Imposta il progetto";
   if (station === "impostazione") return c.projectStatus === "da_approvare" ? "Il progetto aspetta l'approvazione" : "Finisci l'impostazione e mandala in approvazione";
   if (station === "approvato") return "Porta i compiti in Unbundle";
@@ -161,4 +166,39 @@ export function benchFacts(benches: readonly { role: string; verdict: BenchVerdi
 /** (8.2a) «Da fare per te»: le evals sotto soglia, con la qualità. La pagina ha i gruppi (non le singole prove). */
 export function evalsTodoText(quality: number): string {
   return `Le evals di main sono sotto soglia (${formatQuality(quality)}): guarda quali gruppi non passano.`;
+}
+
+/** (8.3a) L'esercizio di un caso nella riga: lo stato dell'agente, gli allarmi, la misura della settimana, il gradino pronto. */
+export interface LineExercise {
+  active: boolean;
+  step: Step;
+  stoppedNote: string | null;
+  /** La misura degli ultimi 7 giorni (senza correzioni, o fatte da solo ai gradini 3-4); null senza base. */
+  quality: number | null;
+  qualityKind: "senza_correzioni" | "da_solo";
+  alerts: number;
+  critical: boolean;
+  /** Il gradino successivo, se le misure lo permettono. */
+  readyStep: Step | null;
+  /** Al gradino obiettivo da almeno 14 giorni. */
+  atTarget: boolean;
+}
+
+/**
+ * (8.3a) Il prossimo passo di un caso con l'agente al lavoro (`nextStepOf`, §4.2 «Testi: Agent Factory»): «Fermo: «nota»»,
+ * «Un allarme critico: guardalo», «Pronto per il gradino 3», «Al gradino obiettivo da 14 giorni: si può portare «In uso»»,
+ * «Al lavoro, gradino 2».
+ */
+export function exerciseNextStep(e: LineExercise): string {
+  if (!e.active) return EXERCISE_FACTORY_TEXT.nextStopped(e.stoppedNote);
+  if (e.critical) return EXERCISE_FACTORY_TEXT.nextCritical;
+  if (e.readyStep) return EXERCISE_FACTORY_TEXT.nextReady(e.readyStep);
+  if (e.atTarget) return EXERCISE_FACTORY_TEXT.nextInUse;
+  return EXERCISE_FACTORY_TEXT.nextAtWork(e.step);
+}
+
+/** (8.3a) La riga del caso: «gradino 2 · senza correzioni 93 % · 1 allarme», oppure «fermo». */
+export function exerciseRowFact(e: LineExercise): string {
+  if (!e.active) return EXERCISE_FACTORY_TEXT.rowStopped;
+  return EXERCISE_FACTORY_TEXT.rowFact(e.step, e.quality, e.alerts, e.qualityKind);
 }

@@ -26,6 +26,7 @@ import { CONTEXT_WORK_ADVISORY_LOCK, CONTEXT_WORK_DDL, CONTEXT_WORK_PROBE_SQL } 
 import { CI_KEYS_ADVISORY_LOCK, CI_KEYS_DDL, CI_KEYS_PROBE_SQL } from "./use-case-hub-ci-keys-ddl.ts";
 import { CASE_ONLY_ADVISORY_LOCK, CASE_ONLY_DDL, CASE_ONLY_PROBE_SQL } from "./use-case-hub-case-only-ddl.ts";
 import { AIR_EMAIL_ADVISORY_LOCK, AIR_EMAIL_DDL, AIR_EMAIL_PROBE_SQL } from "./ai-readiness-email-ddl.ts";
+import { ESERCIZIO_ADVISORY_LOCK, ESERCIZIO_DDL, ESERCIZIO_PROBE_SQL } from "./use-case-hub-esercizio-ddl.ts";
 
 /**
  * Self-heal dello schema.
@@ -45,7 +46,7 @@ import { AIR_EMAIL_ADVISORY_LOCK, AIR_EMAIL_DDL, AIR_EMAIL_PROBE_SQL } from "./a
  */
 
 /** Incrementa ad ogni modifica a `runOnce`: così i worker warm ri-eseguono il catch-up. */
-const ENSURE_VERSION = 38;
+const ENSURE_VERSION = 40;
 
 let ensurePromise: Promise<void> | null = null;
 let ensureVersionApplied = 0;
@@ -764,6 +765,14 @@ async function runOnce(): Promise<void> {
   // dell'AI Readiness si mette in coda, l'interruttore non si vede e la campanella va avanti come prima
   // (`airEmailStoreReady`).
   await runAirEmailDdlSafely();
+
+  // «Esercizio» (rilascio 8.3a): la chiave dell'agente, lo stato, lo storico, le impostazioni, le sintesi delle esecuzioni,
+  // gli allarmi, i giudizi, la ricetta nel progetto e gli otto tipi nuovi della campanella (drizzle/0046_esercizio.sql).
+  // Dopo la 0044 (e la 0045 di un altro rilascio, quando c'è), ma dipende solo dalla 0030 e dalla 0024 (allarga il CHECK dei
+  // tipi della campanella sotto il lock della 0025). Non blocca il resto dell'app: senza la 0046 `/api/agente/*` e
+  // `/api/ci/impostazioni` rispondono 503, la sezione «Esercizio» dice che non è ancora disponibile e nessuna lettura chiede
+  // le tabelle nuove (`esercizioStoreReady`).
+  await runEsercizioDdlSafely();
 }
 
 /** Dopo un errore della 0024, un nuovo tentativo al massimo ogni 5 minuti per processo, mai a ogni richiesta. */
@@ -1082,6 +1091,25 @@ async function runAirEmailDdlSafely(): Promise<void> {
   } catch (err) {
     airEmailDdlFailedAt = Date.now();
     console.error("[db/ensure-schema] 0044 self-heal failed, the app keeps serving without the AI Readiness e-mails (apply drizzle/0044 by hand):", err);
+  }
+}
+
+/** Dopo un errore della 0046, come la 0024: un nuovo tentativo al massimo ogni 5 minuti per processo. */
+let esercizioDdlFailedAt: number | null = null;
+
+/**
+ * La 0046 senza far fallire `ensureDbSchema()`, come `runUseCaseReferentsDdlSafely`. Mai da un'anteprima di Vercel, come la
+ * 0044: le anteprime usano il database di produzione, e la 0046 la applica solo il deploy di produzione (o il file a mano).
+ * Senza, l'anteprima serve come prima: nessun esercizio.
+ */
+async function runEsercizioDdlSafely(): Promise<void> {
+  if (process.env.VERCEL_ENV === "preview") return;
+  try {
+    await runEsercizioDdl();
+    esercizioDdlFailedAt = null;
+  } catch (err) {
+    esercizioDdlFailedAt = Date.now();
+    console.error("[db/ensure-schema] 0046 self-heal failed, the app keeps serving without «Esercizio» (apply drizzle/0046 by hand):", err);
   }
 }
 
@@ -1454,6 +1482,20 @@ export async function runAirEmailDdl(statements: readonly string[] = AIR_EMAIL_D
   ]);
 }
 
+/**
+ * Applica il DDL della 0046 in una sola transazione, con lo stesso advisory lock del file e `lock_timeout` di 3s, come la
+ * 0044. Dentro, prima di allargare la campanella, prende anche il lock della 0025 (sempre dopo il suo, come la 0041). In
+ * produzione la applica questo self-heal, al primo avvio dopo il deploy; il file a mano resta la strada di riserva.
+ */
+export async function runEsercizioDdl(statements: readonly string[] = ESERCIZIO_DDL): Promise<void> {
+  const client = db.$client;
+  await client.transaction([
+    client.query("SELECT set_config('lock_timeout', '3s', true)"),
+    client.query(`SELECT pg_advisory_xact_lock(hashtext('${ESERCIZIO_ADVISORY_LOCK}'))`),
+    ...statements.map((statement) => client.query(statement)),
+  ]);
+}
+
 async function schemaLooksCurrent(): Promise<boolean> {
   try {
     const result = (await db.execute(sql`
@@ -1585,6 +1627,7 @@ async function schemaLooksCurrent(): Promise<boolean> {
         AND ${sql.raw(CI_KEYS_PROBE_SQL)}
         AND ${sql.raw(CASE_ONLY_PROBE_SQL)}
         AND ${sql.raw(AIR_EMAIL_PROBE_SQL)}
+        AND ${sql.raw(ESERCIZIO_PROBE_SQL)}
       ) AS current;
     `)) as unknown as { rows?: Array<{ current?: unknown }> };
     return result.rows?.[0]?.current === true;
@@ -1709,6 +1752,11 @@ export async function ensureDbSchema(): Promise<void> {
     if (airEmailDdlFailedAt !== null && Date.now() - airEmailDdlFailedAt >= REFERENTS_DDL_RETRY_MS) {
       airEmailDdlFailedAt = Date.now();
       ensurePromise = ensurePromise.then(runAirEmailDdlSafely);
+    }
+    // La 0046 era fallita (non fatale): come la 0024, un tentativo alla volta, dopo la pausa.
+    if (esercizioDdlFailedAt !== null && Date.now() - esercizioDdlFailedAt >= REFERENTS_DDL_RETRY_MS) {
+      esercizioDdlFailedAt = Date.now();
+      ensurePromise = ensurePromise.then(runEsercizioDdlSafely);
     }
     return ensurePromise;
   }

@@ -3,9 +3,11 @@
  *
  * Ordine dei controlli, ognuno con la sua risposta JSON `{ error }` e le
  * intestazioni di igiene:
+ *  0. (8.3a) i token nell'indirizzo si cercano per primi, anche con la rotta spenta: quelli trovati, se validi, si segnalano
+ *     come esposti (si cercano solo per hash) e le chiavi della CI e dell'agente si revocano (`screenTokensInUrl`, lo
+ *     stesso controllo delle rotte OAuth della fase 2, fuori dal proxy);
  *  1. `MCP_CONNECTOR_ENABLED` diverso da `true` → 404, per ogni metodo;
- *  2. token nell'indirizzo → 400 `token_in_url`, senza ripetere l'indirizzo; i token
- *     trovati, se validi, si segnalano come esposti (si cercano solo per hash);
+ *  2. token nell'indirizzo → 400 `token_in_url`, senza ripetere l'indirizzo;
  *  3. metodo diverso da POST → 405 con `Allow: POST`;
  *  4. configurazione per slug (uno slug che non esiste vale come credenziale non
  *     valida: 401 più avanti);
@@ -86,27 +88,40 @@ function fail(outcome: HygieneErrorCode, response: Response, config: ConnectorRu
   return { ok: false, outcome, response, config };
 }
 
-export async function gateConnectorRequest(request: Request, slug: string, deps: ConnectorGateDeps): Promise<ConnectorGateResult> {
-  if (!isConnectorRouteEnabled(deps.env)) return fail("not_found", hygieneError("not_found"));
+/** Quello che serve per cercare i token in un indirizzo: segnarli esposti e revocare le chiavi della CI e dell'agente. */
+export type TokenScreenDeps = Pick<ConnectorGateDeps, "markTokenExposed" | "revokeCiKeys" | "log">;
 
-  const inUrl = findTokenInUrl(request.url);
-  if (inUrl.found) {
-    for (const candidate of inUrl.candidates) {
-      try {
-        await deps.markTokenExposed(hashIntegrationToken(candidate));
-      } catch (error) {
-        logSafeError("connector", "exposed_token_flag_failed", error, {}, deps.log);
-      }
+/**
+ * I token in un indirizzo (`findTokenInUrl`): quelli trovati, se validi, si segnalano come esposti (solo per hash) e le
+ * chiavi della CI e dell'agente si revocano. Vero se l'indirizzo ha un token o un nome da credenziale. Gli errori restano nel
+ * log, con un codice e mai il token: chi chiama risponde comunque.
+ */
+export async function screenTokensInUrl(url: string, deps: TokenScreenDeps): Promise<boolean> {
+  const inUrl = findTokenInUrl(url);
+  if (!inUrl.found) return false;
+  for (const candidate of inUrl.candidates) {
+    try {
+      await deps.markTokenExposed(hashIntegrationToken(candidate));
+    } catch (error) {
+      logSafeError("connector", "exposed_token_flag_failed", error, {}, deps.log);
     }
-    if (deps.revokeCiKeys && inUrl.candidates.length > 0) {
-      try {
-        await deps.revokeCiKeys(inUrl.candidates);
-      } catch (error) {
-        logSafeError("connector", "ci_key_revoke_failed", error, {}, deps.log);
-      }
-    }
-    return fail("token_in_url", hygieneError("token_in_url"));
   }
+  if (deps.revokeCiKeys && inUrl.candidates.length > 0) {
+    try {
+      await deps.revokeCiKeys(inUrl.candidates);
+    } catch (error) {
+      logSafeError("connector", "ci_key_revoke_failed", error, {}, deps.log);
+    }
+  }
+  return true;
+}
+
+export async function gateConnectorRequest(request: Request, slug: string, deps: ConnectorGateDeps): Promise<ConnectorGateResult> {
+  // (8.3a, revisione di sicurezza) Prima i token nell'indirizzo, anche con la rotta spenta: una chiave finita qui si revoca
+  // sempre; poi le risposte di prima (404 spenta, 400 `token_in_url` accesa).
+  const tokenInUrl = await screenTokensInUrl(request.url, deps);
+  if (!isConnectorRouteEnabled(deps.env)) return fail("not_found", hygieneError("not_found"));
+  if (tokenInUrl) return fail("token_in_url", hygieneError("token_in_url"));
 
   if (request.method.toUpperCase() !== "POST") return fail("method_not_allowed", methodNotAllowed(["POST"]));
 

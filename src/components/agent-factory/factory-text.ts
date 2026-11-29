@@ -19,6 +19,7 @@ export const FACTORY_TEXT = Object.freeze({
     label: "Altre azioni dell'Agent Factory",
     builders: "Chi costruisce",
     queue: "Repository da aggiornare",
+    judges: "Giudici da tarare",
   }),
 
   /** «Da fare per te»: al massimo 3 righe sotto il pulsante pieno, poi «Altre N». */
@@ -126,6 +127,9 @@ export const FACTORY_TEXT = Object.freeze({
     noRepoHow: (code: string) => `Il repository della famiglia lo crea, dal terminale, «unbundle repo create ${code}».`,
     importHow: (code: string) => `I compiti del progetto arrivano con «unbundle compiti importa ${code}».`,
     open: "Apri la costruzione",
+    // (8.3a) L'esercizio: la riga nel pannello del caso e la stazione del rodaggio.
+    exercise: "Esercizio",
+    rodaggio: "In rodaggio",
   }),
 
   /** «Chi costruisce», il pannello dal «⋯» (solo il manager di Lateral Space). */
@@ -162,4 +166,11 @@ export const FACTORY_TEXT = Object.freeze({
     title: "Repository da aggiornare",
     lead: "Hanno un modello più vecchio dell'ultimo. Chi ci lavora li prende: niente turni.",
   }),
+  /** (8.3a) «Giudici da tarare», un pannello suo dal «⋯» (solo il manager): una riga per giudice. */
+  judges: Object.freeze({
+    title: "Giudici da tarare",
+    lead: "Sono d'accordo con le persone meno di 9 volte su 10: chi costruisce il caso rivede la rubrica.",
+  }),
+  /** (8.3a) Oltre i casi con l'agente letti per la pagina: mai un taglio muto. */
+  exerciseMore: (shown: number, more: number) => `L'esercizio si vede per i ${shown} casi più urgenti: e altri ${more}.`,
 });

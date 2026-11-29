@@ -47,10 +47,10 @@ export const DEFAULT_TOKEN_PARAM_NAMES: readonly string[] = Object.freeze([
 
 /**
  * Prefissi dei token Unbundle: token di workspace (connettore e REST), token
- * personali del MCP del team, token della CLI e (8.2b) chiavi della CI. Un valore
+ * personali del MCP del team, token della CLI, (8.2b) chiavi della CI e (8.3a) chiavi dell'agente. Un valore
  * con uno di questi prefissi, ovunque nell'indirizzo, è un token esposto.
  */
-export const DEFAULT_TOKEN_PREFIXES: readonly string[] = Object.freeze(["ub_mcp_", "ub_team_", "ub_cli_", "ub_ci_"]);
+export const DEFAULT_TOKEN_PREFIXES: readonly string[] = Object.freeze(["ub_mcp_", "ub_team_", "ub_cli_", "ub_ci_", "ub_run_"]);
 
 export const HYGIENE_ERROR_STATUS = Object.freeze({
   not_found: 404,
@@ -105,13 +105,18 @@ export interface TokenInUrlOptions {
 export interface TokenInUrlFinding {
   found: boolean;
   /**
-   * Token trovati (valori con un prefisso noto), al massimo 5, senza doppioni.
+   * Token trovati (valori con un prefisso noto), al massimo 10, senza doppioni.
    * Sono segreti compromessi: si usano solo per cercarli (come hash) e segnalarli.
+   * (8.3a, revisione) Il riconoscimento è avido: un token seguito da altri caratteri ammessi (`…abcXYZ`) si prende intero.
+   * Per i token di 32 byte in base64url (43 caratteri dopo il prefisso: la chiave dell'agente, quella della CI, il token
+   * della CLI) c'è anche il candidato tagliato alla sua lunghezza, così la revoca lo trova comunque.
    */
   candidates: string[];
 }
 
-const MAX_CANDIDATES = 5;
+const MAX_CANDIDATES = 10;
+/** I caratteri di un segreto di 32 byte in base64url, dopo il prefisso. */
+const KEY_BODY_LENGTH = 43;
 
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -144,11 +149,16 @@ export function findTokenInUrl(url: string | URL, opts: TokenInUrlOptions = {}):
 
   let found = false;
   const candidates: string[] = [];
+  const add = (candidate: string) => {
+    if (candidates.length < MAX_CANDIDATES && !candidates.includes(candidate)) candidates.push(candidate);
+  };
   const scan = (text: string) => {
     if (!pattern || !text) return;
     for (const match of text.matchAll(pattern)) {
       found = true;
-      if (candidates.length < MAX_CANDIDATES && !candidates.includes(match[0])) candidates.push(match[0]);
+      add(match[0]);
+      const prefix = prefixes.find((p) => match[0].startsWith(p));
+      if (prefix && match[0].length > prefix.length + KEY_BODY_LENGTH) add(match[0].slice(0, prefix.length + KEY_BODY_LENGTH));
     }
     if (prefixes.some((p) => text.includes(p))) found = true;
   };

@@ -30,7 +30,8 @@ export type Actor =
   | { type: "referente"; contactId: string; requestId: string; roleKey: string | null }
   /** Link di approvazione: parte solo per email al firmatario designato. */
   | { type: "owner_link"; contactId: string; requestId: string; designation: "owner" | "privacy" }
-  | { type: "sistema"; job: "seed" | "uc-reminders" | "uc-freshness" | "blocchi" | "creazione" };
+  /** (8.3a) `esercizio`: i gate della fabbrica (G2, G3) approvati da un'azione dell'esercizio. */
+  | { type: "sistema"; job: "seed" | "uc-reminders" | "uc-freshness" | "blocchi" | "creazione" | "esercizio" };
 
 /** Utente con account. `isLateralSpace` si ricalcola a ogni comando. */
 export interface UserContext {

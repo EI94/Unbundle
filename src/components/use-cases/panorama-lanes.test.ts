@@ -438,3 +438,43 @@ test("(rilascio 10, §3.4) «Chi propone, per area» sta nella Home (Persone): l
   const home = readFileSync(new URL("../../lib/db/queries/use-case-home.ts", import.meta.url), "utf8");
   assert.ok(home.includes("program ? readParticipation(workspace.id) : Promise.resolve(null)"), "la Home dei revisori la legge");
 });
+
+test("(rilascio 8.3a, §4.2) «Agente fermo» sulla card, per tutti i ruoli, solo mentre è fermo: nient'altro", () => {
+  const planned = hub({ title: "Approvato fermo", targetQuarter: "2026-Q4" });
+  const running = hub({ title: "Approvato acceso", targetQuarter: "2026-Q4" });
+  const withDossier = hub({ title: "Con dossier", phase: "in_realizzazione", subState: "dossier", phaseLabel: "In realizzazione · In rodaggio" });
+  const without = hub({ title: "Senza", phase: "in_realizzazione", subState: "senza_dossier", phaseLabel: "In realizzazione · Senza dossier" });
+  const done = hub({ title: "In uso", phase: "realizzato", subState: "realizzato", phaseLabel: "Realizzato", realizedOn: "2026-09-01" });
+  const dossier = {
+    caseId: uuid(9101),
+    useCaseId: withDossier.id,
+    code: withDossier.code,
+    title: withDossier.title,
+    statusLabel: "In rodaggio",
+    statusTone: "verde",
+    progress: null,
+    context: null,
+    href: `/dashboard/ws/casi-duso/${uuid(9101)}`,
+    myTurn: false,
+    updatedAt: null,
+  };
+  const column = { state: "pronta", cards: [dossier], byUseCase: new Map([[withDossier.id, dossier]]), readOnlyNotice: false };
+  // Gli id arrivano in minuscolo; la card li confronta in minuscolo.
+  const stopped = [planned.id, withDossier.id, without.id, done.id].map((id) => id.toLowerCase());
+  const html = render([planned, running, withDossier, without, done], { dossierColumn: column, stoppedAgents: stopped });
+  for (const item of [planned, withDossier, without, done]) {
+    const card = textOf(cardOf(html, item.id));
+    assert.equal(card.split("Agente fermo").length - 1, 1, `una volta: ${item.title}`);
+  }
+  assert.ok(!textOf(cardOf(html, running.id)).includes("Agente fermo"), "acceso: niente");
+  // Puntino rosso più parola: lo stato non è mai solo un colore.
+  assert.match(cardOf(html, planned.id), /data-slot="agent-stopped-tag"[^>]*><span aria-hidden="true" class="[^"]*rounded-full[^"]*"><\/span><span class="font-medium text-foreground">Agente fermo<\/span>/);
+  // Nient'altro: né il perché, né chi, né i numeri dell'esercizio.
+  for (const word of ["fermato", "gradino", "allarm", "Riaccendi", "Esercizio"]) assert.ok(!textOf(html).includes(word), word);
+  // Senza la lettura (null) o senza agenti fermi, la card resta com'era.
+  assert.ok(!render([planned]).includes("Agente fermo"));
+  assert.ok(!render([planned], { stoppedAgents: [] }).includes("Agente fermo"));
+  // Il contributore la vede come tutti.
+  const theirs = contributor({ title: "Il suo" });
+  assert.ok(textOf(cardOf(render([theirs], { stoppedAgents: [theirs.id] }), theirs.id)).includes("Agente fermo"));
+});

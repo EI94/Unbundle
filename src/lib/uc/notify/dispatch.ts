@@ -45,6 +45,7 @@ import {
   type WeeklyContextOwner,
 } from "./email-templates.ts";
 import { emailBrand } from "./email-render.ts";
+import { isExerciseEmailTemplate, planExerciseDelivery, renderExerciseEmail, type ExerciseDeliveryPlan, type ExerciseEmailInput, type ExerciseMailFacts } from "./exercise-email.ts";
 import { isoWeekRome, nextReminderAt, type WorkingCalendar } from "./schedule.ts";
 
 // ── Costanti ──────────────────────────────────────────────────────────
@@ -114,6 +115,14 @@ export const EMAIL_TEMPLATES = [
   // all'invio), con i repository del caso a cui dare la scrittura su GitHub. L'invito stesso (`invito_caso`) non passa mai
   // dalla coda: parte subito, con il link in memoria.
   "invito_accettato",
+  // (8.3a) L'esercizio: un allarme critico, l'agente fermo o riacceso, un gradino da approvare, il gradino cambiato. A chi
+  // costruisce, al responsabile, all'AI Board e al responsabile del cliente, sempre con l'ok ai sub-responsabili
+  // (`planExerciseDelivery`, con il loro modello).
+  "allarme_esercizio",
+  "agente_fermo",
+  "agente_acceso",
+  "gradino_da_approvare",
+  "gradino_cambiato",
 ] as const;
 export type EmailTemplateKey = (typeof EMAIL_TEMPLATES)[number];
 
@@ -459,6 +468,8 @@ export interface DeliveryFacts {
    * ancora, letti all'invio. Null: il caso o la persona non ci sono più.
    */
   caseOnlyAccepted?: { name: string; code: string; title: string; repos: readonly string[]; granted: boolean } | null;
+  /** (8.3a) Le e-mail dell'esercizio: l'evento o l'allarme della riga, l'ok ai sub-responsabili, il pubblico (riletto adesso). */
+  exercise?: ExerciseMailFacts | null;
 }
 
 export type AfterSent = { kind: "promemoria"; reminder: 1 | 2; nextReminderAt: Date | null } | { kind: "segnalazione" } | null;
@@ -526,6 +537,8 @@ export function planDelivery(n: ClaimedNotification, f: DeliveryFacts, o: { orig
   if (tpl === "invito_accettato") return planCaseOnlyAccepted(n, f, recipient, to, o);
   // (8.2b) Le e-mail della chiave della CI le decide `planCiKeyDelivery`, con il loro modello: qui non partono mai.
   if (isCiKeyEmailTemplate(tpl)) return cancel("modello_della_chiave_ci");
+  // (8.3a) Così quelle dell'esercizio (`planExercise`).
+  if (isExerciseEmailTemplate(tpl)) return cancel("modello_dell_esercizio");
 
   const c = f.case;
   if (!c) return cancel("caso_assente");
@@ -1110,11 +1123,16 @@ async function deliverOne(
   n: ClaimedNotification,
   o: { lsDomains: readonly string[]; now: Date },
 ): Promise<Delivered> {
-  let plan: DeliveryPlan | CiKeyDeliveryPlan;
+  let plan: DeliveryPlan | CiKeyDeliveryPlan | ExerciseDeliveryPlan;
   try {
     const facts = await store.loadFacts(n);
-    // (8.2b) Le e-mail della chiave della CI hanno il loro piano e il loro modello (`renderCiKeyEmail`).
-    plan = isCiKeyEmailTemplate(n.templateKey) ? planCiKeyDelivery(n, facts, { origin: config.origin, now: o.now }) : planDelivery(n, facts, { origin: config.origin, lsDomains: o.lsDomains, now: o.now });
+    // (8.2b) Le e-mail della chiave della CI hanno il loro piano e il loro modello (`renderCiKeyEmail`); (8.3a) così quelle
+    // dell'esercizio (`renderExerciseEmail`).
+    plan = isCiKeyEmailTemplate(n.templateKey)
+      ? planCiKeyDelivery(n, facts, { origin: config.origin, now: o.now })
+      : isExerciseEmailTemplate(n.templateKey)
+        ? planExercise(n, facts, { origin: config.origin, now: o.now })
+        : planDelivery(n, facts, { origin: config.origin, lsDomains: o.lsDomains, now: o.now });
   } catch {
     await store.markFailed(n, "dati_non_letti");
     return "failed";
@@ -1128,7 +1146,10 @@ async function deliverOne(
     return "held";
   }
 
-  if ("email" in plan) return deliverCiKeyMail(store, mailer, config, n, plan);
+  if ("email" in plan) {
+    if (isExerciseEmailTemplate(n.templateKey)) return deliverExerciseMail(store, mailer, config, n, plan.to, plan.email as ExerciseEmailInput);
+    return deliverCiKeyMail(store, mailer, config, n, plan as Extract<CiKeyDeliveryPlan, { action: "send" }>);
+  }
 
   let issued: { token: string; tokenId: string } | null = null;
   if (plan.link) {
@@ -1168,6 +1189,48 @@ async function deliverOne(
     return "sent";
   }
   if (issued && n.caseId && !result.ambiguous) await store.revokeToken({ caseId: n.caseId, tokenId: issued.tokenId });
+  await store.markFailed(n, code(result.code));
+  return result.code === RATE_LIMIT_CODE ? "rate_limited" : "failed";
+}
+
+/**
+ * (8.3a) Le e-mail dell'esercizio: il destinatario raggiungibile, poi il piano puro (`planExerciseDelivery`), con il caso e
+ * i fatti riletti all'invio.
+ */
+export function planExercise(n: ClaimedNotification, f: DeliveryFacts, o: { origin: string; now: Date }): ExerciseDeliveryPlan {
+  const tpl = n.templateKey;
+  if (!isExerciseEmailTemplate(tpl)) return { action: "cancel", reason: "modello_non_previsto" };
+  const r = f.recipient;
+  if (!r || !r.reachable || !isPlainAddress(r.email)) return { action: "cancel", reason: "destinatario_non_raggiungibile" };
+  return planExerciseDelivery({
+    template: tpl,
+    to: r.email.trim().toLowerCase(),
+    recipientIsUser: r.kind === "user",
+    workspaceId: n.workspaceId,
+    c: f.case ? { clientName: f.clientName, title: f.case.title, status: f.case.status } : null,
+    f: f.exercise,
+    origin: o.origin,
+    now: o.now,
+  });
+}
+
+/** (8.3a) L'invio di un'e-mail dell'esercizio: già composta dai fatti, senza link dei referenti né passi dopo. */
+async function deliverExerciseMail(store: DispatchStore, mailer: UcMailer, config: UcEmailConfig, n: ClaimedNotification, to: string, email: ExerciseEmailInput): Promise<Delivered> {
+  let rendered: RenderedEmail;
+  try {
+    rendered = renderExerciseEmail(email, emailBrand(config.origin));
+  } catch {
+    await store.markFailed(n, "testo_non_valido");
+    return "failed";
+  }
+  const result = await mailer.send(
+    { from: config.from, to, subject: rendered.subject, text: rendered.text, html: rendered.html, ...(config.replyTo ? { replyTo: config.replyTo } : {}) },
+    { idempotencyKey: idempotencyKeyFor(n.dedupeKey, n.attempts + 1) },
+  );
+  if (result.ok) {
+    await store.markSent(n, null);
+    return "sent";
+  }
   await store.markFailed(n, code(result.code));
   return result.code === RATE_LIMIT_CODE ? "rate_limited" : "failed";
 }
