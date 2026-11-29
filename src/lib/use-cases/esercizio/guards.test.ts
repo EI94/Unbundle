@@ -249,6 +249,9 @@ test("(revisione) ogni indirizzo di /api: il proxy revoca la chiave dell'agente 
   assert.match(read("src/lib/connector/app-deps.ts"), /agentKeyCandidates\(candidates\)/, "il connettore revoca anche le chiavi dell'agente");
   assert.match(proxy, /if \(pathname\.startsWith\("\/api\/"\)\) return apiUrlGuard\(req\);/, "prima di ogni altra regola");
   assert.match(proxy, /await revokeCiKeysInUrl\(leaked\);/);
+  // Una revoca che non riesce: una riga di log con un codice (`logSafeError` non scrive il messaggio), mai la chiave o l'indirizzo.
+  assert.match(proxy, /\} catch \(error\) \{\n\s+\/\/[^\n]*\n\s+logSafeError\("proxy", "url_key_revoke_failed", error\);\n\s+\}/);
+  assert.ok(!/catch \{/.test(proxy.slice(proxy.indexOf("function apiUrlGuard"), proxy.indexOf("export function proxy"))), "nessun catch muto");
   assert.match(proxy, /status: 400/);
 });
 
