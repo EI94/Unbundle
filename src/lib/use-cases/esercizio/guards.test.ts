@@ -266,3 +266,23 @@ test("(revisione) le impostazioni solo dalla CI; il giudizio senza chi nel regis
   assert.match(mcp, /if \(Array\.isArray\(body\.value\)\) \{/);
   assert.ok(mcp.indexOf("Array.isArray(body.value)") < mcp.indexOf("serveStatelessMcp("), "prima di servire");
 });
+
+test("(8.3a con la 8.0d-2) i token degli inviti «Solo questo use case» non sono mai chiavi: nessuna revoca, nessun accesso dell'agente", async () => {
+  const { createInviteToken } = await import("../../workspace-invite-token.ts");
+  const { leakedKeysInUrl } = await import("../../connector/url-key-guard.ts");
+  const { agentKeyCandidates } = await import("./keys.ts");
+  const { ciKeyCandidates } = await import("../ci/keys.ts");
+  for (let i = 0; i < 200; i++) {
+    const token = createInviteToken();
+    // Il token dell'invito non ha prefisso: il proxy non lo prende per una chiave, nemmeno dentro un indirizzo di /api.
+    assert.ok(!token.startsWith("ub_"), token.slice(0, 3));
+    assert.deepEqual(leakedKeysInUrl(`https://app.test/api/auth/session?next=/invite/${token}`), []);
+    assert.deepEqual([...agentKeyCandidates([token]), ...ciKeyCandidates([token])], [], "mai tra le chiavi da revocare");
+  }
+  // La pagina dell'invito non passa dal proxy, e l'agente entra solo con `ub_run_` (`authenticateAgentKey`).
+  const proxy = read("src/proxy.ts");
+  assert.ok(!/"\/invite/.test(proxy.slice(proxy.indexOf("export const config"))), "il matcher non tocca /invite");
+  const { agentKeyFromAuthorization } = await import("./keys.ts");
+  assert.equal(agentKeyFromAuthorization(`Bearer ${createInviteToken()}`), null, "un token d'invito non apre l'API dell'agente");
+  assert.match(read("src/lib/db/queries/use-case-agent-keys.ts"), /const key = agentKeyFromAuthorization\(authorization\);\n\s+if \(!key\) return null;/);
+});

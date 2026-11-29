@@ -75,6 +75,14 @@ test("i cinque modelli sono nella coda, nel motore e nel modulo delle notifiche;
     assert.equal(isExerciseEmailTemplate(tpl), true);
   }
   assert.equal(isExerciseEmailTemplate("chiave_ci_creata"), false);
+  // (Con la 8.0d-2) Le due serie nella stessa coda e nello stesso motore: `invito_accettato` ha il suo piano, mai quello
+  // dell'esercizio; l'invito stesso (`invito_caso`) non passa mai dalla coda.
+  for (const registry of [UC_NOTIFICATION_TEMPLATES, EMAIL_TEMPLATES] as readonly (readonly string[])[]) {
+    assert.ok(registry.includes("invito_accettato") && EXERCISE_EMAIL_TEMPLATE_KEYS.every((tpl) => registry.includes(tpl)));
+    assert.ok(!registry.includes("invito_caso"));
+    assert.equal(new Set(registry).size, registry.length, "nessun doppione");
+  }
+  assert.equal(isExerciseEmailTemplate("invito_accettato"), false);
 });
 
 test("l'ok ai sub-responsabili vale per tutti, Lateral Space compreso: senza, si annulla e resta la campanella", () => {
