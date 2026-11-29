@@ -150,36 +150,6 @@ export async function getWorkspaceMembershipByUser(
   return row ?? null;
 }
 
-export async function upsertWorkspaceMembership(params: {
-  workspaceId: string;
-  userId: string;
-  role: WorkspaceMemberRole;
-  source: string;
-  invitedByUserId?: string | null;
-}) {
-  await ensureDbSchema();
-  const [row] = await db
-    .insert(workspaceMemberships)
-    .values({
-      workspaceId: params.workspaceId,
-      userId: params.userId,
-      role: params.role,
-      source: params.source,
-      invitedByUserId: params.invitedByUserId ?? null,
-    })
-    .onConflictDoUpdate({
-      target: [workspaceMemberships.workspaceId, workspaceMemberships.userId],
-      set: {
-        role: params.role,
-        source: params.source,
-        invitedByUserId: params.invitedByUserId ?? null,
-        updatedAt: new Date(),
-      },
-    })
-    .returning();
-  return row;
-}
-
 export async function updateWorkspaceMembershipRole(params: {
   workspaceId: string;
   userId: string;

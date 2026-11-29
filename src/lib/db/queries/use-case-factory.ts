@@ -498,10 +498,6 @@ function teamText(value: unknown, max: number, label: string): Result<string | n
 
 const TOPIC_LABELS = SETUP_TOPIC_LABELS;
 
-export function topicLabel(topic: SetupTopic): string {
-  return TOPIC_LABELS[topic];
-}
-
 /**
  * Salva la scelta di un argomento nella versione aperta e la registra come decisione dell'impostazione, nella
  * stessa transazione. Senza una versione aperta, o con la versione già da approvare, non scrive.

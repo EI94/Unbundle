@@ -173,16 +173,6 @@ export async function updateDraft(
   return row;
 }
 
-export async function markDraftSubmitted(draftId: string) {
-  await ensureDbSchema();
-  const [row] = await db
-    .update(slackUseCaseDrafts)
-    .set({ status: "submitted", submittedAt: new Date(), updatedAt: new Date() })
-    .where(eq(slackUseCaseDrafts.id, draftId))
-    .returning();
-  return row;
-}
-
 /** Evita doppio submit e race: aggiorna solo se lo stato è ancora `drafting`. */
 export async function markDraftSubmittedIfDrafting(draftId: string) {
   await ensureDbSchema();

@@ -9,7 +9,6 @@ import {
 } from "../schema";
 import {
   deriveUseCasePortfolioMetrics,
-  type ScoreSource,
 } from "../use-case-scoring";
 import { getWorkspaceById } from "./workspaces";
 import {
@@ -218,71 +217,6 @@ type LegacyScoreKey =
 
 export type UseCaseScoresPatch = Partial<Pick<NewUseCase, LegacyScoreKey>>;
 
-/**
- * Aggiorna solo i punteggi (1–5 / ESG), ricalcola metriche aggregate e `category`.
- */
-export async function updateUseCaseScores(
-  useCaseId: string,
-  workspaceId: string,
-  patch: UseCaseScoresPatch
-) {
-  const existing = await getUseCaseById(useCaseId);
-  if (!existing || existing.workspaceId !== workspaceId) return null;
-
-  const workspace = await getWorkspaceById(workspaceId);
-  const model = await getOrCreateWorkspaceScoringModel(workspaceId);
-  const merged = { ...existing, ...patch };
-  const derived = deriveUseCasePortfolioMetrics(merged, {
-    model: {
-      impactFlagEnabled: model.impactFlagEnabled,
-      config: model.resolvedConfig,
-    },
-    esgEnabled: workspace?.esgEnabled === true,
-  });
-
-  const [row] = await db
-    .update(useCases)
-    .set({
-      ...patch,
-      ...derived,
-      updatedAt: new Date(),
-    })
-    .where(eq(useCases.id, useCaseId))
-    .returning();
-  return row;
-}
-
-export async function updateUseCaseCustomScores(
-  useCaseId: string,
-  workspaceId: string,
-  customScores: NonNullable<UseCase["customScores"]>
-) {
-  const existing = await getUseCaseById(useCaseId);
-  if (!existing || existing.workspaceId !== workspaceId) return null;
-
-  const workspace = await getWorkspaceById(workspaceId);
-  const model = await getOrCreateWorkspaceScoringModel(workspaceId);
-  const merged = { ...existing, customScores };
-  const derived = deriveUseCasePortfolioMetrics(merged, {
-    model: {
-      impactFlagEnabled: model.impactFlagEnabled,
-      config: model.resolvedConfig,
-    },
-    esgEnabled: workspace?.esgEnabled === true,
-  });
-
-  const [row] = await db
-    .update(useCases)
-    .set({
-      customScores,
-      ...derived,
-      updatedAt: new Date(),
-    })
-    .where(eq(useCases.id, useCaseId))
-    .returning();
-  return row;
-}
-
 export async function updateUseCasePortfolioReviewAndCustomScores(params: {
   useCaseId: string;
   workspaceId: string;
@@ -342,83 +276,6 @@ export async function updateUseCasePortfolioReviewAndCustomScores(params: {
   return row ?? null;
 }
 
-export async function recomputeUseCasePortfolioMetrics(
-  useCaseId: string,
-  workspaceId: string
-) {
-  const existing = await getUseCaseById(useCaseId);
-  if (!existing || existing.workspaceId !== workspaceId) return null;
-
-  const workspace = await getWorkspaceById(workspaceId);
-  const model = await getOrCreateWorkspaceScoringModel(workspaceId);
-  const derived = deriveUseCasePortfolioMetrics(existing, {
-    model: {
-      impactFlagEnabled: model.impactFlagEnabled,
-      config: model.resolvedConfig,
-    },
-    esgEnabled: workspace?.esgEnabled === true,
-  });
-
-  const [row] = await db
-    .update(useCases)
-    .set({
-      ...derived,
-      updatedAt: new Date(),
-    })
-    .where(eq(useCases.id, useCaseId))
-    .returning();
-  return row;
-}
-
-export async function recomputePortfolioMetricsByWorkspace(workspaceId: string) {
-  await ensureDbSchema();
-  const [scoreRows, workspace, model] = await Promise.all([
-    db
-      .select({
-        id: useCases.id,
-        impactEconomic: useCases.impactEconomic,
-        impactTime: useCases.impactTime,
-        impactQuality: useCases.impactQuality,
-        impactCoordination: useCases.impactCoordination,
-        impactSocial: useCases.impactSocial,
-        feasibilityData: useCases.feasibilityData,
-        feasibilityWorkflow: useCases.feasibilityWorkflow,
-        feasibilityRisk: useCases.feasibilityRisk,
-        feasibilityTech: useCases.feasibilityTech,
-        feasibilityTeam: useCases.feasibilityTeam,
-        esgEnvironmental: useCases.esgEnvironmental,
-        esgSocial: useCases.esgSocial,
-        esgGovernance: useCases.esgGovernance,
-        customScores: useCases.customScores,
-      })
-      .from(useCases)
-      .where(
-        and(eq(useCases.workspaceId, workspaceId), isNotNull(useCases.portfolioKind))
-      ),
-    getWorkspaceById(workspaceId),
-    getOrCreateWorkspaceScoringModel(workspaceId),
-  ]);
-  let updated = 0;
-  for (const item of scoreRows) {
-    const derived = deriveUseCasePortfolioMetrics(item satisfies ScoreSource, {
-      model: {
-        impactFlagEnabled: model.impactFlagEnabled,
-        config: model.resolvedConfig,
-      },
-      esgEnabled: workspace?.esgEnabled === true,
-    });
-    await db
-      .update(useCases)
-      .set({
-        ...derived,
-        updatedAt: new Date(),
-      })
-      .where(eq(useCases.id, item.id));
-    updated += 1;
-  }
-  return updated;
-}
-
 export type UpdateUseCaseMutationResult =
   | { ok: true; useCase: UseCase }
   | { ok: false; error: string };
@@ -458,20 +315,6 @@ export async function updateUseCaseWaveCategory(
   const row = await updateUseCase(useCaseId, { category });
   if (!row) return { ok: false, error: "Aggiornamento fallito" };
   return { ok: true, useCase: row };
-}
-
-export async function linkUseCaseToKR(
-  useCaseId: string,
-  keyResultId: string,
-  contributionDescription?: string,
-  leverType?: string
-) {
-  await db.insert(useCaseKrLinks).values({
-    useCaseId,
-    keyResultId,
-    contributionDescription,
-    leverType,
-  });
 }
 
 export async function getUseCaseKRLinks(useCaseId: string) {

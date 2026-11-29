@@ -10,7 +10,7 @@ import { workspaceDoor } from "@/lib/auth/case-only";
 import { learningPrograms, learningEnrollments, learningSessions, learningGrants, learningAttempts, learningAuditEvents } from "./schema";
 import { getActivity, createAttemptOrder, getLearnerActivity, getSubmittedCaseExample } from "./pack";
 import { validateDraftResponses, validateCompleteness, gradeActivity } from "./grading";
-import { csvCell, summarizeActivityOutcomes, m1ReleaseMinutes, type LearningCapability } from "./policy";
+import { csvCell, m1ReleaseMinutes, type LearningCapability } from "./policy";
 import type { AttemptResponses, LearnerActivityDTO, ObjectiveGrade, PrivateTrainingPack } from "./types";
 import { activityAvailability, attemptAccess, latestActivityAttempt, type ActivityAvailability } from "./availability";
 import { moduleCompletion } from "./module-completion";
@@ -296,21 +296,6 @@ async function scopedProgress(ctx:Awaited<ReturnType<typeof requireCapability>>)
   const rows=await db.select({enrollment:learningEnrollments,name:users.name,email:users.email}).from(learningEnrollments).innerJoin(users,eq(learningEnrollments.userId,users.id)).where(and(eq(learningEnrollments.workspaceId,ctx.program.workspaceId),eq(learningEnrollments.programId,ctx.program.id),eq(learningEnrollments.moduleId,"m1"),eq(learningEnrollments.status,"active"),scopeCondition(ctx.grants)));
   return Promise.all(rows.map(async r=>({userId:r.enrollment.userId,name:r.name??"Partecipante",email:r.email,cohortId:r.enrollment.cohortId,
     attempts:(await ownAttempts({userId:r.enrollment.userId,program:ctx.program,enrollment:r.enrollment})).map(row=>summary(row,ctx.program.privatePack))})));
-}
-export async function getLearningManage(workspaceId:string,programId:string) {
-  const ctx=await requireCapability(workspaceId,programId,"review");
-  return {program:programDTO(ctx.program,await grantsFor(workspaceId,programId,ctx.userId)),participants:await scopedProgress(ctx)};
-}
-export async function getLearningLive(workspaceId:string,programId:string) {
-  const ctx=await requireCapability(workspaceId,programId,"aggregate");
-  // Fixed grant scope, no user-controlled cohort/activity/date filters or raw text.
-  const rows=await scopedProgress(ctx); const minimum=5;
-  if(rows.length<minimum) return {program:{id:ctx.program.id,title:ctx.program.title},minimum,suppressed:true,enrolled:null,activities:[]};
-  const activities=ctx.program.privatePack.activities.filter(a=>a.module_id==="m1" && a.purpose!=="retake").map(a=>{
-    const attempts=rows.flatMap(r=>{const first=r.attempts.find(t=>t.activityId===a.id && t.status==="submitted"); return first?[first]:[];});
-    return {id:a.id,title:a.title,formative:a.purpose==="formative",...summarizeActivityOutcomes(rows.length,attempts.map(t=>t.result?.status ?? null),a.purpose==="formative",minimum)};
-  });
-  return {program:{id:ctx.program.id,title:ctx.program.title},minimum,suppressed:false,enrolled:rows.length,activities};
 }
 export async function exportLearningCsv(workspaceId:string,programId:string) {
   const ctx=await requireCapability(workspaceId,programId,"export");

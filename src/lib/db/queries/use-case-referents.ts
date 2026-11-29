@@ -162,7 +162,7 @@ import type { ServiceResult, WriteContext } from "@/lib/use-cases/service";
  */
 
 export type { Env, ReferentFailure } from "@/lib/db/queries/use-case-referent-base";
-export { ReferentUnavailableError, ensureReferentAvailable, referentStoreReady } from "@/lib/db/queries/use-case-referent-base";
+export { referentStoreReady } from "@/lib/db/queries/use-case-referent-base";
 
 const T = REFERENT_UI_TEXT;
 const RESULT_CAP = 20;

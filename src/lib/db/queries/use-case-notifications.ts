@@ -1,13 +1,11 @@
 import "server-only";
 import { getAppUcExecutor, type UcExecutor, type UcRow } from "@/lib/db/uc-executor";
-import { afterResponse } from "@/lib/db/queries/use-case-referent-base";
 import { NOTIFICATION_RETENTION_DAYS, type FollowUpReason } from "@/lib/db/use-case-hub-referents-ddl";
 import type { UseCaseNoticeKind0041 as UseCaseNoticeKind } from "@/lib/db/context-work-ddl";
 import { loadSubprocessorAck } from "@/lib/db/queries/uc-subprocessors";
 import { RETRY_DELAY_MINUTES, type DispatchEnv, type UcMailer } from "@/lib/uc/notify/dispatch";
 import { rowBool, rowDate, rowNumber, rowString } from "@/lib/uc/sql/readiness";
 import { cast, raw, toStatement, ucSql, type UcStatement } from "@/lib/uc/sql/statement";
-import { ucLogError } from "@/lib/uc/log";
 import type { BellUseCaseInput } from "@/lib/notifications/bell";
 import { referentAskEnabled } from "@/lib/use-cases/referent/availability";
 import {
@@ -331,17 +329,6 @@ export async function dispatchRequesterAlerts(
     limit: o.limit,
     mailer: o.mailer,
     sendIntervalMs: o.sendIntervalMs,
-  });
-}
-
-/** Dopo la risposta: l'avviso di chi ha chiesto, al massimo 3 righe. Solo per le risposte del referente (evento 1). */
-export function scheduleRequesterAlertDispatch(recipientUserId: string | null): void {
-  afterResponse(async () => {
-    try {
-      await dispatchRequesterAlerts({ recipientUserId, limit: 3 });
-    } catch (error) {
-      ucLogError({ area: "use-case.referenti", op: "avvisi_dopo_risposte" }, error);
-    }
   });
 }
 
