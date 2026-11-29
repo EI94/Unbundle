@@ -61,6 +61,12 @@ export const UC_NOTIFICATION_TEMPLATES = [
   "chiave_ci_creata",
   "chiave_ci_scade",
   "chiave_ci_bloccata",
+  // (8.3a) L'esercizio: in coda dal modulo delle notifiche dell'esercizio, con l'id dell'evento o dell'allarme.
+  "allarme_esercizio",
+  "agente_fermo",
+  "agente_acceso",
+  "gradino_da_approvare",
+  "gradino_cambiato",
   // Dopo l'MVP.
   "esiti_verifica",
   "scadenza_vicina",

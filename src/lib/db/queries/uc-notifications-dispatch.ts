@@ -60,6 +60,8 @@ import { loadApprovals } from "./uc-public.ts";
 import { issueRequestToken, revokeIssuedToken } from "./uc-requests.ts";
 import { externalBuilderMailFacts } from "./use-case-builders.ts";
 import { ciKeyMailFacts, ciKeysStoreReady } from "./use-case-ci-keys.ts";
+import { exerciseMailFacts } from "./use-case-esercizio-mail.ts";
+import { isExerciseEmailTemplate } from "../../uc/notify/exercise-email.ts";
 import { loadSubprocessorAck } from "./uc-subprocessors.ts";
 
 export type { UcBellItem } from "../../uc/notify/bell.ts";
@@ -479,6 +481,18 @@ export async function loadDeliveryFacts(executor: UcExecutor, n: ClaimedNotifica
       loadSubprocessorAck(executor, n.workspaceId),
     ]);
     facts.builder = { ready: external !== null, buildsCase: external?.buildsCase ?? false, workspaceAck: ack !== null, grant: external?.grant ?? false };
+  }
+
+  // (8.3a) Le e-mail dell'esercizio: l'evento o l'allarme della riga, l'ok ai sub-responsabili e il pubblico, riletti adesso.
+  if (isExerciseEmailTemplate(n.templateKey)) {
+    facts.exercise = await exerciseMailFacts(executor, {
+      workspaceId: n.workspaceId,
+      caseId: facts.case?.id ?? null,
+      recipientUserId: facts.recipient?.kind === "user" ? facts.recipient.id : null,
+      template: n.templateKey,
+      payload: n.payload as Record<string, unknown>,
+      lsDomains: o.lsDomains,
+    });
   }
 
   if (!facts.case) {

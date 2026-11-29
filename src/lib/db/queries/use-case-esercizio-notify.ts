@@ -104,6 +104,20 @@ export const EXERCISE_AUDIENCE = Object.freeze({
   builders: { roles: EXERCISE_RECIPIENTS.builders } as ExerciseAudience,
 });
 
+/** Il pubblico di ogni e-mail (lo stesso della campanella che nasce con lei). */
+export const EXERCISE_EMAIL_AUDIENCE: Readonly<Record<ExerciseEmailTemplate, ExerciseAudience>> = Object.freeze({
+  allarme_esercizio: { roles: EXERCISE_RECIPIENTS.allarme },
+  agente_fermo: { roles: EXERCISE_RECIPIENTS.team },
+  agente_acceso: { roles: EXERCISE_RECIPIENTS.team },
+  gradino_da_approvare: { board: true },
+  gradino_cambiato: { roles: EXERCISE_RECIPIENTS.team },
+});
+
+/** Vero se la persona `userId` è ancora nel pubblico dell'e-mail, per il caso `c` (riletto all'invio). */
+export function exerciseAudienceMemberSql(template: ExerciseEmailTemplate, scope: BuilderScope, userId: SqlFragment): SqlFragment {
+  return ucSql`EXISTS (SELECT 1 FROM ${audienceSql(EXERCISE_EMAIL_AUDIENCE[template], scope)} am WHERE am.user_id = ${userId})`;
+}
+
 /** Il giorno di Roma, per la chiave di deduplica. */
 export function romeDaySql(now: Date): SqlFragment {
   return cast(romeToday(now), "text");
