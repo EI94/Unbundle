@@ -167,6 +167,22 @@ export const EXERCISE_TEXT = Object.freeze({
     done: "Fatto.",
   },
   criticalOpen: "C'è un allarme critico aperto: prima si chiude, poi si sale.",
+  // La sezione dei gradini aperta: i cinque gradini con i loro nomi.
+  stepRow: (step: Step) => `${stepNumber(step)} · ${STEP_TEXT[step].name}: ${STEP_TEXT[step].does}.`,
+  stepCurrent: "adesso",
+  // Il G2 (WP0): dalla «Qualità» del progetto, al responsabile.
+  g2: {
+    label: "Porta in «Prova sul passato»",
+    title: "Portare il caso in «Prova sul passato»?",
+    body: "Le evals di main al livello completo rispettano le soglie: il G2 si approva e il caso passa alla prova sui dati veri.",
+  },
+  historyLine: (what: string, side: string, note: string | null) => `${what} ${side}${note ? `: «${note}»` : ""}`,
+  historyStep: (from: Step | null, to: Step | null) => (from && to ? ` (da ${stepNumber(from)} a ${stepNumber(to)})` : to ? ` (gradino ${stepNumber(to)})` : ""),
+  stepsSummary: (step: Step) => `gradino ${stepNumber(step)}, «${STEP_TEXT[step].name}»`,
+  // La ricetta nel progetto (§3.2): chiave, versione, nome e la copia dei passi.
+  recipeTitle: "Ricetta",
+  recipeLine: (name: string, version: number) => `${name} · v${version}`,
+  recipeFixed: "fisso: l'agente non lo salta",
 });
 
 /** I rifiuti delle azioni dell'esercizio: il codice per la CLI e le prove, il messaggio da mostrare. */

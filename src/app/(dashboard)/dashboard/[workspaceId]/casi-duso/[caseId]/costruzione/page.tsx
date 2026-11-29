@@ -5,6 +5,8 @@ import { QUALITY_ANCHORS, QUALITY_TEXT, hasMeasures, qualitySummary } from "@/co
 import { readEvalOrigins, readEvalOverview } from "@/components/agent-factory/eval-load";
 import { EvalSection } from "@/components/agent-factory/eval-section";
 import { EvalSummary } from "@/components/agent-factory/eval-summary";
+import { G2Action } from "@/components/agent-factory/esercizio-actions";
+import { ExerciseSection } from "@/components/agent-factory/esercizio-section";
 import { UseCaseContextView } from "@/components/context/use-case-context";
 import { contextFoldSummary, packageDeltaLine, packageFilesShown } from "@/components/context/view-model";
 import { PageContainer } from "@/components/dashboard/page-container";
@@ -20,6 +22,13 @@ import { loadAgentContext, loadUseCaseContext, type UseCaseContext } from "@/lib
 import { listCaseReadTokens } from "@/lib/db/queries/uc-mcp";
 import { factoryStoreReady, readFactory, findUseCaseOfCase, namesToHide, type DecisionView, type FactoryTarget, type FactoryView, type ProjectView } from "@/lib/db/queries/use-case-factory";
 import { hasCaseOnlyBuilder } from "@/lib/db/queries/use-case-builders";
+import { ucLsDomains } from "@/lib/db/queries/uc-access";
+import { agentKeyManages, loadAgentKeyRows } from "@/lib/db/queries/use-case-agent-keys";
+import { readExercise } from "@/lib/db/queries/use-case-esercizio";
+import { g2Evals } from "@/lib/db/queries/use-case-esercizio-gates";
+import { emailOrigin } from "@/lib/uc/notify/dispatch";
+import { agentKeyState, agentRunsUrl, type AgentKeyState } from "@/lib/use-cases/esercizio/keys";
+import { EXERCISE_TEXT } from "@/lib/use-cases/esercizio/text";
 import { FACTORY_LIMITS, SETUP_TOPICS } from "@/lib/db/use-case-hub-factory-ddl";
 import { listTasks, tasksStoreReady, type TaskView } from "@/lib/db/queries/use-case-tasks";
 import { listOpenProposals, proposalsStoreReady, type ProposalView } from "@/lib/db/queries/use-case-task-proposals";
@@ -221,6 +230,27 @@ async function readContextDelta(executor: UcExecutor, target: FactoryTarget, cod
   }
 }
 
+/**
+ * (8.3a) «Esercizio»: i fatti, la vista e le abilità di chi guarda; a chi costruisce anche la chiave dell'agente. null senza
+ * la 0046; una lettura che non riesce non fa cadere la pagina (la sezione dice «Non ancora disponibile»).
+ */
+async function readExerciseSection(
+  executor: UcExecutor,
+  target: FactoryTarget,
+  viewer: { roles: Parameters<typeof readExercise>[2]["roles"]; readOnly: boolean; userId: string; details: boolean },
+): Promise<{ read: Awaited<ReturnType<typeof readExercise>>; keys: { state: AgentKeyState; manager: boolean; runsUrl: string } | null }> {
+  try {
+    const read = await readExercise(executor, target, { roles: viewer.roles, readOnly: viewer.readOnly });
+    if (!read || !viewer.details) return { read, keys: null };
+    const [rows, manager] = await Promise.all([loadAgentKeyRows(executor, target), agentKeyManages(executor, { ...target, userId: viewer.userId, lsDomains: ucLsDomains() })]);
+    const origin = emailOrigin(process.env) ?? "";
+    return { read, keys: { state: agentKeyState(rows, new Date()), manager, runsUrl: agentRunsUrl(origin) } };
+  } catch (error) {
+    console.error("[costruzione] exercise_failed", { error: { name: error instanceof Error ? error.name : "Error" } });
+    return { read: null, keys: null };
+  }
+}
+
 function NotYet() {
   return (
     <PageContainer>
@@ -320,13 +350,19 @@ export default async function ConstructionPage({
   // Compiti, evals con la loro fonte (8.2b), contesto, novità del pacchetto e accessi di Claude: insieme, e nessuna lettura
   // fa cadere la pagina. Gli accessi di Claude solo a Lateral Space dopo il via, come nel via di prima.
   const claudeShown = ls && pastVia;
-  const [tasks, evals, context, contextDelta, tokens] = await Promise.all([
+  // (8.3a) Il G2 dalla «Qualità»: al responsabile, con il caso «In sviluppo» e le evals di main sopra le soglie.
+  const g2Shown = writable && approver && caseAccess.status === "in_sviluppo";
+  const [tasks, evals, context, contextDelta, tokens, exercise, g2] = await Promise.all([
     tasksReady ? listTasks(executor, target) : Promise.resolve<TaskView[]>([]),
     readEvalOverview(executor, target).then(async (r) => ({ ...r, origins: await readEvalOrigins(executor, target, r.overview) })),
     readContextSection(contextActorFor(session.user, access, workspaceId), useCase.useCaseId),
     builder && view.latestPackage ? readContextDelta(executor, target, useCase.code ?? "", view.latestPackage, caseOnlyContext) : Promise.resolve(0),
     claudeShown ? listCaseReadTokens(executor, workspaceId, caseId) : Promise.resolve([]),
+    readExerciseSection(executor, target, { roles: factory.roles, readOnly: factory.readOnly, userId: session.user.id, details: builder || ls }),
+    g2Shown ? g2Evals(executor, target).catch(() => null) : Promise.resolve(null),
   ]);
+  // (Rilascio 10) Un solo pulsante pieno per schermata: l'esercizio e il G2 lo sono solo se il progetto e la testata no.
+  const pageHasFilled = (primaryAction !== null && filled) || headerStep;
   const deltaLine = packageDeltaLine(contextDelta);
   // Le proposte sono testi del team: le vede solo chi costruisce (anche da fuori), le decide chi tra loro può scrivere.
   const proposals = tasksReady && builder && (await proposalsStoreReady(executor)) ? await listOpenProposals(executor, target) : [];
@@ -419,6 +455,11 @@ export default async function ConstructionPage({
             </h2>
             <EvalSummary summary={summary} origins={evals.origins} ciLinks={ciLinks} unavailable={evals.unavailable && details} />
             {details && !summary && !evals.unavailable ? <p className="text-sm text-muted-foreground">{QUALITY_TEXT.none}</p> : null}
+            {g2 ? (
+              <div className="flex flex-wrap gap-2">
+                <G2Action workspaceId={workspaceId} caseId={caseId} filled={!pageHasFilled} label={EXERCISE_TEXT.g2.label} title={EXERCISE_TEXT.g2.title} body={EXERCISE_TEXT.g2.body} />
+              </div>
+            ) : null}
             {details ? (
               <Fold id={QUALITY_ANCHORS.details} title={QUALITY_TEXT.details} summary={hasMeasures(evals.overview) ? null : QUALITY_TEXT.start} level={3} className="last:border-b-0">
                 <EvalSection overview={evals.overview} caseCode={caseCode} unavailable={evals.unavailable} origins={evals.origins} ciLinks={ciLinks} />
@@ -431,6 +472,22 @@ export default async function ConstructionPage({
               </Fold>
             ) : null}
           </section>
+        ) : null}
+
+        {/* (8.3a) «Esercizio»: c'è quando il caso ha uno stato dell'agente, una sintesi, o il dossier è da «In collaudo» in poi. */}
+        {exercise.read === null || exercise.read.view.shown ? (
+          exercise.read === null && !builder ? null : (
+            <ExerciseSection
+              workspaceId={workspaceId}
+              caseId={caseId}
+              code={caseCode}
+              read={exercise.read}
+              keys={exercise.keys}
+              filled={!pageHasFilled && !g2}
+              details={builder || ls}
+              now={new Date()}
+            />
+          )
         ) : null}
 
         <div className="min-w-0">
@@ -492,6 +549,21 @@ export default async function ConstructionPage({
                   />
                 ) : null}
               </div>
+              {/* (8.3a) La ricetta scelta nell'impostazione, con i suoi passi: i fissi l'agente non li salta. */}
+              {project.recipe ? (
+                <div data-slot="ricetta" className="space-y-1 text-sm">
+                  <h3 className="font-medium">{EXERCISE_TEXT.recipeTitle}</h3>
+                  <p>{EXERCISE_TEXT.recipeLine(project.recipe.name, project.recipe.version)}</p>
+                  <ol className="list-decimal space-y-0.5 pl-5">
+                    {project.recipe.steps.map((step, index) => (
+                      <li key={`${index}-${step.titolo}`} className="break-words">
+                        {step.titolo}
+                        {step.fisso ? <span className="text-muted-foreground"> · {EXERCISE_TEXT.recipeFixed}</span> : null}
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ) : null}
               {previous ? (
                 <details className="text-sm">
                   <summary className="flex min-h-11 cursor-pointer items-center text-muted-foreground sm:min-h-0">{T.previous(previous.version, day(previous.approvedAt))}</summary>

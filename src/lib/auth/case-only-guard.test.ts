@@ -15,6 +15,8 @@ import { INVITABLE_ROLES } from "../workspace-roles.ts";
 // - `allowCaseOnly` (anche senza `true`) solo nei file di `CASE_ONLY_SURFACES`, che scrivono `true` da sé, e nei tre
 //   moduli delle porte, che non lo scrivono mai; nessuna opzione delle porte esportata. L'elenco resta esatto.
 // - Le 9 azioni aperte sono quelle (le 7 di chi costruisce, la conferma della CLI, «Scollega»); le 4 di chi approva no.
+//   (8.3a) Più le 4 di chi costruisce nell'esercizio (fermare, scendere, chiudere un allarme, rivedere un giudizio); le 9
+//   di chi riaccende, chiede, approva, chiede una modifica, accende i giudici, gestisce la chiave e approva il G2 no.
 // - `esterno_caso` mai tra i ruoli che un invito da Persone dà, né negli inviti dell'organizzazione.
 // - Le letture dirette di `getWorkspaceAccessForUser` solo nei file riletti uno per uno, ognuno con un elenco.
 // - Ogni pagina del workspace passa da una porta. Ogni rotta dell'app ha una classe e il suo controllo; quelle del
@@ -130,10 +132,33 @@ test("U4: le azioni aperte a «Solo questo use case» sono 9 (le 7 di chi costru
   const bell = code(read("src/lib/actions/notifications.ts"));
   assert.equal((bell.match(/allowCaseOnly: true/g) ?? []).length, 1);
   assert.match(bell, /export async function markAllBellReadAction[\s\S]*?getCollaboratorAccess\(s\.userId, workspaceId, \{ allowCaseOnly: true \}\)/);
+  // (8.3a) L'esercizio: solo le 4 azioni di chi costruisce il caso, ognuna con la porta scritta; le altre senza opzioni.
+  const exercise = code(read("src/lib/actions/use-case-esercizio.ts"));
+  const exerciseOpened: string[] = [];
+  const exerciseClosed: string[] = [];
+  for (const part of exercise.split(/\nexport async function /).slice(1)) {
+    const name = part.slice(0, part.indexOf("("));
+    if (/requireWorkspaceAccess\(workspaceId, CASE_ONLY_BUILDER\)/.test(part)) exerciseOpened.push(name);
+    else if (/requireWorkspaceAccess\(workspaceId\)/.test(part)) exerciseClosed.push(name);
+  }
+  assert.deepEqual(exerciseOpened.sort(), ["closeAlertAction", "reviewJudgmentAction", "stepDownAction", "stopAgentAction"]);
+  assert.deepEqual(exerciseClosed.sort(), [
+    "approveG2Action",
+    "approveStepAction",
+    "askStepChangeAction",
+    "createAgentKeyAction",
+    "requestStepAction",
+    "restartAgentAction",
+    "revokeAgentKeyAction",
+    "rotateAgentKeyAction",
+    "switchJudgesAction",
+  ]);
+  assert.match(exercise, /const CASE_ONLY_BUILDER = \{ allowCaseOnly: true \} as const;/);
+  assert.equal((exercise.match(/CASE_ONLY_BUILDER\)/g) ?? []).length, 4);
   // Nessun'altra azione apre: la regola di sopra lo dice per i file; qui per le azioni dei file aperti.
   for (const file of walk(join(root, "src/lib/actions"))) {
     const name = rel(file);
-    if (["src/lib/actions/use-case-factory.ts", "src/lib/actions/cli-login.ts", "src/lib/actions/cli-tokens.ts", "src/lib/actions/notifications.ts"].includes(name)) continue;
+    if (["src/lib/actions/use-case-factory.ts", "src/lib/actions/cli-login.ts", "src/lib/actions/cli-tokens.ts", "src/lib/actions/notifications.ts", "src/lib/actions/use-case-esercizio.ts"].includes(name)) continue;
     assert.doesNotMatch(code(readFileSync(file, "utf8")), /allowCaseOnly/, name);
   }
 });
@@ -263,6 +288,8 @@ const ROUTE_CLASSES: ReadonlyArray<{ name: string; path: RegExp; check: RegExp; 
   { name: "classificazione (l'azione con la sua porta)", path: /^src\/app\/api\/ai\/classify\/route\.ts$/, check: /\brunClassificationAction\(/ },
   { name: "CLI (prova a parte, sotto)", path: /^src\/app\/api\/cli\//, check: /\b(?:openCli|handleCaseMcpRequest|startCliLogin|deliverCliLogin|authenticateCli)\b/ },
   { name: "CI (la chiave di un repository)", path: /^src\/app\/api\/ci\//, check: /\bopenCi\(/ },
+  // (8.3a) L'agente di un caso, con la sua chiave: nessuna persona, nessuna porta del workspace.
+  { name: "agente (la chiave di un caso)", path: /^src\/app\/api\/agente\//, check: /\b(?:openAgent|handleAgentMcpRequest)\(/ },
   { name: "MCP del team", path: /^src\/app\/api\/mcp\/use-case\/route\.ts$/, check: /\bhandleTeamMcpRequest\b/ },
   { name: "MCP dei dossier", path: /^src\/app\/api\/mcp\/casi\/cases\//, check: /\bhandleCaseRead\(/ },
   { name: "connettore", path: /^src\/app\/api\/mcp\/connettore\//, check: /\bhandleConnectorRequest\b/ },
