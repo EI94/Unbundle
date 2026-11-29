@@ -3,6 +3,7 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/auth/redirect-to-login";
 import {
@@ -14,6 +15,7 @@ import {
   revokeCourseGrants,
   revokeInvitationsCreatedBy,
   getWorkspaceInvitationById,
+  getWorkspaceInvitationByToken,
   getWorkspaceMembershipByUser,
   revokeWorkspaceInvitation,
   updateWorkspaceMembershipRole,
@@ -30,9 +32,11 @@ import { logSafeError } from "@/lib/log/safe-error";
 import { getCollaboratorAccess } from "@/lib/workspace-access";
 import { canManageWorkspaceCollaborators, canReviewWorkspacePortfolio } from "@/lib/workspace-permissions";
 import { CASE_ONLY_ROLE_NOTE, roleLabel } from "@/lib/workspace-roles";
-import { caseOnlyHomePath, isCaseOnly } from "@/lib/auth/case-only";
+import { CASE_ONLY_ACCEPTED_PARAM, caseOnlyHomePath, isCaseOnly } from "@/lib/auth/case-only";
 import { isLearnerOnly } from "@/lib/learning/learner-scope";
 import { joinCaseOnlyDossier as joinCaseOnlyDossierWith } from "@/lib/db/queries/use-case-workspace-team";
+import { queueCaseOnlyAccepted } from "@/lib/db/queries/use-case-builder-invites";
+import { dispatchDue } from "@/lib/db/queries/uc-notifications-dispatch";
 import {
   WORKSPACE_INVITE_EXPIRES_IN_DAYS,
   WORKSPACE_INVITE_MAX_USES,
@@ -449,6 +453,32 @@ async function joinCaseOnlyDossier(params: { workspaceId: string; userId: string
   }
 }
 
+/**
+ * (8.0d-2, §2.8) Dopo l'accettazione di un invito «Solo questo use case»: `invito_accettato` in coda a chi ha invitato
+ * (Lateral Space, riletto all'invio), poi l'invio subito dopo la risposta. Solo id in coda: mai il token. Un errore non
+ * ferma l'accettazione: la riga di «Chi costruisce» dice comunque che la persona è entrata.
+ */
+async function notifyCaseOnlyAccepted(params: { token: string; workspaceId: string; userId: string }): Promise<void> {
+  if (process.env.UC_ENABLED !== "true") return;
+  try {
+    const found = await getWorkspaceInvitationByToken(params.token);
+    if (!found || found.invitation.workspaceId !== params.workspaceId) return;
+    const executor = await getAppUcExecutor();
+    if (!(await ucMemberTablesPresent(executor))) return;
+    const noticeId = await queueCaseOnlyAccepted(executor, { workspaceId: params.workspaceId, invitationId: found.invitation.id, userId: params.userId });
+    if (!noticeId) return;
+    after(async () => {
+      try {
+        await dispatchDue({ notificationId: noticeId });
+      } catch (error) {
+        logSafeError("uc", "solo_caso_invito_accettato_invio", error);
+      }
+    });
+  } catch (error) {
+    logSafeError("uc", "solo_caso_invito_accettato", error);
+  }
+}
+
 export type AcceptInviteFailure =
   | "invalid"
   | "revoked"
@@ -469,10 +499,10 @@ const ACCEPT_MESSAGES: Record<AcceptInviteFailure, string> = {
   email_mismatch: "Questo invito è riservato a un'altra email: accedi con l'account giusto o chiedi un nuovo link.",
   email_unverified: "Per usare un invito riservato alla tua email devi prima confermarla.",
   // (8.0d) Gli inviti «Solo questo use case» (fuori dalla dashboard: «caso d'uso»).
-  learner_case_only: "Segui già un corso in questo workspace: per costruire serve un invito da collaboratore. Chiedilo a chi ti ha invitato.",
+  learner_case_only: "Segui già un corso in questo workspace: per costruire serve un invito da collaboratore. Chiedilo a chi ti ha mandato l'invito.",
   case_only_email: "Questo link di invito non è valido. Chiedi a chi ti ha invitato di crearne uno nuovo.",
   non_disponibile: "Unbundle si sta aggiornando: riprova tra qualche minuto.",
-  caso_assente: "Il caso d'uso di questo invito non c'è più. Chiedi a chi ti ha invitato.",
+  caso_assente: "Il caso d'uso di questo invito non c'è più. Chiedi a chi ti ha mandato l'invito.",
 };
 
 export async function acceptWorkspaceInvitationAction(
@@ -499,9 +529,13 @@ export async function acceptWorkspaceInvitationAction(
   revalidatePath(`/dashboard/${result.workspaceId}`);
   // (8.0d) «Solo questo use case» arriva nell'Agent Factory: il resto del workspace non è per lui. Prima la riga
   // `osservatore` del suo caso, con chi ha invitato come attore, se ne è ancora responsabile (si ripete senza danni).
+  // (8.0d-2) Poi `invito_accettato` a chi ha invitato; nell'Agent Factory «Fatto. Per cominciare collega Claude Code…».
   if (isCaseOnly(result.role)) {
-    if (result.caseOnlyUseCaseId) await joinCaseOnlyDossier({ workspaceId: result.workspaceId, userId: session.user.id, useCaseId: result.caseOnlyUseCaseId });
-    redirect(caseOnlyHomePath(result.workspaceId));
+    if (result.caseOnlyUseCaseId) {
+      await joinCaseOnlyDossier({ workspaceId: result.workspaceId, userId: session.user.id, useCaseId: result.caseOnlyUseCaseId });
+      if (result.outcome !== "already_member") await notifyCaseOnlyAccepted({ token, workspaceId: result.workspaceId, userId: session.user.id });
+    }
+    redirect(`${caseOnlyHomePath(result.workspaceId)}?${CASE_ONLY_ACCEPTED_PARAM}=1`);
   }
   const flag = result.outcome === "joined" ? "1" : result.outcome === "upgraded" ? "upgraded" : "already";
   redirect(`/dashboard/${result.workspaceId}/portfolio?joined=${flag}`);

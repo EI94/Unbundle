@@ -23,6 +23,7 @@ import { agentToneOf, titleAgent, type AgentPalette, type AgentTone } from "../.
 import { formatCost, formatQuality } from "../../lib/use-cases/factory/benchmark.ts";
 import { AGENT_FACTORY_TEMPLATE_VERSION, STATIONS, STATION_LABEL, benchFacts, compareVersions, evalsFact, type Station } from "../../lib/use-cases/factory/line.ts";
 import { accountHref, caseOnlyAccountHref } from "../../lib/shell/account.ts";
+import { CASE_ONLY_ADD_PARAM } from "../../lib/auth/case-only.ts";
 import { CI_TEXT, ciRepoShortName, familyAnchor } from "./ci-text.ts";
 import type { CiTodo } from "./ci-view.ts";
 import { FACTORY_TEXT } from "./factory-text.ts";
@@ -93,9 +94,13 @@ function taskRefOf(text: string): string {
 export function factoryTodoHref(workspaceId: string, t: FactoryTodo, caseOnly = false): string {
   if (t.href) return t.href;
   if (t.kind === "collega") return caseOnly ? caseOnlyAccountHref(workspaceId, "claude") : accountHref(workspaceId, "claude");
-  // (8.0d) «Togli …» apre «Chi costruisce» (il pannello del «⋯»); «Aggiungi … al team» porta al team del dossier.
+  // (8.0d) «Togli …» apre «Chi costruisce» (il pannello del «⋯»); «Aggiungi … al team» porta al team del dossier, (8.0d-2)
+  // con «Aggiungi una persona» aperto sulla persona (`?aggiungi=`, solo osservatore: il resto lo ricontrolla il server).
   if (t.kind === "togli_esterno") return `/dashboard/${workspaceId}/agent-factory?apri=${FACTORY_PANELS.builders}`;
-  if (t.kind === "aggiungi_esterno") return `/dashboard/${workspaceId}/casi-duso/${t.caseId}/persone`;
+  if (t.kind === "aggiungi_esterno") {
+    const person = t.personId && /^[0-9a-f-]{36}$/i.test(t.personId) ? `?${CASE_ONLY_ADD_PARAM}=${t.personId.toLowerCase()}` : "";
+    return `/dashboard/${workspaceId}/casi-duso/${t.caseId}/persone${person}`;
+  }
   if (t.kind === "domande") return `/dashboard/${workspaceId}/use-cases/${t.useCaseId}/proposte`;
   // (Rilascio 10) Dritti alla Costruzione: passando dal 308 di `/progetto` la navigazione nell'app perderebbe l'ancora.
   if (t.kind === "banco" || t.kind === "evals") return `/dashboard/${workspaceId}/casi-duso/${t.caseId}/costruzione#banco`;

@@ -59,6 +59,18 @@ export function workspaceDoor(role: string | null | undefined, opts: WorkspaceDo
   return "chiusa";
 }
 
+/**
+ * (8.0d-2) Il parametro dell'Agent Factory dopo l'accettazione di un invito «Solo questo use case»: la pagina dice «Fatto.
+ * Per cominciare collega Claude Code…». Un parametro di ricerca: il perimetro confronta solo il percorso.
+ */
+export const CASE_ONLY_ACCEPTED_PARAM = "invito";
+
+/**
+ * (8.0d-2) Il parametro di Persone del dossier che apre «Aggiungi una persona» già sulla persona «Solo questo use case»
+ * (il to-do «Aggiungi … al team» dell'Agent Factory). Vale solo se la persona è tra chi il responsabile può aggiungere.
+ */
+export const CASE_ONLY_ADD_PARAM = "aggiungi";
+
 /** Radice consentita a «Solo questo use case» dentro un workspace: l'Agent Factory. */
 export function caseOnlyHomePath(workspaceId: string): string {
   return `/dashboard/${workspaceId}/agent-factory`;

@@ -61,6 +61,8 @@ export const UC_NOTIFICATION_TEMPLATES = [
   "chiave_ci_creata",
   "chiave_ci_scade",
   "chiave_ci_bloccata",
+  // (8.0d-2) Un invito «Solo questo use case» accettato: interna di Lateral Space, a chi ha invitato, senza caso.
+  "invito_accettato",
   // Dopo l'MVP.
   "esiti_verifica",
   "scadenza_vicina",

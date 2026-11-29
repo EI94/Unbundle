@@ -37,18 +37,23 @@
 import { WORKSPACE_TEAM_PROBE_SQL, WORKSPACE_TEAM_ROLES, type WorkspaceTeamRole } from "../use-case-hub-team-ddl.ts";
 import { addCaseMember, loadCaseRoles, loadUserContext, removeCaseMember, type UcCommandContext } from "./uc-cases.ts";
 import {
+  addCaseOnlyGrantStatements,
+  caseGrantRows,
   caseOnlyDossierTarget,
   caseOnlyLeaveCaseStatements,
+  caseOnlyMemberIds,
   deleteGrantsStatements,
   externalBuilderSql,
   externalBuildersReady,
   grantedOpenCasesSql,
   grantGuardStatements,
+  isCaseOnlyMember,
   listExternalGrants,
   loadBuilderScope,
   lsStoredBuilderSql,
   readExternalGrant,
   removeGrantsStatements,
+  revokeCaseOnlyInvitesStatement,
   workspaceUseCaseIds,
   writeGrantStatements,
   type BuilderWhere,
@@ -61,7 +66,9 @@ import { userContextFrom } from "../../uc/lateral-space.ts";
 import { CLI_TOKEN_PROVIDER } from "../../use-cases/cli/codes.ts";
 import { COLLABORATOR_ROLES_SQL, PORTFOLIO_REVIEWER_ROLES, isCollaboratorRole } from "../../workspace-permissions.ts";
 import { isCaseOnly } from "../../auth/case-only.ts";
-import type { UcExecutor, UcRow } from "../uc-executor.ts";
+import { caseOnlyRefusalText, type CaseOnlyRowState } from "../../use-cases/factory/builders-text.ts";
+import { caseOnlyInviteChoices } from "./use-case-builder-invites.ts";
+import { runUcBatch, type UcExecutor, type UcRow } from "../uc-executor.ts";
 
 const LS_ROLES: readonly CaseRole[] = WORKSPACE_TEAM_ROLES;
 
@@ -336,7 +343,7 @@ const EXTERNAL_REFUSAL_MESSAGE: Readonly<Record<ExternalRefusal, string>> = {
   email_non_verificata: "Prima deve confermare la sua e-mail in Unbundle.",
   di_lateral_space: "È una persona di Lateral Space: scegli Sviluppatore, Analista o Responsabile.",
   ruolo_workspace: "Per costruire serve almeno il ruolo di Analista nel workspace: cambialo da Impostazioni › Team.",
-  solo_questo_use_case: "Lavora solo allo use case del suo invito: per ora non si aggiunge ad altri casi da qui.",
+  solo_questo_use_case: "Lavora solo ad alcuni use case: scegli «Solo in alcuni casi», mai «In tutti i casi».",
 };
 
 /** Il «Dove» da un modulo: `"tutti"`, oppure gli use case scelti. */
@@ -402,6 +409,8 @@ export interface ExternalApplyResult {
   released: number;
   /** L'e-mail «Costruisci i casi d'uso di…» in coda (solo per chi entra adesso, non per un «Dove» che cambia). */
   noticeId: string | null;
+  /** (8.0d-2) La persona è «Solo questo use case»: «Aggiungi» le ha dato un caso in più (mai «tutti»). */
+  caseOnly?: boolean;
 }
 
 /**
@@ -422,7 +431,7 @@ RETURNING id`);
  */
 export async function addExternalBuilder(
   executor: UcExecutor,
-  i: { workspaceId: string; actorUserId: string; userId: unknown; where: unknown; lsDomains: readonly string[] },
+  i: { workspaceId: string; actorUserId: string; userId: unknown; where: unknown; lsDomains: readonly string[]; consent?: unknown },
 ): Promise<Result<ExternalApplyResult>> {
   if (typeof i.userId !== "string" || !/^[0-9a-f-]{36}$/i.test(i.userId)) return fail("dati_non_validi", "Scegli la persona.");
   const userId = i.userId.toLowerCase();
@@ -430,8 +439,13 @@ export async function addExternalBuilder(
   if (!asked) return fail("dati_non_validi", "Scegli dove costruisce: in tutti i casi, oppure almeno un caso.");
   if (!(await externalBuildersReady(executor))) return fail("non_disponibile", "Non ancora disponibile: riprova tra qualche minuto.");
   const person = (await personFacts(executor, i.workspaceId, [userId], i.lsDomains)).get(userId);
-  // (8.0d) «Solo questo use case» non entra con «Aggiungi»: mai «tutti», e un caso solo arriva con l'invito (8.0d-2).
-  const refusal = isCaseOnly(person?.role) ? "solo_questo_use_case" : externalRefusal(person);
+  // (8.0d-2, §2.2 punto 7) «Solo questo use case»: un caso in più, con gli stessi controlli dell'invito e la spunta del
+  // cliente; mai «In tutti i casi, anche nei nuovi».
+  if (isCaseOnly(person?.role)) {
+    if (asked.all) return fail("solo_questo_use_case", EXTERNAL_REFUSAL_MESSAGE.solo_questo_use_case);
+    return addCaseOnlyCases(executor, { workspaceId: i.workspaceId, actorUserId: i.actorUserId, userId, useCaseIds: asked.ids, consent: i.consent, lsDomains: i.lsDomains });
+  }
+  const refusal = externalRefusal(person);
   if (refusal) return fail(refusal, EXTERNAL_REFUSAL_MESSAGE[refusal]);
   let where: BuilderWhere = { all: true };
   if (!asked.all) {
@@ -485,6 +499,61 @@ export async function addExternalBuilder(
 }
 
 /**
+ * (8.0d-2, §2.2 punto 7) «Aggiungi» un caso in più a una persona «Solo questo use case»: si aggiunge e basta, gli altri
+ * suoi casi restano (da un caso si esce togliendo la riga dal team del dossier, dal workspace con «Togli»). Per ogni caso
+ * nuovo gli stessi controlli dell'invito, in ordine (`caseOnlyInviteChoices`): il dossier aperto, chi agisce ne è
+ * responsabile, il repository suo (D4); poi la spunta del cliente (D5). O tutti i casi scelti, o nessuno. Poi la riga
+ * `osservatore` in ognuno, con chi agisce (il responsabile). Nessuna e-mail: la persona è già dentro.
+ */
+async function addCaseOnlyCases(
+  executor: UcExecutor,
+  i: { workspaceId: string; actorUserId: string; userId: string; useCaseIds: readonly string[]; consent: unknown; lsDomains: readonly string[] },
+): Promise<Result<ExternalApplyResult>> {
+  const current = await readExternalGrant(executor, i.workspaceId, i.userId);
+  const have = new Set(current && !current.all ? current.useCaseIds.map((id) => id.toLowerCase()) : []);
+  const fresh = i.useCaseIds.map((id) => id.toLowerCase()).filter((id) => !have.has(id));
+  const choices = [];
+  for (const useCaseId of fresh) {
+    const [choice] = await caseOnlyInviteChoices(executor, { workspaceId: i.workspaceId, actorUserId: i.actorUserId, useCaseId });
+    if (!choice) return fail("caso_non_aperto", caseOnlyRefusalText("caso_non_aperto"));
+    if (choice.blocked?.reason === "non_responsabile") return fail("non_responsabile", caseOnlyRefusalText("non_responsabile", { code: choice.code }));
+    if (choice.blocked?.reason === "repo_condiviso") return fail("repo_condiviso", caseOnlyRefusalText("repo_condiviso", { code: choice.code, repo: choice.blocked.repo }));
+    choices.push(choice);
+  }
+  if (fresh.length && i.consent !== true) return fail("spunta_mancante", caseOnlyRefusalText("spunta_mancante"));
+  if (fresh.length) {
+    const written = await runUcBatch(executor, addCaseOnlyGrantStatements({ workspaceId: i.workspaceId, userId: i.userId, useCaseIds: fresh, actorUserId: i.actorUserId }));
+    if (!written.ok) {
+      if (written.code === "non_collaboratore") return fail("non_collaboratore", EXTERNAL_REFUSAL_MESSAGE.non_collaboratore);
+      if (written.code === "condizioni_cambiate") return fail("condizioni_cambiate", caseOnlyRefusalText("condizioni_cambiate"));
+      return fail(written.code, written.message);
+    }
+  }
+  const where: BuilderWhere = { all: false, useCaseIds: [...new Set([...have, ...fresh])] };
+  const out: ExternalApplyResult = {
+    userId: i.userId,
+    where,
+    entered: [],
+    already: [],
+    left: [],
+    skipped: [],
+    openCases: 0,
+    repos: await reposOf(executor, i.workspaceId, { all: false, useCaseIds: fresh.length ? fresh : [...have] }),
+    released: 0,
+    noticeId: null,
+    caseOnly: true,
+  };
+  for (const c of choices) {
+    const applied = await observeCase(executor, { workspaceId: i.workspaceId, caseId: c.caseId, actorUserId: i.actorUserId, userId: i.userId, lsDomains: i.lsDomains });
+    if (applied === "aggiunto") out.entered.push(c.code);
+    else if (applied === "gia_dentro") out.already.push(c.code);
+    else out.skipped.push({ code: c.code, reason: applied });
+  }
+  out.openCases = await observedOpenCases(executor, i.workspaceId, i.userId);
+  return ok(out);
+}
+
+/**
  * La riga `osservatore` nel caso, con i comandi del dossier; mai dove la persona ha un ruolo del cliente. La riga entra in
  * fila con «Togli» (lo stesso lock della persona) e solo se una concessione copre ancora il caso (`concessione_tolta`).
  */
@@ -526,6 +595,8 @@ export interface ExternalRemoveResult {
   revokedTokens: number;
   /** L'e-mail «Non costruisci più…» in coda. */
   noticeId: string | null;
+  /** (8.0d-2) Era «Solo questo use case»: con «Togli» è uscita anche dal workspace. */
+  caseOnly?: boolean;
 }
 
 /** (8.0d) L'uscita dal workspace di «Solo questo use case» («Togli»): la sua membership `esterno_caso`, e nient'altro. */
@@ -553,17 +624,21 @@ export async function removeExternalBuilder(
   const userId = i.userId.toLowerCase();
   if (!(await externalBuildersReady(executor))) return fail("non_disponibile", "Non ancora disponibile: riprova tra qualche minuto.");
   const grant = await readExternalGrant(executor, i.workspaceId, userId);
-  if (!grant) return fail("non_trovato", "Questa persona non è tra chi costruisce.");
-  const repos = await reposOf(executor, i.workspaceId, grant);
+  // (8.0d-2) «Solo questo use case» si toglie anche senza concessioni (lo use case cancellato le ha portate via): esce dal
+  // workspace, i token si revocano, i compiti tornano da prendere.
+  const caseOnly = await isCaseOnlyMember(executor, { workspaceId: i.workspaceId, userId });
+  if (!grant && !caseOnly) return fail("non_trovato", "Questa persona non è tra chi costruisce.");
+  const repos = grant ? await reposOf(executor, i.workspaceId, grant) : [];
   const revoke = revokeCliTokensStatement(i.workspaceId, userId);
   // I casi si leggono dopo il lock della persona, nella transazione che toglie le concessioni: c'è anche il dossier dove
   // la riga `osservatore` è entrata un attimo prima, e dopo non ne entra più nessuna (`observeCase`).
   const removal = removeGrantsStatements(i.workspaceId, userId);
   // (8.0d) «Solo questo use case» esce anche dal workspace, nella stessa transazione dei poteri: lavorava solo lì.
-  const first = [...removal.statements, exitCaseOnlyStatement(i.workspaceId, userId), revoke];
+  // (8.0d-2, revisione) E nessun suo invito «Solo questo use case» ancora vivo: un link vecchio non lo riporta dentro.
+  const first = [...removal.statements, exitCaseOnlyStatement(i.workspaceId, userId), revokeCaseOnlyInvitesStatement(i.workspaceId, userId), revoke];
   const released = await releaseTasksOfFormerBuilder(executor, { workspaceId: i.workspaceId, userId, lsDomains: i.lsDomains, first });
   const cases = (released.firstRows[removal.casesAt] ?? []).map((r) => ({ id: String(r.id), code: String(r.code) }));
-  const out: ExternalRemoveResult = { left: [], skipped: [], repos, released: released.released, revokedTokens: released.firstRows[first.length - 1]?.length ?? 0, noticeId: null };
+  const out: ExternalRemoveResult = { left: [], skipped: [], repos, released: released.released, revokedTokens: released.firstRows[first.length - 1]?.length ?? 0, noticeId: null, caseOnly };
   for (const c of cases) {
     const left = await leaveCase(executor, { workspaceId: i.workspaceId, caseId: c.id, actorUserId: i.actorUserId, userId, lsDomains: i.lsDomains });
     if (left === "tolto") out.left.push(c.code);
@@ -751,14 +826,49 @@ export interface BuilderRow {
   openCases: number;
   /** I repository dei suoi casi (da fuori), da togliere a mano su GitHub. */
   repos: string[];
+  /**
+   * (8.0d-2) «Solo questo use case»: i codici dei suoi casi e lo stato della riga (§2.9: «CLI collegata», «CLI da
+   * collegare», «da aggiungere al team di …», «… è chiuso»); null per gli altri.
+   */
+  caseOnly: { codes: string[]; useCaseIds: string[]; state: CaseOnlyRowState } | null;
 }
 
-/** «Chi costruisce», per nome: il team di Lateral Space e chi costruisce da fuori. */
+/**
+ * (8.0d-2) Le righe di «Solo questo use case»: per persona i codici dei suoi casi e lo stato, in quest'ordine: un suo caso
+ * chiuso («… è chiuso», il «Togli» di «Da fare per te»), un suo caso aperto senza la sua riga nel team («da aggiungere al
+ * team di …»), altrimenti la CLI. Senza concessioni (lo use case cancellato): «il suo use case non c'è più».
+ */
+async function caseOnlyRowsOf(executor: UcExecutor, workspaceId: string, userIds: readonly string[], withCli: ReadonlySet<string>): Promise<Map<string, NonNullable<BuilderRow["caseOnly"]>>> {
+  const out = new Map<string, NonNullable<BuilderRow["caseOnly"]>>();
+  if (!userIds.length) return out;
+  const rows = await caseGrantRows(executor, { workspaceId, userIds });
+  for (const userId of userIds) {
+    const mine = rows.filter((r) => r.userId === userId.toLowerCase());
+    const codes = mine.map((r) => r.code).filter(Boolean);
+    const closed = mine.find((r) => r.caseStatus === "chiuso");
+    const toAdd = mine.find((r) => r.caseId && r.caseStatus !== "chiuso" && !r.member);
+    const state: CaseOnlyRowState = !mine.length
+      ? { kind: "senza_caso" }
+      : closed
+        ? { kind: "chiuso", code: closed.code }
+        : toAdd
+          ? { kind: "da_aggiungere", code: toAdd.code }
+          : { kind: "cli", connected: withCli.has(userId) };
+    out.set(userId, { codes, useCaseIds: mine.map((r) => r.useCaseId), state });
+  }
+  return out;
+}
+
+/**
+ * «Chi costruisce», per nome: il team di Lateral Space e chi costruisce da fuori. (8.0d-2) Anche «Solo questo use case»,
+ * con o senza concessioni (senza, lo use case è stato cancellato: la riga dice di toglierla).
+ */
 export async function listBuilders(executor: UcExecutor, workspaceId: string, lsDomains: readonly string[]): Promise<BuilderRow[]> {
   const ws = cast(workspaceId, "uuid");
   const team = (await workspaceTeamReady(executor)) ? await listWorkspaceTeam(executor, workspaceId) : [];
   const grants = await listExternalGrants(executor, workspaceId);
-  const externalIds = [...grants.keys()];
+  const caseOnlyIds = (await externalBuildersReady(executor)) ? await caseOnlyMemberIds(executor, workspaceId) : [];
+  const externalIds = [...new Set([...grants.keys(), ...caseOnlyIds])];
   const facts = await personFacts(executor, workspaceId, externalIds, lsDomains);
   const everyone = [...team.map((m) => m.userId), ...externalIds];
   const [cliRows, codeRows] = await executor.batch([
@@ -774,12 +884,19 @@ export async function listBuilders(executor: UcExecutor, workspaceId: string, ls
       toStatement(ucSql`SELECT count(*)::int AS n FROM uc_cases c JOIN uc_case_members m ON m.case_id = c.id AND m.user_id = ${cast(m.userId, "uuid")} AND m.role = ${cast(m.role, "text")}
 WHERE c.workspace_id = ${ws} AND c.status <> 'chiuso' AND c.setup_completed_at IS NOT NULL`),
     ]);
-    rows.push({ ...m, external: false, where: { all: true }, whereCodes: [], cli: withCli.has(m.userId), blocked: null, openCases: Number(open[0]?.n ?? 0), repos: [] });
+    rows.push({ ...m, external: false, where: { all: true }, whereCodes: [], cli: withCli.has(m.userId), blocked: null, openCases: Number(open[0]?.n ?? 0), repos: [], caseOnly: null });
   }
-  for (const [userId, where] of grants) {
+  const caseOnlyRows = await caseOnlyRowsOf(
+    executor,
+    workspaceId,
+    externalIds.filter((userId) => isCaseOnly(facts.get(userId)?.role)),
+    withCli,
+  );
+  for (const userId of externalIds) {
     const p = facts.get(userId);
     // Chi non è più collaboratore non compare (le concessioni le toglie l'uscita dal workspace).
     if (!p || externalRefusal(p) === "non_collaboratore") continue;
+    const where: BuilderWhere = grants.get(userId) ?? { all: false, useCaseIds: [] };
     rows.push({
       userId,
       name: p.name,
@@ -792,6 +909,7 @@ WHERE c.workspace_id = ${ws} AND c.status <> 'chiuso' AND c.setup_completed_at I
       blocked: externalRefusal(p),
       openCases: await observedOpenCases(executor, workspaceId, userId),
       repos: await reposOf(executor, workspaceId, where),
+      caseOnly: caseOnlyRows.get(userId) ?? null,
     });
   }
   return rows.sort((a, b) => a.name.localeCompare(b.name, "it"));

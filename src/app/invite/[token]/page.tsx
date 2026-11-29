@@ -4,7 +4,8 @@ import { cookies } from "next/headers";
 import { CheckCircle2, MinusCircle } from "lucide-react";
 import { auth } from "@/lib/auth";
 import { loginPathForMissingSession, SESSION_COOKIE_NAME } from "@/lib/auth/session-signal";
-import { getWorkspaceInvitationByToken } from "@/lib/db/queries/workspace-collaboration";
+import { getCaseOnlyInvitePreview, getWorkspaceInvitationByToken } from "@/lib/db/queries/workspace-collaboration";
+import { isCaseOnly } from "@/lib/auth/case-only";
 import { getWorkspaceAccessForUser } from "@/lib/workspace-access";
 import {
   getWorkspaceInvitationLifecycle,
@@ -33,6 +34,11 @@ import { VerifyInviteEmail } from "@/components/workspace/verify-invite-email";
  * 25 novembre», «Cosa potrai fare ▸» chiusa, con i ruoli che dicono «caso d'uso». Un solo pieno per stato; righe di
  * servizio a 14 px; niente colori fissi né «Firebase». Un invito che non si può usare ha la scheda unica, con il motivo in
  * una frase. I testi stanno in `src/lib/public/invite.ts`.
+ *
+ * (8.0d-2) Un invito «Solo questo caso d'uso» (`esterno_caso`, RILASCIO-8.0d-ESTERNI-FASE-2.md §2.3, §2.9): H1 «Costruisci
+ * il caso d'uso {codice} di {cliente}», che cosa vedrà e chi approva, «Accetta». Lo use case cancellato e la 0043 non
+ * pronta hanno la scheda unica; chi segue un corso nel workspace legge che serve un invito da collaboratore (lo rifiuta
+ * anche l'accettazione). Il resto (accesso, account sbagliato, conferma dell'e-mail) è quello degli altri inviti.
  */
 export const metadata: Metadata = {
   title: INVITE_TEXT.metaTitle,
@@ -95,18 +101,40 @@ export default async function WorkspaceInvitePage({ params }: { params: Promise<
   const lifecycle = getWorkspaceInvitationLifecycle(invitation);
   if (lifecycle !== "active") return <Unavailable reason={lifecycle} />;
 
+  // (8.0d-2) «Solo questo caso d'uso»: il suo caso, che deve esserci ancora, e i testi della specifica.
+  const preview = isCaseOnly(invitation.role) ? await getCaseOnlyInvitePreview(invitation.id) : null;
+  if (preview && !preview.ready) return <Unavailable reason="non_disponibile" />;
+  if (preview && !preview.useCase) return <Unavailable reason="caso_assente" />;
+  const caseOnly = preview?.useCase ? { Codice: preview.useCase.code, Cliente: workspace.name, Titolo: preview.useCase.title } : null;
+  const caseOnlyLearner = caseOnly !== null && isLearnerOnly(access?.role) && !wrongAccount;
+
   // (Rilascio 10, §3.11) Fuori dalla dashboard i ruoli dicono «caso d'uso».
   const role = ROLE_INFO_OUTSIDE[invitation.role];
   const needsVerification = Boolean(session && invitedEmail && !wrongAccount && !session.user.emailVerified);
 
   return (
     <PublicShell>
-      <h1 className="mt-6 text-2xl font-semibold tracking-tight break-words">{fillInvite(T.title, { Organizzazione: organization.name, Workspace: workspace.name })}</h1>
-      <p className="mt-2 text-muted-foreground" data-testid="invite-role">
-        {fillInvite(T.roleLine, { Ruolo: role?.label ?? invitation.role, Data: inviteDay(invitation.expiresAt) })}
-      </p>
+      {caseOnly ? (
+        <h1 className="mt-6 text-2xl font-semibold tracking-tight break-words">{fillInvite(T.caseOnly.title, caseOnly)}</h1>
+      ) : (
+        <h1 className="mt-6 text-2xl font-semibold tracking-tight break-words">{fillInvite(T.title, { Organizzazione: organization.name, Workspace: workspace.name })}</h1>
+      )}
+      {caseOnly ? (
+        <>
+          <p className="mt-2 text-muted-foreground break-words" data-testid="invite-case-only">
+            {fillInvite(T.caseOnly.body, caseOnly)}
+          </p>
+          <p className="mt-2 text-sm text-muted-foreground" data-testid="invite-role">
+            {fillInvite(T.caseOnly.validity, { Data: inviteDay(invitation.expiresAt) })}
+          </p>
+        </>
+      ) : (
+        <p className="mt-2 text-muted-foreground" data-testid="invite-role">
+          {fillInvite(T.roleLine, { Ruolo: role?.label ?? invitation.role, Data: inviteDay(invitation.expiresAt) })}
+        </p>
+      )}
 
-      {role && (
+      {role && !caseOnly && (
         <Fold id="cosa-potrai-fare" title={T.canDo} className="mt-4">
           <ul className="space-y-1.5" aria-label={T.canDo}>
             {role.can.map((item) => (
@@ -127,8 +155,13 @@ export default async function WorkspaceInvitePage({ params }: { params: Promise<
       )}
 
       <div className="mt-6 space-y-3">
-        {isLearnerOnly(access?.role) && !wrongAccount && (
-          <p className="rounded-xl bg-muted px-4 py-3">{fillInvite(T.learner, { Ruolo: role?.label ?? T.collaborator })}</p>
+        {caseOnlyLearner ? (
+          <p className="rounded-xl bg-muted px-4 py-3" data-testid="invite-case-only-learner">
+            {T.caseOnly.learner}
+          </p>
+        ) : (
+          isLearnerOnly(access?.role) &&
+          !wrongAccount && <p className="rounded-xl bg-muted px-4 py-3">{fillInvite(T.learner, { Ruolo: role?.label ?? T.collaborator })}</p>
         )}
 
         {!session ? (
@@ -162,10 +195,14 @@ export default async function WorkspaceInvitePage({ params }: { params: Promise<
           </div>
         ) : needsVerification ? (
           <VerifyInviteEmail email={session.user.email} loginHref={loginHref} />
-        ) : (
+        ) : caseOnlyLearner ? null : (
           <>
             <p className="text-sm text-muted-foreground break-words">{fillInvite(T.account, { Email: session.user.email ?? "" })}</p>
-            <WorkspaceInviteAcceptForm token={token} workspaceName={workspace.name} />
+            {caseOnly ? (
+              <WorkspaceInviteAcceptForm token={token} workspaceName={workspace.name} label={T.caseOnly.accept} />
+            ) : (
+              <WorkspaceInviteAcceptForm token={token} workspaceName={workspace.name} />
+            )}
             {!invitedEmail && <SwitchAccountLink loginHref={switchHref} />}
           </>
         )}

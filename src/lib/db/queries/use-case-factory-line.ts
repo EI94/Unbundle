@@ -98,6 +98,8 @@ export interface FactoryTodo {
   count?: number;
   /** (8.0d) La persona «Solo questo use case» di «Togli …» e «Aggiungi … al team», per il verbo breve della pagina. */
   person?: string;
+  /** (8.0d-2) La stessa persona, per aprire «Aggiungi una persona» del team del dossier già scelta (`?aggiungi=`). */
+  personId?: string;
 }
 
 export interface FactoryOverview {
@@ -317,7 +319,9 @@ FROM workspaces w WHERE w.id = ${ws}`),
       todos.push({ kind: "togli_esterno", useCaseId: c.useCaseId ?? "", caseId: c.caseId ?? "", code: c.code ?? "", person: c.name, text: caseOnlyRemoveTodoText(c.name, c.code) });
     }
     for (const c of chores.add) {
-      if (c.code && c.caseId && c.useCaseId) todos.push({ kind: "aggiungi_esterno", useCaseId: c.useCaseId, caseId: c.caseId, code: c.code, person: c.name, text: caseOnlyAddTodoText(c.name, c.code) });
+      if (c.code && c.caseId && c.useCaseId) {
+        todos.push({ kind: "aggiungi_esterno", useCaseId: c.useCaseId, caseId: c.caseId, code: c.code, person: c.name, personId: c.userId, text: caseOnlyAddTodoText(c.name, c.code) });
+      }
     }
   }
   return { cases, families, todos, queue, tasksReady };

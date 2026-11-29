@@ -614,6 +614,25 @@ FROM uc_cases c WHERE c.id = ${cast(i.caseId, "uuid")}`),
 }
 
 /**
+ * (8.0d-2, revisione) Gli inviti «Solo questo use case» ancora vivi per l'e-mail della persona nel workspace, revocati: chi
+ * esce non rientra da un link vecchio, anche per un altro caso. L'e-mail si confronta come all'accettazione, senza
+ * maiuscole e spazi. `when`: una condizione in più (nel team del dossier: solo per chi è «Solo questo use case»). Va nella
+ * transazione dell'uscita. Le date in UTC senza fuso, come le scrive Drizzle.
+ */
+export function revokeCaseOnlyInvitesSql(workspace: SqlFragment, user: SqlFragment, when: SqlFragment = raw("true")): SqlFragment {
+  return ucSql`UPDATE workspace_invitations xb_ri SET revoked_at = (now() AT TIME ZONE 'UTC'), updated_at = (now() AT TIME ZONE 'UTC')
+WHERE xb_ri.workspace_id = ${workspace} AND xb_ri.role::text = 'esterno_caso' AND xb_ri.revoked_at IS NULL AND xb_ri.used_count < xb_ri.max_uses
+  AND lower(btrim(xb_ri.email)) = (SELECT lower(btrim(xb_ru.email)) FROM users xb_ru WHERE xb_ru.id = ${user})
+  AND ${when}
+RETURNING xb_ri.id`;
+}
+
+/** (8.0d-2, revisione) `revokeCaseOnlyInvitesSql` come istruzione, per «Togli». */
+export function revokeCaseOnlyInvitesStatement(workspaceId: string, userId: string): UcStatement {
+  return toStatement(revokeCaseOnlyInvitesSql(cast(workspaceId, "uuid"), cast(userId, "uuid")));
+}
+
+/**
  * (8.0d) Il responsabile toglie la riga `osservatore` di «Solo questo use case» dal team del dossier: esce da quel caso
  * (la concessione per il suo use case) e, senza altri casi, anche dal workspace (i token della CLI revocati, la membership
  * `esterno_caso` cancellata). Le istruzioni vanno nella transazione della riga tolta (`removeCaseMember`, `after`): o tutto
@@ -634,6 +653,9 @@ RETURNING g.id`),
     toStatement(ucSql`UPDATE workspace_integration_tokens SET revoked_at = now(), updated_at = now()
 WHERE workspace_id = ${ws} AND owner_user_id = ${user} AND provider = ${cast(i.cliProvider, "text")} AND revoked_at IS NULL AND ${isCaseOnly} AND ${noGrantLeft}
 RETURNING id`),
+    // (8.0d-2, revisione) Nessun link vecchio la riporta dentro, nemmeno per un altro caso: ogni suo invito «Solo questo use
+    // case» ancora vivo si revoca, prima che la membership se ne vada (dopo, `isCaseOnly` sarebbe falso).
+    toStatement(revokeCaseOnlyInvitesSql(ws, user, isCaseOnly)),
     toStatement(ucSql`DELETE FROM workspace_memberships WHERE workspace_id = ${ws} AND user_id = ${user} AND role::text = 'esterno_caso' AND ${noGrantLeft}
 RETURNING id`),
   ];
@@ -693,6 +715,158 @@ ORDER BY u.code, ${name}`),
   out.remove = removeRows.filter((r) => r.user_id).map(chore);
   out.add = addRows.map(chore);
   return out;
+}
+
+/**
+ * (8.0d-2) La persona è «Solo questo use case» nel workspace adesso: la riga `esterno_caso` (come testo) e nessuna riga
+ * nell'organizzazione. Falso senza la 0037 o se la lettura non riesce.
+ */
+export async function isCaseOnlyMember(executor: UcExecutor, i: { workspaceId: string; userId: string }): Promise<boolean> {
+  if (!UUID_RE.test(i.workspaceId) || !UUID_RE.test(i.userId)) return false;
+  try {
+    const [rows] = await executor.batch([toStatement(ucSql`SELECT ${caseOnlyMemberSql(cast(i.workspaceId, "uuid"), cast(i.userId, "uuid"))} AS ok`)]);
+    return rows[0]?.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+/** (8.0d-2) Le persone «Solo questo use case» del workspace (mai un membro dell'organizzazione), per «Chi costruisce». */
+export async function caseOnlyMemberIds(executor: UcExecutor, workspaceId: string): Promise<string[]> {
+  if (!UUID_RE.test(workspaceId)) return [];
+  const ws = cast(workspaceId, "uuid");
+  const [rows] = await executor.batch([
+    toStatement(ucSql`SELECT wm.user_id FROM workspace_memberships wm WHERE wm.workspace_id = ${ws} AND wm.role::text = 'esterno_caso'
+  AND NOT EXISTS (SELECT 1 FROM memberships m JOIN workspaces w ON w.organization_id = m.organization_id WHERE w.id = wm.workspace_id AND m.user_id = wm.user_id)`),
+  ]);
+  return rows.map((r) => String(r.user_id).toLowerCase());
+}
+
+/**
+ * (8.0d-2, §2.2 punto 7) Un caso in più a una persona «Solo questo use case» («Aggiungi», «Solo in alcuni casi»): le
+ * concessioni per caso, mai «tutti», in fila con le altre scritture della persona. Si aggiungono e basta (gli altri casi
+ * restano), solo se la persona è ancora «Solo questo use case» nel workspace (`non_collaboratore` se no: il batch si
+ * annulla). Gli use case sono del workspace (gli altri non entrano). I controlli sui casi (aperti, chi agisce
+ * responsabile, il repository suo) li fa chi chiama, prima.
+ */
+export function addCaseOnlyGrantStatements(i: { workspaceId: string; userId: string; useCaseIds: readonly string[]; actorUserId: string }): UcStatement[] {
+  const ws = cast(i.workspaceId, "uuid");
+  const user = cast(i.userId, "uuid");
+  const ids = cast([...i.useCaseIds], "uuid[]");
+  return [
+    grantLockSql(i.workspaceId, i.userId),
+    toStatement(ucSql`SELECT uc_require(${caseOnlyMemberSql(ws, user)}, 'non_collaboratore') AS ok`),
+    // (8.0d-2, revisione) Le condizioni dei controlli, rilette nella scrittura come per l'invito: ogni caso scelto ha il
+    // dossier aperto di cui chi agisce è responsabile, e nessun suo repository ha altri casi (D4). Se no, niente.
+    toStatement(ucSql`SELECT uc_require(NOT EXISTS (SELECT 1 FROM unnest(${ids}) AS xb_a(id)
+  WHERE NOT (${caseOnlyLeadOfOpenCaseSql(ws, raw("xb_a.id"), cast(i.actorUserId, "uuid"))} AND ${caseOnlySharedRepoSql(raw("xb_a.id"))} IS NULL)), 'condizioni_cambiate') AS ok`),
+    toStatement(ucSql`INSERT INTO use_case_external_builders (workspace_id, user_id, use_case_id, added_by_user_id)
+SELECT ${ws}, ${user}, u.id, ${cast(i.actorUserId, "uuid")} FROM use_cases u WHERE u.workspace_id = ${ws} AND u.id = ANY (${cast([...i.useCaseIds], "uuid[]")})
+ON CONFLICT DO NOTHING
+RETURNING use_case_id`),
+  ];
+}
+
+/**
+ * (8.0d-2) Lo use case `useCase` ha un dossier aperto nel workspace (creato per intero, non chiuso) di cui `actor` è
+ * responsabile (`ls_lead` salvato): chi invita «Solo questo use case», o gli dà un caso in più.
+ */
+export function caseOnlyLeadOfOpenCaseSql(workspace: SqlFragment, useCase: SqlFragment, actor: SqlFragment): SqlFragment {
+  return ucSql`EXISTS (SELECT 1 FROM uc_cases xb_oc JOIN use_cases xb_ou ON xb_ou.id = xb_oc.portfolio_use_case_id AND xb_ou.workspace_id = xb_oc.workspace_id
+    WHERE xb_ou.id = ${useCase} AND xb_oc.workspace_id = ${workspace} AND xb_oc.setup_completed_at IS NOT NULL AND xb_oc.status <> 'chiuso'
+      AND EXISTS (SELECT 1 FROM uc_case_members xb_ol WHERE xb_ol.case_id = xb_oc.id AND xb_ol.user_id = ${actor} AND xb_ol.role = 'ls_lead'))`;
+}
+
+/**
+ * (8.0d-2, D4) Il primo repository dello use case `useCase` che ha anche un altro caso, o NULL. Su GitHub le cartelle non si
+ * chiudono: chi costruisce «Solo questo use case» vedrebbe gli altri casi.
+ */
+export function caseOnlySharedRepoSql(useCase: SqlFragment): SqlFragment {
+  return ucSql`(SELECT xb_sr.repo FROM use_case_repos xb_sr WHERE xb_sr.use_case_id = ${useCase}
+    AND EXISTS (SELECT 1 FROM use_case_repos xb_so WHERE lower(xb_so.repo) = lower(xb_sr.repo) AND xb_so.use_case_id <> ${useCase})
+    ORDER BY xb_sr.repo LIMIT 1)`;
+}
+
+/**
+ * (8.0d-2) Vero se `user` ha la concessione per lo use case `useCase` nel workspace `workspace`: per quel caso, mai
+ * «tutti». Per la coda e i fatti di `invito_accettato` (use-case-builder-invites.ts), che non leggono la tabella da sé.
+ */
+export function caseGrantSql(workspace: SqlFragment, user: SqlFragment, useCase: SqlFragment): SqlFragment {
+  return ucSql`EXISTS (SELECT 1 FROM use_case_external_builders xb_cg WHERE xb_cg.workspace_id = ${workspace} AND xb_cg.user_id = ${user} AND xb_cg.use_case_id = ${useCase})`;
+}
+
+/** (8.0d-2) Una concessione per caso di una persona, con il dossier del caso e la sua riga lì: per «Chi costruisce». */
+export interface CaseGrantRow {
+  userId: string;
+  useCaseId: string;
+  code: string;
+  /** Il dossier del caso (aperto prima, poi il più recente), o null senza dossier. */
+  caseId: string | null;
+  caseStatus: string | null;
+  /** Ha una riga nel team di quel dossier. */
+  member: boolean;
+}
+
+/** (8.0d-2) Le concessioni per caso delle persone, per codice: le righe di «Solo questo use case» in «Chi costruisce». */
+export async function caseGrantRows(executor: UcExecutor, i: { workspaceId: string; userIds: readonly string[] }): Promise<CaseGrantRow[]> {
+  const users = i.userIds.filter((id) => UUID_RE.test(id));
+  if (!UUID_RE.test(i.workspaceId) || !users.length) return [];
+  const [rows] = await executor.batch([
+    toStatement(ucSql`SELECT g.user_id, u.id AS use_case_id, coalesce(u.code, '') AS code, d.id AS case_id, d.status AS case_status,
+  EXISTS (SELECT 1 FROM uc_case_members m WHERE m.case_id = d.id AND m.user_id = g.user_id) AS member
+FROM use_case_external_builders g
+JOIN use_cases u ON u.id = g.use_case_id AND u.workspace_id = g.workspace_id
+LEFT JOIN LATERAL (SELECT c.id, c.status FROM uc_cases c WHERE c.workspace_id = g.workspace_id AND c.portfolio_use_case_id = u.id AND c.setup_completed_at IS NOT NULL
+  ORDER BY (c.status <> 'chiuso') DESC, c.created_at DESC LIMIT 1) d ON true
+WHERE g.workspace_id = ${cast(i.workspaceId, "uuid")} AND g.user_id = ANY (${cast(users, "uuid[]")})
+ORDER BY u.code NULLS LAST, u.id`),
+  ]);
+  return rows.map((r) => ({
+    userId: String(r.user_id).toLowerCase(),
+    useCaseId: String(r.use_case_id),
+    code: String(r.code ?? ""),
+    caseId: r.case_id ? String(r.case_id) : null,
+    caseStatus: r.case_status ? String(r.case_status) : null,
+    member: r.member === true,
+  }));
+}
+
+/** (8.0d-2) Una persona «Solo questo use case» con la concessione per il caso di un dossier, per il team del dossier. */
+export interface CaseOnlyGrantee {
+  userId: string;
+  name: string;
+  email: string | null;
+  /** Ha già una riga nel team del dossier. */
+  member: boolean;
+  /** Costruisce anche altri casi nel workspace: senza, togliere la riga la fa uscire dal workspace. */
+  otherCases: boolean;
+}
+
+/**
+ * (8.0d-2) Chi è «Solo questo use case» nel workspace del dossier con la concessione per il suo use case: il team del
+ * dossier li mostra come «Osservatore · costruisce · solo questo use case», e chi non ha ancora la riga si sceglie in
+ * «Aggiungi una persona», solo come osservatore (il to-do «Aggiungi … al team»). Vuoto senza la 0037.
+ */
+export async function caseOnlyGranteesOfCase(executor: UcExecutor, i: { workspaceId: string; caseId: string }): Promise<CaseOnlyGrantee[]> {
+  if (!UUID_RE.test(i.workspaceId) || !UUID_RE.test(i.caseId) || !(await externalBuildersReady(executor))) return [];
+  const [rows] = await executor.batch([
+    toStatement(ucSql`SELECT p.id, coalesce(nullif(btrim(p.name), ''), split_part(p.email, '@', 1)) AS name, p.email,
+  EXISTS (SELECT 1 FROM uc_case_members m WHERE m.case_id = c.id AND m.user_id = p.id) AS member,
+  EXISTS (SELECT 1 FROM use_case_external_builders h WHERE h.workspace_id = c.workspace_id AND h.user_id = p.id AND h.use_case_id IS DISTINCT FROM c.portfolio_use_case_id) AS other_cases
+FROM uc_cases c
+JOIN use_case_external_builders g ON g.workspace_id = c.workspace_id AND g.use_case_id = c.portfolio_use_case_id
+JOIN users p ON p.id = g.user_id
+WHERE c.id = ${cast(i.caseId, "uuid")} AND c.workspace_id = ${cast(i.workspaceId, "uuid")} AND c.portfolio_use_case_id IS NOT NULL
+  AND ${caseOnlyMemberSql(raw("c.workspace_id"), raw("p.id"))}
+ORDER BY lower(coalesce(nullif(btrim(p.name), ''), p.email))`),
+  ]);
+  return rows.map((r) => ({
+    userId: String(r.id).toLowerCase(),
+    name: String(r.name ?? ""),
+    email: r.email ? String(r.email) : null,
+    member: r.member === true,
+    otherCases: r.other_cases === true,
+  }));
 }
 
 /** I workspace dove la persona ha una concessione (per «Collega questa CLI»). Vuoto senza la 0037. */

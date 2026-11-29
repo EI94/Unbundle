@@ -59,6 +59,7 @@ import { eventInsertFromSql } from "./uc-events.ts";
 import { loadApprovals } from "./uc-public.ts";
 import { issueRequestToken, revokeIssuedToken } from "./uc-requests.ts";
 import { externalBuilderMailFacts } from "./use-case-builders.ts";
+import { CASE_ONLY_ACCEPTED_TEMPLATE, caseOnlyAcceptedFacts } from "./use-case-builder-invites.ts";
 import { ciKeyMailFacts, ciKeysStoreReady } from "./use-case-ci-keys.ts";
 import { loadSubprocessorAck } from "./uc-subprocessors.ts";
 
@@ -485,6 +486,10 @@ export async function loadDeliveryFacts(executor: UcExecutor, n: ClaimedNotifica
     if (n.templateKey === "riepilogo_settimanale") facts.weekly = await weeklyFacts(executor, n, o.now);
     if (n.templateKey === "cli_collegata") facts.cliToken = await cliTokenFacts(executor, n);
     if (isCiKeyEmailTemplate(n.templateKey)) facts.ciKey = await ciKeyFacts(executor, n, o.lsDomains);
+    // (8.0d-2) L'invito accettato: chi ha accettato, il caso e i repository, letti adesso (il payload ha solo gli id).
+    if (n.templateKey === CASE_ONLY_ACCEPTED_TEMPLATE) {
+      facts.caseOnlyAccepted = await caseOnlyAcceptedFacts(executor, { workspaceId: n.workspaceId, useCaseId: n.payload.useCase, builderUserId: n.payload.builder });
+    }
     return facts;
   }
   const c = facts.case;

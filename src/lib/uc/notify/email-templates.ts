@@ -137,12 +137,22 @@ export type EmailInput =
   // (8.0c) A chi entra tra chi costruisce i casi di un cliente da fuori Lateral Space, e a chi ne esce: senza caso, solo
   // con l'ok ai sub-responsabili del cliente. `cases`: null per «tutti, anche quelli che si apriranno».
   | { template: "team_aggiunto"; clientName: string; cases: number | null; link: string }
-  | { template: "team_tolto"; clientName: string };
+  | { template: "team_tolto"; clientName: string }
+  // (8.0d-2) L'invito «Solo questo caso d'uso», alla persona invitata: parte subito, fuori dalla coda, con il link in
+  // memoria (il token non si salva mai), e solo con l'ok del cliente ai sub-responsabili. `code`: il codice del caso, nel
+  // corpo (chi costruisce lavora con i codici); mai nell'oggetto. `expiresAt`: la scadenza dell'invito (7 giorni).
+  | { template: "invito_caso"; clientName: string; code: string; caseTitle: string; expiresAt: Date; link: string }
+  // (8.0d-2) Interna, a chi ha invitato (Lateral Space), dalla coda: la persona ha accettato; su GitHub le serve la
+  // scrittura sui repository del caso (`repos`, vuoto se non c'è ancora). `name`: il nome di chi ha accettato, nel
+  // corpo, mai nell'oggetto.
+  | { template: "invito_accettato"; clientName: string; name: string; code: string; caseTitle: string; repos: readonly string[]; link: string };
 
 // ── Aiuti ─────────────────────────────────────────────────────────────
 
 const LOCAL_HOSTS = /^(localhost|127\.0\.0\.1|\[::1\]|[a-z0-9-]+\.localhost)$/;
 const REQUEST_PATH = /^\/r\/ucr_[A-Za-z0-9_-]{32}$/;
+/** (8.0d-2) L'invito in un workspace: `/invite/<token>`, il token di 32 byte in base64url (`createInviteToken`). */
+const INVITE_PATH = /^\/invite\/[A-Za-z0-9_-]{43}$/;
 const DASHBOARD_PATH =
   /^\/dashboard\/[0-9a-f-]{36}\/(casi-duso(\/[0-9a-f-]{36}(\/progetto)?)?|use-cases\/[0-9a-f-]{36}\/(proposte|progetto)|settings|account|agent-factory|contesto|ai-readiness\/aggiornamenti\/[0-9a-f-]{36}(\/risultati)?)$/;
 
@@ -153,9 +163,10 @@ const DASHBOARD_PATH =
  * workspace (`/dashboard/<ws>/contesto`), e niente sotto di lei. (Rilascio 10) E
  * `/dashboard/<ws>/account`, «Il tuo account › Claude e terminale» della persona.
  * (0044) E le email dell'AI Readiness: `/dashboard/<ws>/ai-readiness/aggiornamenti/<rilevazione>` (le risposte) e
- * `…/<rilevazione>/risultati`, che controllano l'accesso e portano alla scheda giusta.
+ * `…/<rilevazione>/risultati`, che controllano l'accesso e portano alla scheda giusta. (8.0d-2) `invito`: l'invito «Solo
+ * questo caso d'uso», `/invite/<token>`, solo nell'e-mail che parte subito (mai dalla coda).
  */
-export function checkEmailLink(link: string, kind: "referente" | "dashboard"): string {
+export function checkEmailLink(link: string, kind: "referente" | "dashboard" | "invito"): string {
   let url: URL;
   try {
     url = new URL(link);
@@ -165,7 +176,7 @@ export function checkEmailLink(link: string, kind: "referente" | "dashboard"): s
   const local = LOCAL_HOSTS.test(url.hostname);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) throw new Error("Il link dell'email deve essere https");
   if (url.username || url.password || url.search || url.hash) throw new Error("Il link dell'email non può avere parametri");
-  const path = kind === "referente" ? REQUEST_PATH : DASHBOARD_PATH;
+  const path = kind === "referente" ? REQUEST_PATH : kind === "invito" ? INVITE_PATH : DASHBOARD_PATH;
   if (!path.test(url.pathname)) throw new Error("Percorso del link dell'email non ammesso");
   return url.toString();
 }
@@ -626,6 +637,39 @@ export function renderEmail(input: EmailInput, brand?: EmailBrand, options: Emai
         { p: `da adesso non lavori più ai casi d'uso di ${client} dall'Agent Factory. I compiti che avevi in corso sono tornati da prendere.` },
         { p: "L'accesso ai repository su GitHub lo toglie Lateral Space." },
         { small: "Email automatica di Unbundle." },
+      ]);
+    }
+    case "invito_caso": {
+      // (8.0d-2, §2.9) Il modello del rilascio 10 (§3.12): l'oggetto «{Cliente}: costruisci il caso d'uso «{Titolo}»», mai
+      // il codice; il codice nel corpo, accanto al titolo. Nessun nome di chi invita: l'invito è di Lateral Space.
+      const link = checkEmailLink(input.link, "invito");
+      const client = oneLine(input.clientName, 80);
+      const code = oneLine(input.code, 20);
+      return out(emailSubject(client, "costruisci il caso d'uso", input.caseTitle), [
+        { p: "Buongiorno," },
+        { p: `Lateral Space ti invita a costruire un caso d'uso di ${client}: ${code ? `${code} · ` : ""}${oneLine(input.caseTitle, 120)}.` },
+        { p: "Vedrai solo questo caso d'uso; il progetto lo approva Lateral Space." },
+        { link: { href: link, label: "Accetta l'invito" } },
+        { small: `L'invito è solo tuo e vale ${untilDayIt(input.expiresAt)}.` },
+      ]);
+    }
+    case "invito_accettato": {
+      // (8.0d-2, §2.9) Interna, a chi ha invitato. Il nome di chi ha accettato solo nel corpo; i repository a cui dare la
+      // scrittura su GitHub, a mano (Unbundle non tocca GitHub).
+      const link = checkEmailLink(input.link, "dashboard");
+      const client = oneLine(input.clientName, 80);
+      const code = oneLine(input.code, 20);
+      const who = oneLine(input.name, 80) || "La persona invitata";
+      const repos = input.repos.map((r) => oneLine(r, 120)).filter(Boolean);
+      const github = repos.length
+        ? `Su GitHub dai la scrittura su ${repos.slice(0, 3).join(", ")}${repos.length > 3 ? ` e altri ${repos.length - 3}` : ""}, con un accesso da collaboratore esterno.`
+        : `Il repository di ${code || "questo caso d'uso"} non c'è ancora: quando lo crei, dai la scrittura con un accesso da collaboratore esterno.`;
+      return out(emailSubject(client, "invito accettato", input.caseTitle), [
+        { p: "Buongiorno," },
+        { p: `${who} ha accettato l'invito e costruisce ${code || "il caso d'uso"} da fuori.` },
+        { p: `${github} Se serve, una chiave dell'AI Gateway con un tetto.` },
+        { link: { href: link, label: "Apri l'Agent Factory" } },
+        { small: "Email interna di Lateral Space." },
       ]);
     }
     case "modifica_richiesta": {

@@ -68,6 +68,17 @@ function singleCaseEmails(): Array<[string, RenderedEmail]> {
     { template: "cli_collegata", clientName: "Cliente Demo", connectedAt: new Date("2026-11-11T09:30:00Z"), expiresAt: new Date("2027-02-08T09:30:00Z"), link: `${ORIGIN}/dashboard/${WS}/account` },
     { template: "team_aggiunto", clientName: "Cliente Demo", cases: 3, link: `${ORIGIN}/dashboard/${WS}/agent-factory` },
     { template: "team_tolto", clientName: "Cliente Demo" },
+    // (8.0d-2) L'invito «Solo questo caso d'uso» (fuori dalla coda) e l'invito accettato (interna, a chi ha invitato).
+    { template: "invito_caso", clientName: "Cliente Demo", code: "XX-0012", caseTitle: "Smistamento delle richieste", expiresAt: EXPIRES, link: `${ORIGIN}/invite/${"A".repeat(43)}` },
+    {
+      template: "invito_accettato",
+      clientName: "Cliente Demo",
+      name: "Giulia Neri",
+      code: "XX-0012",
+      caseTitle: "Smistamento delle richieste",
+      repos: ["Esempio/agente-prova"],
+      link: `${ORIGIN}/dashboard/${WS}/agent-factory`,
+    },
   ];
   return [
     referent("richiesta al referente", renderReferentEmail({ template: "richiesta", kind: "referente", company: "Cliente Demo", useCase: UC, requesterName: "Giulia Neri", questions: 5, message: null, expiresAt: EXPIRES, link: RISPONDI, replyToKnown: true }, brand)),
