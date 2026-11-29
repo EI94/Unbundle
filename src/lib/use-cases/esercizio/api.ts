@@ -28,5 +28,7 @@ export const AGENT_ERRORS = Object.freeze({
   origine: Object.freeze({ status: 403, message: "L'API dell'agente non si usa da un browser." }),
   json: Object.freeze({ status: 415, message: "Serve un corpo JSON." }),
   troppo_grande: Object.freeze({ status: 413, message: "La richiesta è troppo grande." }),
+  // (Revisione) L'MCP dell'agente: una richiesta JSON-RPC alla volta (un batch passerebbe molte scritture con un solo giro del limite).
+  batch: Object.freeze({ status: 400, message: "Una richiesta JSON-RPC alla volta: niente batch." }),
 });
 export type AgentErrorCode = keyof typeof AGENT_ERRORS;

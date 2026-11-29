@@ -56,6 +56,11 @@ export async function handleAgentMcpRequest(request: Request): Promise<Response>
   }
   const body = await readJsonBodyLimited(request, AGENT_ROUTE_LIMITS.bodyBytes);
   if (!body.ok) return agentError(body.code === "payload_too_large" ? "troppo_grande" : "json");
+  // (Revisione, sicurezza) Niente batch JSON-RPC: il limite della chiave conta una richiesta, una sola chiamata.
+  if (Array.isArray(body.value)) {
+    logMcpCall({ area: AGENT_MCP_LOG_AREA, tool: null, knownTools: AGENT_MCP_TOOL_NAMES, outcome: "batch", durationMs: performance.now() - started, tokenId: opened.value.principal.keyId });
+    return agentError("batch");
+  }
   const keyId = opened.value.principal.keyId;
   let response: Response;
   try {
