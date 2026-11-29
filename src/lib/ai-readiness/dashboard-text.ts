@@ -160,6 +160,8 @@ export const READINESS_TEXT = Object.freeze({
     changeAreaLabel: "Area o team",
     changeAreaSave: "Salva l'area",
     changeAreaSaving: "Salvo…",
+    /** (Decisione del titolare) Un'area in cui spostare chi ha risposto renderebbe riconoscibile il suo punteggio. */
+    changeAreaBlockedOption: (name: string) => `${name} (non ora)`,
     transversal: "Trasversale",
     unmatched: (label: string) => `da abbinare: ${label}`,
     priority: (value: string) => `priorità ${value.toLowerCase()}`,

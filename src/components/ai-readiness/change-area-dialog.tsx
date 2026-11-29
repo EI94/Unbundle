@@ -2,7 +2,7 @@
 
 import { useId, useState, useTransition } from "react";
 import { changeRespondentAreaAction } from "@/lib/actions/ai-readiness-areas";
-import { AREA_TRANSVERSAL, areaChoice, type ReadinessArea } from "@/lib/ai-readiness/areas";
+import { AREA_ERRORS, AREA_TRANSVERSAL, areaChoice, type ReadinessArea } from "@/lib/ai-readiness/areas";
 import { READINESS_TEXT } from "@/lib/ai-readiness/dashboard-text";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
@@ -14,9 +14,72 @@ const V = READINESS_TEXT.invite;
 const SELECT = "h-11 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-base text-foreground aria-invalid:border-destructive sm:h-9 sm:text-sm";
 
 /**
- * (Aree predefinite, RF-5, CA-9) «Cambia area» dalla riga di una persona in «Raccolta»: sempre, anche con le aree spente
- * e anche dopo la risposta. Spente: l'area si scrive. Accese: un'area dell'elenco o «Trasversale (nessuna area)». Le
- * risposte già inviate passano con la persona: i risultati per area si aggiornano da soli.
+ * Il campo di «Cambia area»: spente, l'area si scrive; accese, un'area dell'elenco o «Trasversale (nessuna area)».
+ * (Decisione del titolare) Per chi ha già risposto, le aree in cui spostarlo renderebbe riconoscibile il suo punteggio
+ * restano nel menu ma spente, con il motivo sotto; il server ricontrolla comunque, con le risposte di quel momento.
+ */
+export function ChangeAreaField({
+  fieldId,
+  areas,
+  blocked,
+  value,
+  error,
+  onChange,
+}: {
+  fieldId: string;
+  areas: readonly ReadinessArea[] | null;
+  /** Le scelte (`area:<id>`) che ora renderebbero riconoscibile il punteggio della persona. */
+  blocked: readonly string[];
+  value: string;
+  error: string | null;
+  onChange: (value: string) => void;
+}) {
+  const reasonId = `${fieldId}-motivo`;
+  const showReason = Boolean(areas && blocked.length);
+  return (
+    <div className="grid gap-1.5" data-testid="change-area-field">
+      <Label htmlFor={fieldId}>{C.changeAreaLabel}</Label>
+      {areas ? (
+        <select
+          id={fieldId}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={showReason ? reasonId : undefined}
+          className={SELECT}
+        >
+          {value === "" ? <option value="">{V.unitChoose}</option> : null}
+          <option value={AREA_TRANSVERSAL}>{V.unitTransversal}</option>
+          {areas.map((area) => {
+            const off = blocked.includes(areaChoice(area.id));
+            return (
+              <option key={area.id} value={areaChoice(area.id)} disabled={off}>
+                {off ? C.changeAreaBlockedOption(area.name) : area.name}
+              </option>
+            );
+          })}
+        </select>
+      ) : (
+        <Input id={fieldId} value={value} onChange={(event) => onChange(event.target.value)} autoComplete="off" aria-invalid={error ? true : undefined} className="h-11 text-base sm:h-9 sm:text-sm" />
+      )}
+      {showReason ? (
+        <p id={reasonId} className="text-xs text-muted-foreground" data-testid="change-area-reason">
+          {AREA_ERRORS.reveals}
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * (Aree predefinite, RF-5, CA-9) «Cambia area» dalla riga di una persona in «Raccolta», anche con le aree spente. Prima
+ * della risposta sempre; dopo, solo se lo spostamento non rende riconoscibile il suo punteggio (decisione del titolare).
+ * Le risposte già inviate passano con la persona: i risultati per area si aggiornano da soli.
  */
 export function ChangeAreaDialog({
   workspaceId,
@@ -27,7 +90,7 @@ export function ChangeAreaDialog({
 }: {
   workspaceId: string;
   assessmentId: string;
-  person: { id: string; title: string; area: { choice: string } };
+  person: { id: string; title: string; area: { choice: string; blocked?: readonly string[] } };
   /** Le aree predefinite, se accese; null: si scrive. */
   areas: readonly ReadinessArea[] | null;
   onClose: () => void;
@@ -58,27 +121,7 @@ export function ChangeAreaDialog({
         });
       }}
     >
-      <div className="grid gap-1.5" data-testid="change-area-field">
-        <Label htmlFor={fieldId}>{C.changeAreaLabel}</Label>
-        {areas ? (
-          <select id={fieldId} value={value} onChange={(event) => setValue(event.target.value)} aria-invalid={error ? true : undefined} className={SELECT}>
-            {value === "" ? <option value="">{V.unitChoose}</option> : null}
-            <option value={AREA_TRANSVERSAL}>{V.unitTransversal}</option>
-            {areas.map((area) => (
-              <option key={area.id} value={areaChoice(area.id)}>
-                {area.name}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <Input id={fieldId} value={value} onChange={(event) => setValue(event.target.value)} autoComplete="off" aria-invalid={error ? true : undefined} className="h-11 text-base sm:h-9 sm:text-sm" />
-        )}
-        {error ? (
-          <p role="alert" className="text-xs text-destructive">
-            {error}
-          </p>
-        ) : null}
-      </div>
+      <ChangeAreaField fieldId={fieldId} areas={areas} blocked={person.area.blocked ?? []} value={value} error={error} onChange={setValue} />
     </ConfirmDialog>
   );
 }

@@ -63,7 +63,7 @@ await installAppModules({
     .map((name) => `export async function ${name}() { return { ok: true }; }`)
     .join("\n"),
   // (Aree predefinite) Le cifre del blocco «Aree aziendali» e le sue azioni.
-  "@/lib/db/queries/ai-readiness-areas": ["listAreaPeople", "listAreaSources"].map((name) => `export const ${name} = ${read(name)};`).join("\n"),
+  "@/lib/db/queries/ai-readiness-areas": ["listAreaPeople", "listAreaSources", "readMoveState"].map((name) => `export const ${name} = ${read(name)};`).join("\n"),
   "@/lib/actions/ai-readiness-areas": [
     "setReadinessAreasOptionsAction",
     "addReadinessAreasAction",
@@ -178,6 +178,14 @@ function setUp(s: Scenario = {}) {
       areaSummary: s.areas?.enabled ? { transversal: 1, unmatched: 2 } : null,
     }),
     listAreaPeople: async () => people.map((p, i) => ({ unit: p.organizationUnit, submitted: i < responses, invited: Boolean(p.email) })),
+    readMoveState: async () => ({
+      people: people.map((p, i) => ({ id: p.id, unit: p.organizationUnit, answered: i < responses })),
+      threshold: assessment.aggregationThreshold,
+      config: s.areas
+        ? { enabled: s.areas.enabled, allowOther: s.areas.allowOther ?? false, list: s.areas.list.map((name, i) => ({ id: `area0000${i}`, name })), transversal: s.areas.transversal ?? [] }
+        : { enabled: false, allowOther: false, list: [], transversal: [] },
+      fingerprint: "impronta",
+    }),
     listAreaSources: async () =>
       Array.from({ length: s.sources ?? 0 }, (_, i) => ({ id: `00000000-0000-4000-8000-00000000000${i}`, name: `Rilevazione precedente ${i + 1}`, areas: [{ id: "areaprec1", name: "Logistica" }] })),
     listRespondentsByAssessment: async () => people,
@@ -537,6 +545,33 @@ test("(aree predefinite) «Applica» on a free area: matching it to an area asks
   setUp({ responses: 3, people: 6, areas: { enabled: true, list: NINE }, role: "transformation_lead" });
   const json = await serverPayload(await page.default({ params: Promise.resolve({ workspaceId: WS }), searchParams: Promise.resolve({ assessment: AS, scheda: "impostazioni" }) }));
   assert.match(json, /"key":"amministrazione","label":"Amministrazione","responses":1,"invites":1,"people":3/);
+});
+
+test("(owner's rule) «Cambia area»: areas that would reveal the score of someone who answered are off in the menu, with the reason; only for whoever manages", async () => {
+  // 12 persone che hanno risposto: 6 in Vendite, 6 in Amministrazione (soglia 5): spostarne una dall'una all'altra no.
+  const scenario: Scenario = { responses: 12, people: 12, areas: { enabled: true, list: ["Vendite", "Amministrazione"] } };
+  const payload = async (role: string) => {
+    setUp({ ...scenario, role });
+    return serverPayload(await page.default({ params: Promise.resolve({ workspaceId: WS }), searchParams: Promise.resolve({ assessment: AS, scheda: "raccolta" }) }));
+  };
+  const manager = await payload("transformation_lead");
+  assert.match(manager, /"choice":"area:area00000","blocked":\["area:area00001"\]/, "Vendite → Amministrazione spenta");
+  assert.match(manager, /"choice":"area:area00001","blocked":\["area:area00000"\]/);
+  for (const role of ["contributor", "analyst"]) assert.ok(!(await payload(role)).includes('"blocked"'), role);
+  // Nessuna risposta: niente di spento.
+  setUp({ ...scenario, responses: 0 });
+  assert.ok(!(await serverPayload(await page.default({ params: Promise.resolve({ workspaceId: WS }), searchParams: Promise.resolve({ assessment: AS, scheda: "raccolta" }) }))).includes('"blocked"'));
+  // Il campo: l'area spenta resta nel menu, con «(non ora)», e sotto il motivo.
+  const { ChangeAreaField } = (await import(app("src/components/ai-readiness/change-area-dialog.tsx"))) as { ChangeAreaField: unknown };
+  const react = (await import("react")) as unknown as { createElement: (type: unknown, props: unknown) => unknown };
+  const areas = [{ id: "area00000", name: "Vendite" }, { id: "area00001", name: "Amministrazione" }];
+  const field = renderToStaticMarkup(react.createElement(ChangeAreaField, { fieldId: "campo", areas, blocked: ["area:area00001"], value: "area:area00000", error: null, onChange: () => undefined }));
+  assert.match(field, /<option value="area:area00001" disabled="">Amministrazione \(non ora\)<\/option>/);
+  assert.match(field, /<option value="area:area00000" selected="">Vendite<\/option>/);
+  assert.ok(visibleText(field).includes("Spostare questa persona ora renderebbe riconoscibile il suo punteggio: si può fare quando una delle due aree è sotto soglia."));
+  assert.match(field, /aria-describedby="campo-motivo"/);
+  const free = renderToStaticMarkup(react.createElement(ChangeAreaField, { fieldId: "campo", areas, blocked: [], value: "area:area00000", error: null, onChange: () => undefined }));
+  assert.ok(!/<option[^>]*disabled/.test(free) && !free.includes("change-area-reason"), "niente di spento, nessun motivo");
 });
 
 test("(aree predefinite, RF-8) creating: «Aree aziendali (facoltative)» folded, off unless ticked", async () => {

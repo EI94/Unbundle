@@ -19,7 +19,7 @@ import {
   summarizeAreas,
   type AreaPlan,
 } from "@/lib/ai-readiness/areas";
-import { applyAreaPlan, listAreaPeople, listAreaSources, readAreas, setRespondentArea, type AreasSnapshot } from "@/lib/db/queries/ai-readiness-areas";
+import { applyAreaPlan, listAreaPeople, listAreaSources, moveRespondentArea, readAreas, type AreasSnapshot } from "@/lib/db/queries/ai-readiness-areas";
 import { createAiReadinessAuditEvent, recomputeAiReadinessScores } from "@/lib/db/queries/ai-readiness";
 import { logSafeError } from "@/lib/log/safe-error";
 import type { AiReadinessActionState } from "./ai-readiness";
@@ -132,13 +132,22 @@ export async function copyReadinessAreasAction(workspaceId: string, assessmentId
   return apply(workspaceId, assessmentId, m, planCopy(m.snapshot.config, source.areas));
 }
 
-/** RF-5, CA-9: l'area di un invito già creato, sempre, anche dopo la risposta e con le aree spente. */
+/**
+ * RF-5, CA-9: l'area di un invito già creato, anche con le aree spente. Prima della risposta sempre; dopo, solo se non
+ * rende riconoscibile un punteggio (la decisione del titolare: una delle due aree non mostra punteggi né prima né dopo).
+ */
 export async function changeRespondentAreaAction(workspaceId: string, assessmentId: string, respondentId: string, value: string): Promise<State> {
   const m = await assertAssessmentManager(workspaceId, assessmentId);
   if (!m.ok) return m.state;
   const plan = planRespondentArea(m.snapshot.config, typeof value === "string" ? value : "");
   if (!plan.ok) return fail(plan.error, { area: plan.error });
-  if (!(await setRespondentArea({ assessmentId, respondentId: String(respondentId ?? ""), unit: plan.unit }))) return fail(AREA_ERRORS.person);
+  // (Decisione del titolare) Dopo la risposta, mai uno spostamento che renderebbe riconoscibile un punteggio: la regola
+  // si decide con le risposte di adesso e si ricontrolla nella scrittura.
+  const moved = await moveRespondentArea({ assessmentId, respondentId: String(respondentId ?? ""), unit: plan.unit });
+  if (!moved.ok) {
+    const message = moved.reason === "reveals" ? AREA_ERRORS.reveals : moved.reason === "changed" ? AREA_ERRORS.retry : AREA_ERRORS.person;
+    return fail(message, { area: message });
+  }
   await recompute(assessmentId);
   await createAiReadinessAuditEvent({
     organizationId: m.organizationId,

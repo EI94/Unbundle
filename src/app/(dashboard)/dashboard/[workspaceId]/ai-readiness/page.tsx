@@ -11,8 +11,8 @@ import {
   listRespondentsByAssessment,
   listUseCaseSubmissionsByAssessment,
 } from "@/lib/db/queries/ai-readiness";
-import { listAreaPeople, listAreaSources } from "@/lib/db/queries/ai-readiness-areas";
-import { areaThresholdWarning, areasActive, areasConfigOf, summarizeAreas } from "@/lib/ai-readiness/areas";
+import { listAreaPeople, listAreaSources, readMoveState } from "@/lib/db/queries/ai-readiness-areas";
+import { areaThresholdWarning, areasActive, areasConfigOf, blockedMoveChoices, summarizeAreas } from "@/lib/ai-readiness/areas";
 import { readinessPillarText } from "@/lib/programma/text";
 import { questionScopeFromUnknown } from "@/lib/ai-readiness/template-scope";
 import { findUncoveredInternalPillarIds } from "@/lib/ai-readiness/survey-track";
@@ -224,6 +224,10 @@ export default async function AiReadinessPage({
     // disegnava sul server, solo per chi gestisce.
     const scope = questionScopeFromUnknown(scoring.openLinkQuestionScope);
     const hub = isUseCaseHubWorkspace(workspaceId);
+    // (Decisione del titolare) Per chi ha già risposto, le aree in cui spostarlo ora renderebbe riconoscibile il suo
+    // punteggio: nel menu di «Cambia area» restano spente, con il motivo. Solo a chi gestisce; il server ricontrolla.
+    const moves = manages && activeAreas ? await readMoveState(assessment.id) : null;
+    const blocked = moves ? blockedMoveChoices(moves.people, moves.config, moves.threshold) : new Map<string, string[]>();
     body = (
       <CollectionTab
         workspaceId={workspaceId}
@@ -238,7 +242,11 @@ export default async function AiReadinessPage({
                 everyoneSections: sectionOptions.filter((s) => s.audience !== "internal").map(({ id, title, area }) => ({ id, title, area })),
                 sections: sectionOptions.map(({ id, title, audience, area }) => ({ id, title, audience, area })),
                 useCaseBlocks: USE_CASE_FORM_BLOCKS.map((block) => ({ id: block.id, title: block.title, subtitle: block.subtitle })),
-                people: respondents.map((r) => ({ id: r.id, ...personRowView(r, areasConfig) })),
+                people: respondents.map((r) => {
+                  const row = personRowView(r, areasConfig);
+                  const off = blocked.get(r.id);
+                  return { id: r.id, ...row, area: off ? { ...row.area, blocked: off } : row.area };
+                }),
                 areas: activeAreas,
                 useCaseBase: hub ? `/dashboard/${workspaceId}/use-cases/` : `/dashboard/${workspaceId}/portfolio/review/`,
               }

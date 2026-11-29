@@ -181,6 +181,9 @@ export const AREA_ERRORS = Object.freeze({
   freeText: "Scrivi l'area o il team.",
   assessment: "Rilevazione non trovata.",
   person: "Persona non trovata.",
+  /** (Decisione del titolare) «Cambia area» dopo la risposta, quando renderebbe riconoscibile un punteggio. */
+  reveals: "Spostare questa persona ora renderebbe riconoscibile il suo punteggio: si può fare quando una delle due aree è sotto soglia.",
+  retry: "Le risposte sono cambiate nel frattempo: riprova.",
 });
 
 /** Gli esiti delle azioni, per l'avviso breve. */
@@ -430,4 +433,88 @@ export function planRespondentArea(current: ReadinessAreasConfig, value: string)
   }
   const text = cleanAreaName(raw);
   return text.length >= 2 ? { ok: true, unit: text.slice(0, 255) } : { ok: false, error: AREA_ERRORS.freeText };
+}
+
+// ── «Cambia area» per chi ha già risposto (decisione del titolare: si blocca quando renderebbe riconoscibile un punteggio) ──
+
+/**
+ * Il gruppo della lettura per area in cui sta una persona, cioè dove il suo punteggio può comparire. Accese: l'area
+ * dell'elenco (`area:<id>`); «Trasversale» e «Da abbinare» non sono mai un'area (null). Spente: il team di prima, dal
+ * testo scritto (`team:<testo>`, «Non specificata» se vuoto), come lo raggruppa `aggregateScores`.
+ */
+export function readingGroup(unit: string | null | undefined, cfg: ReadinessAreasConfig | null | undefined): string | null {
+  if (areasActive(cfg)) {
+    const placed = placeArea(unit, cfg);
+    return placed?.kind === "area" ? areaChoice(placed.id) : null;
+  }
+  return `team:${unit?.trim() || "Non specificata"}`;
+}
+
+/** Le risposte inviate per gruppo della lettura (`readingGroup`). */
+export function answeredByGroup(people: readonly { unit: string | null; answered: boolean }[], cfg: ReadinessAreasConfig | null | undefined): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const person of people) {
+    if (!person.answered) continue;
+    const group = readingGroup(person.unit, cfg);
+    if (group) counts.set(group, (counts.get(group) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Prima della risposta lo spostamento va sempre. Dopo, va solo se l'area di partenza o quella di arrivo non può
+ * mostrare un punteggio né prima né dopo (sotto la soglia, «Trasversale», «Da abbinare», un team che non si vede);
+ * altrimenti confrontando le due aree si leggerebbe il punteggio della persona. La partenza conta anche lei prima (dopo
+ * una risposta in meno), l'arrivo una in più dopo.
+ */
+export function moveRevealsScore(i: { answered: boolean; from: string | null; to: string | null; counts: ReadonlyMap<string, number>; threshold: number }): boolean {
+  if (!i.answered || i.from === null || i.to === null || i.from === i.to) return false;
+  const fromShows = (i.counts.get(i.from) ?? 0) >= i.threshold;
+  const toShows = (i.counts.get(i.to) ?? 0) + 1 >= i.threshold;
+  return fromShows && toShows;
+}
+
+export interface MovePerson {
+  id: string;
+  unit: string | null;
+  answered: boolean;
+}
+
+/** Lo spostamento di una persona verso `toUnit` (null: nessuna area), con le risposte e la soglia di adesso. */
+export function respondentMoveCheck(i: {
+  people: readonly MovePerson[];
+  respondentId: string;
+  toUnit: string | null;
+  config: ReadinessAreasConfig;
+  threshold: number;
+}): { ok: true } | { ok: false; reason: "missing" | "reveals" } {
+  const person = i.people.find((p) => p.id === i.respondentId);
+  if (!person) return { ok: false, reason: "missing" };
+  const reveals = moveRevealsScore({
+    answered: person.answered,
+    from: readingGroup(person.unit, i.config),
+    to: readingGroup(i.toUnit, i.config),
+    counts: answeredByGroup(i.people, i.config),
+    threshold: i.threshold,
+  });
+  return reveals ? { ok: false, reason: "reveals" } : { ok: true };
+}
+
+/**
+ * Per il menu di «Cambia area» (aree accese): le aree dell'elenco in cui ogni persona non si può spostare ora, come
+ * valori `area:<id>`. Le cifre si contano una volta per tutta la pagina.
+ */
+export function blockedMoveChoices(people: readonly MovePerson[], config: ReadinessAreasConfig, threshold: number): Map<string, string[]> {
+  const blocked = new Map<string, string[]>();
+  if (!areasActive(config)) return blocked;
+  const counts = answeredByGroup(people, config);
+  for (const person of people) {
+    if (!person.answered) continue;
+    const from = readingGroup(person.unit, config);
+    const choices = config.list
+      .filter((area) => moveRevealsScore({ answered: true, from, to: areaChoice(area.id), counts, threshold }))
+      .map((area) => areaChoice(area.id));
+    if (choices.length) blocked.set(person.id, choices);
+  }
+  return blocked;
 }

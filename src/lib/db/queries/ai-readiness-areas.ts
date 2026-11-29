@@ -8,8 +8,10 @@ import {
   areasConfigOf,
   areasConfigValue,
   openStartArea,
+  respondentMoveCheck,
   type AreaPerson,
   type AreaPlan,
+  type MovePerson,
   type ReadinessArea,
   type ReadinessAreasConfig,
 } from "@/lib/ai-readiness/areas";
@@ -100,14 +102,83 @@ export async function applyAreaPlan(i: { assessmentId: string; before: AreasSnap
   return writeAreas({ assessmentId: i.assessmentId, before: i.before, after: i.plan.after, move });
 }
 
-/** RF-5: l'area di una persona (un invito già creato, anche dopo la risposta). null: nessuna area. */
-export async function setRespondentArea(i: { assessmentId: string; respondentId: string; unit: string | null }): Promise<boolean> {
+/**
+ * L'impronta dello stato su cui si decide «Cambia area»: chi c'è, con quale area, chi ha inviato le risposte, la soglia e
+ * le aree della rilevazione. La stessa espressione si legge prima della decisione e si ricontrolla nella scrittura.
+ */
+function moveFingerprint(assessmentId: string) {
+  return sql`(SELECT md5(
+    coalesce((SELECT string_agg(r.id::text || '|' || coalesce(r.organization_unit, '') || '|' ||
+        (EXISTS (SELECT 1 FROM ai_readiness_responses x WHERE x.respondent_id = r.id AND x.status = 'submitted'))::text, ',' ORDER BY r.id)
+      FROM ai_readiness_respondents r WHERE r.assessment_id = ${assessmentId}::uuid AND r.invite_status <> ${ERASED}), '')
+    || '#' || a.aggregation_threshold::text || '#' || coalesce(a.scoring_config -> 'areas', 'null'::jsonb)::text)
+  FROM ai_readiness_assessments a WHERE a.id = ${assessmentId}::uuid)`;
+}
+
+export interface MoveState {
+  people: MovePerson[];
+  threshold: number;
+  config: ReadinessAreasConfig;
+  fingerprint: string;
+}
+
+/** Le persone (con chi ha inviato le risposte), la soglia e le aree di adesso, lette insieme, e la loro impronta. */
+export async function readMoveState(assessmentId: string): Promise<MoveState | null> {
+  if (!UUID.test(assessmentId)) return null;
+  await ensureDbSchema();
+  const { rows } = await db.execute(sql`SELECT a.aggregation_threshold AS threshold, a.scoring_config,
+  (SELECT coalesce(json_agg(json_build_object('id', r.id, 'unit', r.organization_unit, 'answered',
+      EXISTS (SELECT 1 FROM ai_readiness_responses x WHERE x.respondent_id = r.id AND x.status = 'submitted')) ORDER BY r.id), '[]'::json)
+    FROM ai_readiness_respondents r WHERE r.assessment_id = a.id AND r.invite_status <> ${ERASED}) AS people,
+  ${moveFingerprint(assessmentId)} AS fingerprint
+FROM ai_readiness_assessments a WHERE a.id = ${assessmentId}::uuid`);
+  const row = rows[0] as Record<string, unknown> | undefined;
+  if (!row) return null;
+  const people = (Array.isArray(row.people) ? row.people : []) as Array<Record<string, unknown>>;
+  return {
+    people: people.map((p) => ({ id: String(p.id), unit: typeof p.unit === "string" ? p.unit : null, answered: p.answered === true })),
+    threshold: Number(row.threshold),
+    config: areasConfigOf(row.scoring_config),
+    fingerprint: String(row.fingerprint),
+  };
+}
+
+/**
+ * Scrive l'area nuova solo se lo stato è ancora quello della decisione, in una transazione: prima la rilevazione e le sue
+ * risposte restano ferme (`FOR UPDATE`: un questionario inviato adesso, nuovo o da una bozza, aspetta la fine), poi
+ * l'istruzione ricontrolla l'impronta con i dati di quell'istante. false: qualcosa è cambiato, niente scritto.
+ */
+export async function writeRespondentMove(i: { assessmentId: string; respondentId: string; unit: string | null; fingerprint: string }): Promise<boolean> {
   if (!UUID.test(i.assessmentId) || !UUID.test(i.respondentId)) return false;
   await ensureDbSchema();
-  const { rows } = await db.execute(sql`UPDATE ai_readiness_respondents SET organization_unit = ${i.unit}, updated_at = (now() AT TIME ZONE 'UTC')
+  const results = await db.batch([
+    db.execute(sql`SELECT set_config('lock_timeout', '5s', true)`),
+    db.execute(sql`SELECT id FROM ai_readiness_assessments WHERE id = ${i.assessmentId}::uuid FOR UPDATE`),
+    db.execute(sql`SELECT id FROM ai_readiness_responses WHERE assessment_id = ${i.assessmentId}::uuid ORDER BY id FOR UPDATE`),
+    db.execute(sql`UPDATE ai_readiness_respondents SET organization_unit = ${i.unit}, updated_at = (now() AT TIME ZONE 'UTC')
 WHERE id = ${i.respondentId}::uuid AND assessment_id = ${i.assessmentId}::uuid AND invite_status <> ${ERASED}
-RETURNING id`);
-  return rows.length === 1;
+  AND ${moveFingerprint(i.assessmentId)} = ${i.fingerprint}
+RETURNING id`),
+  ]);
+  const moved = (results[3] as { rows?: unknown[] } | undefined)?.rows;
+  return Array.isArray(moved) && moved.length === 1;
+}
+
+/**
+ * RF-5 con la decisione del titolare: l'area di un invito già creato, dalla riga in «Raccolta». Prima della risposta va
+ * sempre; dopo, si blocca quando renderebbe riconoscibile un punteggio (`respondentMoveCheck`), con le risposte e la
+ * soglia di adesso, ricontrollate nella scrittura (`writeRespondentMove`). null come area: nessuna area.
+ */
+export async function moveRespondentArea(i: {
+  assessmentId: string;
+  respondentId: string;
+  unit: string | null;
+}): Promise<{ ok: true } | { ok: false; reason: "missing" | "reveals" | "changed" }> {
+  const state = await readMoveState(i.assessmentId);
+  if (!state) return { ok: false, reason: "missing" };
+  const check = respondentMoveCheck({ people: state.people, respondentId: i.respondentId, toUnit: i.unit, config: state.config, threshold: state.threshold });
+  if (!check.ok) return check;
+  return (await writeRespondentMove({ ...i, fingerprint: state.fingerprint })) ? { ok: true } : { ok: false, reason: "changed" };
 }
 
 /** D4: le altre rilevazioni dello stesso workspace che hanno un elenco, da cui copiare. */
