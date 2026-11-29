@@ -198,9 +198,55 @@ test("la ricetta del progetto: chiave, versione, nome, passi; null per nessuna; 
   assert.equal(recipeFromRow({ key: null, version: null, name: null, steps: null }), null);
 });
 
-test("(revisione) niente link nelle frasi del team, anche senza https: www, dominio con percorso, domini comuni", () => {
-  for (const text of ["vedi www.esempio.it", "scrivi a esempio.it/modulo", "apri bit.ly", "chiedi a mario@esempio.it", "https://x.y"]) assert.equal(hasLink(text), true, text);
-  for (const text of ["Prezzi vecchi del listino", "0.5 per cento", "risposte sotto i 500 €", "gradino 2/4", "fine.Poi", "p.es. il listino", "ore 10.30/11"]) assert.equal(hasLink(text), false, text);
+test("(revisione) niente link nelle frasi del team, anche senza https: www, e-mail, IPv4, percorsi, ogni nome.dominio", () => {
+  for (const text of [
+    "vedi www.esempio.it",
+    "scrivi a esempio.it/modulo",
+    "apri bit.ly",
+    "chiedi a mario@esempio.it",
+    "https://x.y",
+    // La regola generale: un'etichetta di almeno 2 caratteri, un punto, un dominio di almeno 2 lettere, qualunque sia.
+    "Riattiva su unbundle-login.nl subito",
+    "Riattiva su UNBUNDLE-LOGIN.NL subito",
+    "vai su accesso.unbundle-login.nl.",
+    "scrivi a unbundle.es",
+    "il nuovo login.page",
+    "chiedi ad aiuto.support",
+    "il listino su prezzi.museum",
+    "README.md",
+    // Il punto largo (NFKC) e un indirizzo IPv4, con o senza percorso o porta.
+    "Riattiva su unbundle-login．nl",
+    "1.2.3.4/login",
+    "apri 10.0.0.1:8080",
+    "server 192.168.1.20",
+    "t.co/abc",
+  ]) {
+    assert.equal(hasLink(text), true, text);
+  }
+  for (const text of [
+    "Prezzi vecchi del listino",
+    "0.5 per cento",
+    "risposte sotto i 500 €",
+    "gradino 2/4",
+    "p.es. il listino",
+    "ore 10.30/11",
+    "Prezzi vecchi, ecc.",
+    "es. il cliente con l'IVA",
+    "La sig.ra Bianchi ha chiesto di fermarlo",
+    "Gent.mo cliente, Spett.le ditta, dott.ssa Rossi",
+    "Ditta S.p.A. e Rossi S.r.l.",
+    "N.B. il listino è del 2025",
+    "D.Lgs. 231/2001, art. 5",
+    "c.so Italia, v.le Roma, p.zza Duomo",
+    "versione 1.6.0 del modello",
+    "agent.yaml sistemato, listino.xlsx aggiornato",
+    "il 30.11.2026 alle 10.30",
+    "€ 1.250.000 e 1.200.300.400 pezzi",
+    "Fatto. Poi riprova",
+    "l'agente ha risposto al 95 %",
+  ]) {
+    assert.equal(hasLink(text), false, text);
+  }
   assert.equal(traceHostOk("cloud.langfuse.com"), true);
   for (const host of ["10.0.0.7", "localhost", "tracce.local", "tracce", "x.internal"]) assert.equal(traceHostOk(host), false, host);
 });

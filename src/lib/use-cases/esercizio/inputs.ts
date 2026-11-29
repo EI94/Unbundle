@@ -328,15 +328,48 @@ const ALERT_THRESHOLD_RANGES: Readonly<Record<SettableAlertThreshold, readonly [
 });
 
 /**
- * Vero se il testo ha un indirizzo web o un'e-mail, anche senza `https://`: `www.x.y`, `x.y/percorso`, `x.com`. Le note e le
- * frasi del team finiscono nello storico e nelle e-mail: mai un link che non si vede. (Senza `.es`: «p.es.» è italiano.)
+ * Le abbreviazioni italiane con delle lettere dopo il punto, che la regola dei domini prenderebbe per un indirizzo: passano.
+ * Quelle con una sola lettera prima del punto («p.es.», «c.so», «d.lgs») la regola non le prende già.
+ */
+const ITALIAN_ABBREVIATIONS: ReadonlySet<string> = new Set([
+  "sig.ra", "sig.na", "sig.ri", "sigg.ri", "dott.ssa", "dott.ri", "prof.ssa", "prof.ri", "avv.ti", "ing.ri", "geom.ri",
+  "gent.mo", "gent.ma", "gent.mi", "gent.me", "egr.mo", "egr.ma", "ill.mo", "ill.ma", "ill.mi", "preg.mo", "preg.ma", "preg.mi",
+  "spett.le", "spett.li", "on.le", "rev.do", "ecc.mo", "ecc.ma", "chiar.mo", "chiar.ma", "all.to", "all.ti", "racc.ta", "dr.ssa",
+  "tot.le", "rif.to", "cod.fisc", "ns.rif", "vs.rif",
+]);
+
+/**
+ * Le estensioni dei file che non sono domini di primo livello (`agent.yaml`, `listino.xlsx`): passano. Mai quelle che lo
+ * sono (`.md`, `.zip`, `.mov`, `.py`, `.sh`).
+ */
+const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "pdf", "csv", "xls", "xlsx", "doc", "docx", "ppt", "pptx", "odt", "ods", "txt", "rtf", "yaml", "yml", "json", "xml", "toml", "ini",
+  "ts", "tsx", "js", "jsx", "mjs", "cjs", "html", "htm", "css", "sql", "log", "png", "jpg", "jpeg", "gif", "svg", "webp", "eml", "msg",
+]);
+
+/** Un dominio scritto senza `https://`: un'etichetta di almeno 2 caratteri, un punto, un dominio di almeno 2 lettere. */
+const BARE_DOMAIN = /(?<![\p{L}\p{N}.@-])((?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)*[\p{L}\p{N}][\p{L}\p{N}-]*[\p{L}\p{N}])\.(\p{L}{2,24})(?![\p{L}\p{N}-])/gu;
+
+/**
+ * Vero se il testo ha un indirizzo web o un'e-mail, anche senza `https://`: `https://…`, `www.x.y`, un'e-mail, un indirizzo
+ * IPv4, `x.y/percorso`, e ogni `nome.dominio` con un'etichetta di almeno 2 caratteri (`unbundle-login.nl`, `aiuto.support`),
+ * tranne le abbreviazioni italiane e le estensioni dei file. Le note e le frasi del team finiscono nello storico e nelle
+ * e-mail, anche al cliente: mai un link che non si vede. Il testo si normalizza prima (NFKC: il punto «．» è un punto).
  */
 export function hasLink(text: string): boolean {
-  return (
-    /https?:\/\/|\bwww\.|@[a-z0-9-]+\.[a-z]/i.test(text) ||
-    /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,24}\/\S/i.test(text) ||
-    /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|it|io|net|org|eu|ai|app|dev|co|me|ly|gl|xyz|info|biz|link|site|online|top|click|to|cc|us|uk|de|fr|ch|ru|cn|tk)\b/i.test(text)
-  );
+  const t = text.normalize("NFKC");
+  if (/https?:\/\/|\bwww\.|@[\p{L}\p{N}-]+\.\p{L}{2,}/iu.test(t)) return true;
+  // Un indirizzo IPv4 (ogni parte fino a 255), con o senza porta o percorso.
+  if (/(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.]*\d)/.test(t)) return true;
+  // Un nome con un dominio e un percorso, anche con un'etichetta di una lettera (`t.co/abc`).
+  if (/(?<![\p{L}\p{N}.@-])[\p{L}\p{N}][\p{L}\p{N}-]*(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,24}\/[^\s]/iu.test(t)) return true;
+  for (const m of t.matchAll(BARE_DOMAIN)) {
+    const whole = m[0].toLowerCase();
+    const tld = m[2].toLowerCase();
+    if (ITALIAN_ABBREVIATIONS.has(whole) || FILE_EXTENSIONS.has(tld)) continue;
+    return true;
+  }
+  return false;
 }
 
 /** Una frase del team (limiti, domanda di un giudice): una riga, senza indirizzi. */

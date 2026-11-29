@@ -204,6 +204,9 @@ test("chi riceve che cosa: allarmi e prova a chi costruisce; fermo e gradini al 
 test("(revisione) niente indirizzi web né e-mail nelle note, anche senza https; la nota del riacceso sta nella colonna", () => {
   const code = (c: { ok: boolean; code?: string }) => (c.ok ? "ok" : c.code);
   assert.equal(code(checkStop(as("ls_analista"), ON, "vedi www.esempio.it")), "nota_con_link");
+  // (Revisione di sicurezza) Un dominio qualunque, senza https e senza www: mai nell'e-mail al cliente.
+  for (const why of ["Riattiva su unbundle-login.nl subito", "Accedi da 1.2.3.4/login", "Scrivi ad aiuto.support"]) assert.equal(code(checkStop(as("ls_analista"), ON, why)), "nota_con_link", why);
+  assert.equal(checkStop(as("ls_analista"), ON, "La sig.ra Bianchi, p.es., ha visto prezzi vecchi").ok, true);
   assert.equal(code(checkStepDown(as("ai_board"), { ...ON, step: "2_approva_una_persona" }, { to: "1_propone", why: "esempio.it/modulo" })), "nota_con_link");
   assert.equal(code(checkAlertClose(as("ls_analista"), { why: "chiama mario@esempio.it" })), "nota_con_link");
   assert.equal(code(checkStepChange(as("ai_board"), { ...ON, requestedStep: "2_approva_una_persona" }, { note: "apri bit.ly/x" })), "nota_con_link");
