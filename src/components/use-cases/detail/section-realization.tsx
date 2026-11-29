@@ -14,7 +14,6 @@ import { StartRealizationButton } from "./start-realization-context";
 
 /** I testi del capitolo (§6.5, §14.3). (Rilascio 10, §4, D4) A schermo «Realizzazione», mai «dossier». */
 export const SECTION_REALIZATION_TEXT = Object.freeze({
-  title: "Realizzazione",
   notStarted: "La realizzazione non è ancora partita.",
   notStartedHint: "La realizzazione raccoglie i dati dal cliente e prepara lo sviluppo.",
   start: "Avvia la realizzazione",

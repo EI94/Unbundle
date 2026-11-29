@@ -53,7 +53,6 @@ export const START_TEMPLATE_TEXT = {
   fromUseCaseFor: "per ogni use case",
   /** «per assistenza clienti»: il tipo di caso di uno schema di settore. */
   sectorFor: (type: string) => `per ${type}`,
-  questions: questionsLabel,
   /** La riga sotto il nome: «per ogni use case · 6 domande». */
   line: (forLabel: string, questions: number) => `${forLabel} · ${questionsLabel(questions)}`,
   showOthers: (n: number) => (n === 1 ? "Mostra anche l'altro schema" : "Mostra anche gli altri schemi"),
