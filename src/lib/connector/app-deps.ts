@@ -14,6 +14,7 @@ import {
   markIntegrationTokenExposed,
 } from "@/lib/db/queries/workspace-integrations";
 import { ciKeyCandidates } from "@/lib/use-cases/ci/keys";
+import { agentKeyCandidates } from "@/lib/use-cases/esercizio/keys";
 import { alertExposedToken, type ExposedTokenAlertDeps } from "./exposed-token-alert";
 import type { ConnectorGateDeps } from "./gate";
 import type { SqlExecutor } from "./rate-limit";
@@ -40,11 +41,12 @@ export const appExposedTokenAlertDeps: ExposedTokenAlertDeps = {
 
 /**
  * (8.2b) Le chiavi della CI trovate nell'indirizzo di una rotta MCP (il connettore, il MCP del team): revocate come nelle
- * rotte della CLI (`revokeCiKeysInUrl`: `esposta`, e `chiave_ci_bloccata` dopo la risposta). Il modulo della CLI si
- * carica solo quando nell'indirizzo c'è davvero una chiave della CI.
+ * rotte della CLI (`revokeCiKeysInUrl`: `esposta`, e `chiave_ci_bloccata` dopo la risposta). (8.3a) Anche le chiavi
+ * dell'agente (`ub_run_`), dallo stesso `revokeCiKeysInUrl`. Il modulo della CLI si carica solo quando nell'indirizzo c'è
+ * davvero una di queste chiavi.
  */
 export async function revokeCiKeysFoundInUrl(candidates: readonly string[]): Promise<void> {
-  if (ciKeyCandidates(candidates).length === 0) return;
+  if (ciKeyCandidates(candidates).length === 0 && agentKeyCandidates(candidates).length === 0) return;
   const { revokeCiKeysInUrl } = await import("@/lib/use-cases/cli/route-kit");
   await revokeCiKeysInUrl(candidates);
 }
