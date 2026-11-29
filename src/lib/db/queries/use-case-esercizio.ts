@@ -184,11 +184,11 @@ ORDER BY CASE severity WHEN 'critico' THEN 0 ELSE 1 END, opened_at DESC LIMIT 20
   count(*) FILTER (WHERE j.agreement_source = 'revisione' AND j.agreement_at > ${at} - interval '7 days')::int AS reviewed_week,
   count(*) FILTER (WHERE NOT j.passed AND j.created_at > coalesce(
     (SELECT max(greatest(a.last_seen_at, coalesce(a.closed_at, a.last_seen_at))) FROM use_case_alerts a
-     WHERE a.workspace_id = j.workspace_id AND a.use_case_id = j.use_case_id AND a.kind = 'giudice_critico' AND a.judge = j.judge),
+     WHERE a.workspace_id = ${ws} AND a.use_case_id = ${uc} AND a.kind = 'giudice_critico' AND a.judge = j.judge),
     ${at} - interval '7 days'))::int AS fails_since,
   (SELECT coalesce(array_agg(x.agrees ORDER BY x.agreement_at DESC), '{}'::boolean[]) FROM (
      SELECT y.agrees, y.agreement_at FROM use_case_judgments y
-     WHERE y.workspace_id = j.workspace_id AND y.use_case_id = j.use_case_id AND y.judge = j.judge AND y.agrees IS NOT NULL
+     WHERE y.workspace_id = ${ws} AND y.use_case_id = ${uc} AND y.judge = j.judge AND y.agrees IS NOT NULL
      ORDER BY y.agreement_at DESC LIMIT 20) x) AS comparisons
 FROM use_case_judgments j WHERE j.workspace_id = ${ws} AND j.use_case_id = ${uc} AND j.created_at > ${at} - interval '90 days'
 GROUP BY j.judge ORDER BY j.judge LIMIT 40`),
