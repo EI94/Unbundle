@@ -34,6 +34,7 @@ import type {
   AiReadinessTemplateDefinition,
 } from "@/lib/ai-readiness/types";
 import { aggregateScores } from "@/lib/ai-readiness/scoring";
+import { areasConfigOf } from "@/lib/ai-readiness/areas";
 import { withSavedAccents } from "@/lib/ai-readiness/copy";
 import {
   applyTemplateOverrides,
@@ -668,6 +669,8 @@ export async function getAiReadinessDashboard(
         derivedScores: response.derivedScores as AiReadinessDerivedScores,
       })),
     aggregationThreshold: bundle.assessment.aggregationThreshold,
+    // (Aree predefinite) La lettura per area segue l'elenco della rilevazione, se acceso; si legge a ogni richiesta.
+    areas: areasConfigOf(bundle.assessment.scoringConfig),
   });
 }
 
