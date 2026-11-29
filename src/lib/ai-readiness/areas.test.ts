@@ -110,21 +110,21 @@ test("where a person stands: off, null (as today, CA-1); on, an area, «Trasvers
   assert.deepEqual(placeArea("  sales ", on), { kind: "area", id: "area0000", name: "Sales" });
   assert.deepEqual(placeArea(null, on), { kind: "trasversale" }, "CA-8: nessuna area");
   assert.deepEqual(placeArea("Referenti  Segnati", on), { kind: "trasversale" }, "CA-7: segnata «Trasversale»");
-  assert.deepEqual(placeArea("Referenti AI Builder", on), { kind: "da_abbinare", key: "referenti ai builder", label: "Referenti AI Builder" });
+  assert.deepEqual(placeArea("Referenti interni", on), { kind: "da_abbinare", key: "referenti interni", label: "Referenti interni" });
   assert.equal(areaByChoice(areaChoice("area0003"), on)?.name, "Deal Flow");
   assert.equal(areaByChoice("DEAL FLOW", on)?.name, "Deal Flow");
   assert.equal(areaByChoice("area:nessuna", on), null);
 });
 
 test("the link for everyone: off as today (CA-1); on, only the list in its order (CA-3), «Un'altra area» only if allowed (CA-4), invite areas never (CA-5)", () => {
-  const units = ["Referenti AI Builder", "Vendite", null];
-  assert.deepEqual(openStartMenu(cfg(FOUR, { enabled: false }), units), { areas: ["Referenti AI Builder", "Vendite"], other: true }, "CA-1");
+  const units = ["Referenti interni", "Vendite", null];
+  assert.deepEqual(openStartMenu(cfg(FOUR, { enabled: false }), units), { areas: ["Referenti interni", "Vendite"], other: true }, "CA-1");
   assert.deepEqual(openStartMenu(cfg(FOUR), units), { areas: FOUR, other: false }, "CA-3, CA-4, CA-5");
   assert.deepEqual(openStartMenu(cfg(FOUR, { allowOther: true }), units), { areas: FOUR, other: true });
   // Il server: un'area dell'elenco con il suo nome; senza «Un'altra area» niente testo libero; con, arriva da abbinare.
   assert.equal(openStartArea("Sales", cfg(FOUR, { enabled: false })), null);
   assert.deepEqual(openStartArea("corporate finance", cfg(FOUR)), { ok: true, unit: "Corporate Finance" });
-  assert.deepEqual(openStartArea("Referenti AI Builder", cfg(FOUR)), { ok: false, error: "pick" });
+  assert.deepEqual(openStartArea("Referenti interni", cfg(FOUR)), { ok: false, error: "pick" });
   assert.deepEqual(openStartArea("", cfg(FOUR)), { ok: false, error: "pick" });
   assert.deepEqual(openStartArea(" Logistica ", cfg(FOUR, { allowOther: true })), { ok: true, unit: "Logistica" });
   assert.deepEqual(openStartArea("L", cfg(FOUR, { allowOther: true })), { ok: false, error: "other" });
@@ -140,7 +140,7 @@ test("personal invites: off, the free text (null); on, an area of the list; «Sc
   assert.deepEqual(inviteArea(AREA_TRANSVERSAL, "everyone", cfg(FOUR)), { ok: false }, "D6: per tutti l'area la sceglie il gestore");
   assert.deepEqual(inviteArea("", "use_case_expert", cfg(FOUR)), { ok: false });
   assert.deepEqual(inviteArea(areaChoice("area0001"), "use_case_expert", cfg(FOUR)), { ok: true, unit: "Corporate Finance" });
-  assert.deepEqual(inviteArea("Referenti AI Builder", "internal", cfg(FOUR)), { ok: false }, "un testo fuori elenco no");
+  assert.deepEqual(inviteArea("Referenti interni", "internal", cfg(FOUR)), { ok: false }, "un testo fuori elenco no");
 });
 
 test("the warning: expected answers ÷ areas below the threshold (RF-6), with the words of the spec", () => {
@@ -154,7 +154,7 @@ test("the counts for whoever manages: per area, the free areas to match grouped 
   const people = [
     { unit: "Sales", submitted: true, invited: false },
     { unit: "sales ", submitted: false, invited: true },
-    { unit: "Referenti AI Builder", submitted: true, invited: true },
+    { unit: "Referenti interni", submitted: true, invited: true },
     { unit: "Tecnica", submitted: true, invited: false },
     { unit: "TECNICA", submitted: true, invited: false },
     { unit: "Tecnica", submitted: false, invited: false },
@@ -165,13 +165,13 @@ test("the counts for whoever manages: per area, the free areas to match grouped 
   assert.deepEqual(summary.areas[3], { id: "area0003", name: "Deal Flow", responses: 0, invites: 0, people: 0 }, "un'area senza persone ha le sue cifre");
   assert.deepEqual(summary.unmatched, [
     { key: "tecnica", label: "Tecnica", responses: 2, invites: 0, people: 3 },
-    { key: "referenti ai builder", label: "Referenti AI Builder", responses: 1, invites: 1, people: 1 },
+    { key: "referenti interni", label: "Referenti interni", responses: 1, invites: 1, people: 1 },
   ]);
   assert.deepEqual(summary.transversal, { responses: 1, invites: 1, people: 1 });
   // Spente, con un elenco: le cifre per area ci sono già, così chi accende vede che cosa resta da abbinare.
   assert.equal(summarizeAreas(people, cfg(FOUR, { enabled: false })).unmatched.length, 2);
   // Segnata «Trasversale»: esce da «Da abbinare».
-  assert.deepEqual(summarizeAreas(people, cfg(FOUR, { transversal: ["referenti ai builder"] })).transversal, { responses: 2, invites: 2, people: 2 });
+  assert.deepEqual(summarizeAreas(people, cfg(FOUR, { transversal: ["referenti interni"] })).transversal, { responses: 2, invites: 2, people: 2 });
 });
 
 const scored = scoreResponse({
@@ -192,7 +192,7 @@ function dashboardWith(units: Array<string | null>, areas: ReadinessAreasConfig 
 }
 
 test("the reading by area: the list in its order, every area even without answers; under the threshold no scores (CA-3, CA-13)", () => {
-  const units = ["Sales", "sales", "SALES", "Sales ", "Sales", "Corporate Finance", "corporate finance", "Referenti AI Builder", null];
+  const units = ["Sales", "sales", "SALES", "Sales ", "Sales", "Corporate Finance", "corporate finance", "Referenti interni", null];
   const on = dashboardWith(units, cfg(FOUR));
   assert.deepEqual(on.units.map((u) => [u.unit, u.respondentCount, u.aggregationThresholdMet]), [
     ["Sales", 5, true],
@@ -208,7 +208,7 @@ test("the reading by area: the list in its order, every area even without answer
   // CA-1: spente, i team di prima, dal testo scritto com'è.
   const off = dashboardWith(units, cfg(FOUR, { enabled: false }));
   assert.equal(off.areaSummary, null);
-  assert.deepEqual(off.units.map((u) => u.unit), ["Corporate Finance", "Non specificata", "Referenti AI Builder", "SALES", "Sales", "corporate finance", "sales"]);
+  assert.deepEqual(off.units.map((u) => u.unit), ["Corporate Finance", "Non specificata", "Referenti interni", "SALES", "Sales", "corporate finance", "sales"]);
   assert.deepEqual(dashboardWith(units, null).units, off.units);
 });
 
@@ -227,7 +227,7 @@ test("a person in «Raccolta»: on, the area of the list, «Trasversale» or «d
 });
 
 test("exports: the predefined area, «Trasversale» and «Da abbinare» apart and never an area (RF-6)", () => {
-  const units = ["Sales", "sales", "SALES", "Sales ", "Sales", "Referenti AI Builder", null];
+  const units = ["Sales", "sales", "SALES", "Sales ", "Sales", "Referenti interni", null];
   const on = cfg(FOUR);
   const respondents = units.map((organizationUnit, i) => ({ id: `r${i}`, pseudonymousId: `p${i}`, organizationUnit, role: null, inviteStatus: "completed", completedAt: null, email: null, name: null, surname: null }));
   const payload: AiReadinessExportPayload = {
@@ -246,14 +246,14 @@ test("exports: the predefined area, «Trasversale» and «Da abbinare» apart an
   assert.deepEqual(aggregated.map((row) => [row.Unit, row.Respondents]), [["Sales", 5], ["Corporate Finance", 0], ["Operations & Administration", 0], ["Deal Flow", 0], ["Trasversale", 1], ["Da abbinare", 1]]);
   assert.deepEqual(aggregated.slice(4).map((row) => row.Score), ["Not an area", "Not an area"], "mai un punteggio fuori dalle aree");
   const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(book.Sheets["Responses Raw"]);
-  assert.deepEqual([...new Set(raw.map((row) => row.Unit))], ["Sales", "Da abbinare: Referenti AI Builder", "Trasversale"]);
+  assert.deepEqual([...new Set(raw.map((row) => row.Unit))], ["Sales", "Da abbinare: Referenti interni", "Trasversale"]);
   const pdf = buildAiReadinessPdfBuffer(payload).toString("utf8");
   assert.ok(pdf.includes("Trasversale: 1 responses, not an area") && pdf.includes("Da abbinare: 1 responses, not an area"));
   // Spente: come prima, nessuna riga in più.
   const off = XLSX.read(buildAiReadinessExcelBuffer({ ...payload, dashboard: dashboardWith(units, null), areas: cfg(FOUR, { enabled: false }) }), { type: "buffer" });
   const offRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(off.Sheets["Responses Aggregated"]);
   assert.ok(!offRows.some((row) => row.Unit === "Trasversale" || row.Unit === "Da abbinare"));
-  assert.ok(XLSX.utils.sheet_to_json<Record<string, unknown>>(off.Sheets["Responses Raw"]).some((row) => row.Unit === "Referenti AI Builder"));
+  assert.ok(XLSX.utils.sheet_to_json<Record<string, unknown>>(off.Sheets["Responses Raw"]).some((row) => row.Unit === "Referenti interni"));
 });
 
 // ── I cambi dell'elenco (le azioni li scrivono così come sono) ──────────────────────────────────────────────────────
@@ -298,13 +298,13 @@ test("deleting (CA-10): no people, at once; with people, first the destination: 
 });
 
 test("matching a free area (RF-7): to an area (people move), as a new area, or «Trasversale» (CA-7)", () => {
-  const people = [{ unit: "Referenti AI Builder", submitted: true, invited: true }, { unit: "commerciale", submitted: true, invited: false }];
+  const people = [{ unit: "Referenti interni", submitted: true, invited: true }, { unit: "commerciale", submitted: true, invited: false }];
   const summary = summarizeAreas(people, cfg(FOUR));
   assert.deepEqual(okPlan(planResolve(cfg(FOUR), summary, "commerciale", "area:area0000", nextId)).move, { fromKey: "commerciale", toName: "Sales" });
   const made = okPlan(planResolve(cfg(FOUR), summary, "commerciale", "nuova", nextId));
   assert.deepEqual([made.after.list.at(-1)?.name, made.move], ["commerciale", null], "l'area nuova prende il testo, le persone ci sono già");
-  const marked = okPlan(planResolve(cfg(FOUR), summary, "Referenti AI Builder", AREA_TRANSVERSAL, nextId));
-  assert.deepEqual(marked.after.transversal, ["referenti ai builder"]);
+  const marked = okPlan(planResolve(cfg(FOUR), summary, "Referenti interni", AREA_TRANSVERSAL, nextId));
+  assert.deepEqual(marked.after.transversal, ["referenti interni"]);
   assert.deepEqual(planResolve(cfg(FOUR), summary, "nessuna", AREA_TRANSVERSAL, nextId), { ok: false, error: AREA_ERRORS.changed, field: undefined });
 });
 

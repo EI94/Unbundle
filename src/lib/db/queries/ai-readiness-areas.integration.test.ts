@@ -108,17 +108,17 @@ let referent = "";
 let finance = "";
 
 test("off: everything as today (CA-1); every existing assessment stays off", opts, async () => {
-  referent = await person("Referenti AI Builder", { email: true, track: "internal" });
+  referent = await person("Referenti interni", { email: true, track: "internal" });
   for (const unit of ["Sales", "sales", "SALES ", "Sales", "Sales", "sales"]) await person(unit);
   finance = await person("Corporate Finance", { email: true });
   await person("Corporate Finance");
   await person("Tecnica");
   await person("TECNICA", { submitted: false });
   assert.deepEqual(await config(), { enabled: false, allowOther: false, list: [], transversal: [] });
-  assert.deepEqual(await menu(), { areas: ["Corporate Finance", "Referenti AI Builder", "sales", "Sales", "SALES", "Tecnica", "TECNICA"], other: true }, "il menu di oggi");
+  assert.deepEqual(await menu(), { areas: ["Corporate Finance", "Referenti interni", "sales", "Sales", "SALES", "Tecnica", "TECNICA"], other: true }, "il menu di oggi");
   const d = await dashboard();
   assert.equal(d.areaSummary, null);
-  assert.deepEqual(d.units.map((u) => u.unit), ["Corporate Finance", "Referenti AI Builder", "SALES", "Sales", "TECNICA", "Tecnica", "sales"], "i team di oggi, dal testo scritto");
+  assert.deepEqual(d.units.map((u) => u.unit), ["Corporate Finance", "Referenti interni", "SALES", "Sales", "TECNICA", "Tecnica", "sales"], "i team di oggi, dal testo scritto");
   // CA-2: accese senza aree non si salva; niente scritto.
   assert.deepEqual(rules.planOptions(await config(), { enabled: true, allowOther: false }), { ok: false, error: "Indica almeno un'area.", field: "areas" });
   assert.equal((await db.readAreas(A))!.raw, null);
@@ -135,7 +135,7 @@ test("on: the same link shows only the list, in its order, at once (CA-3, CA-4, 
   assert.equal(stored.expectedRespondents, 24);
   assert.equal(stored.openLinkTokenHash, LINK);
   // Il server del link: solo l'elenco; «Un'altra area» solo se consentita, e arriva da abbinare.
-  assert.deepEqual(rules.openStartArea("Referenti AI Builder", await config()), { ok: false, error: "pick" });
+  assert.deepEqual(rules.openStartArea("Referenti interni", await config()), { ok: false, error: "pick" });
   await apply((c) => rules.planOptions(c, { enabled: true, allowOther: true }));
   assert.deepEqual(await menu(), { areas: ["Sales", "Corporate Finance", "Operations & Administration", "Deal Flow", "Legal"], other: true });
   assert.deepEqual(rules.openStartArea("Logistica", await config()), { ok: true, unit: "Logistica" });
@@ -151,12 +151,12 @@ test("the reading by area: the list in order, every area even empty; under the t
     ["Legal", 0, false, false],
   ]);
   const d = await dashboard();
-  assert.deepEqual(d.areaSummary, { transversal: 0, unmatched: 2 }, "«Referenti AI Builder» e «Tecnica», solo contate");
+  assert.deepEqual(d.areaSummary, { transversal: 0, unmatched: 2 }, "«Referenti interni» e «Tecnica», solo contate");
   assert.equal(d.responseCount, 10, "nei risultati generali ci sono tutte");
   const s = await summary();
   assert.deepEqual(s.unmatched.map((g) => [g.label, g.responses, g.invites, g.people]), [
     ["Tecnica", 1, 0, 2],
-    ["Referenti AI Builder", 1, 1, 1],
+    ["Referenti interni", 1, 1, 1],
   ]);
   assert.deepEqual(s.areas.map((a) => [a.name, a.responses, a.invites]), [["Sales", 6, 0], ["Corporate Finance", 2, 1], ["Operations & Administration", 0, 0], ["Deal Flow", 0, 0], ["Legal", 0, 0]]);
   // I punteggi salvati seguono le aree: un'area sotto la soglia non ha righe.
@@ -166,12 +166,12 @@ test("the reading by area: the list in order, every area even empty; under the t
 
 test("matching (RF-7): «Trasversale» stays in the general results without an area (CA-7); a new area from a free one", opts, async () => {
   const groups = await summary();
-  await apply((c) => rules.planResolve(c, groups, "Referenti AI Builder", "trasversale"));
+  await apply((c) => rules.planResolve(c, groups, "Referenti interni", "trasversale"));
   let d = await dashboard();
   assert.deepEqual(d.areaSummary, { transversal: 1, unmatched: 1 });
   assert.equal(d.responseCount, 10);
-  assert.ok(!d.units.some((u) => u.unit === "Referenti AI Builder"));
-  assert.equal((await q(`SELECT organization_unit FROM ai_readiness_respondents WHERE id = $1`, [referent]))[0].organization_unit, "Referenti AI Builder", "il dato resta com'è");
+  assert.ok(!d.units.some((u) => u.unit === "Referenti interni"));
+  assert.equal((await q(`SELECT organization_unit FROM ai_readiness_respondents WHERE id = $1`, [referent]))[0].organization_unit, "Referenti interni", "il dato resta com'è");
   const s = await summary();
   await apply((c) => rules.planResolve(c, s, "tecnica", "nuova"));
   d = await dashboard();
