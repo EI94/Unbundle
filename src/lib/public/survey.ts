@@ -1,3 +1,5 @@
+import { areasActive, type ReadinessAreasConfig } from "../ai-readiness/areas.ts";
+
 /**
  * (Rilascio 10, ondata 4 «Fuori», docs/ui-10/PROPOSTA-10.md §3.11 «Questionario `/s` e `/a`», audit Fuori §3.8) I testi
  * delle pagine del questionario AI Readiness per chi risponde: il link aperto (`/s/<token>`), il link personale
@@ -51,6 +53,9 @@ export const SURVEY_TEXT = Object.freeze({
     areaOther: "Un'altra area",
     areaOtherLabel: "Quale area?",
     areaHint: "Serve solo per leggere i risultati per area.",
+    /** (Aree predefinite, RF-4) Con le aree decise da chi gestisce la rilevazione. */
+    areaPick: "Scegli la tua area dall'elenco.",
+    areaOtherMissing: "Scrivi la tua area.",
     start: "Inizia",
     starting: "Preparo il questionario…",
     resume: "Hai già iniziato da questo dispositivo.",
@@ -324,6 +329,16 @@ export function surveyAreas(units: readonly (string | null | undefined)[]): stri
     seen.add(area);
   }
   return [...seen].sort((a, b) => a.localeCompare(b, "it"));
+}
+
+/**
+ * (Aree predefinite, RF-4, CA-1, CA-3, CA-4, CA-5) Il menu «La tua area» del link per tutti. Con le aree accese: solo
+ * quelle dell'elenco, nell'ordine scelto (le aree degli inviti personali non entrano), e «Un'altra area» solo se
+ * consentita. Spente, come prima: le aree che la rilevazione conosce già (`surveyAreas`), più «Un'altra area».
+ */
+export function openStartMenu(areas: ReadinessAreasConfig, units: readonly (string | null | undefined)[]): { areas: string[]; other: boolean } {
+  if (areasActive(areas)) return { areas: areas.list.map((area) => area.name), other: areas.allowOther };
+  return { areas: surveyAreas(units), other: true };
 }
 
 /** La data di invio delle risposte: «12 novembre 2026», a Roma. */

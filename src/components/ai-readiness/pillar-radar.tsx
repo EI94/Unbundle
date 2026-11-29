@@ -1,12 +1,12 @@
 /**
- * Radar (spider) delle aree, 0–5. SVG server-side: niente librerie, si adatta al tema tramite currentColor e variabili.
+ * Radar (spider) delle sezioni del questionario, 0–5. SVG server-side: niente librerie, si adatta al tema tramite currentColor e variabili.
  * (Rilascio 10, ondata 7b; audit «Fuori» AD-6) Le etichette stanno fuori dall'ultimo anello, non sul vertice, e la
- * cornice ha margine ai lati: i nomi lunghi non escono dal bordo. Un'area senza punteggio non scrive niente sotto il nome.
+ * cornice ha margine ai lati: i nomi lunghi non escono dal bordo. Una sezione senza punteggio non scrive niente sotto il nome.
  */
 export function PillarRadar({
   pillars,
   size = 280,
-  label = "Punteggio per area, da 0 a 5",
+  label = "Punteggio per sezione, da 0 a 5",
 }: {
   pillars: Array<{ title: string; score: number | null }>;
   size?: number;

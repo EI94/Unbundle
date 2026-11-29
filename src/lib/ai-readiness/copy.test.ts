@@ -95,10 +95,12 @@ test("no missing accent in what people read: «non è», «più», «già», «p
   assert.deepEqual(found, []);
 });
 
-test("the radar sentence is true: the profile uses every answer, the threshold is for areas, teams and the comparison", async () => {
+test("the radar sentence is true: the profile uses every answer, the threshold is for the areas and the comparison", async () => {
   // (Ondata 7b) La frase sta nei testi della dashboard; la scheda Risultati la scrive sotto il radar, sotto la soglia.
+  // (Aree predefinite, D5) «Area» è il gruppo di chi risponde (prima anche «team»); i blocchi di domande sono «sezioni».
   const { READINESS_TEXT } = await import("./dashboard-text.ts");
-  assert.equal(READINESS_TEXT.results.belowThreshold(5), "Il profilo usa le risposte arrivate finora: aree, team e confronto si vedono da 5 risposte.");
+  assert.equal(READINESS_TEXT.results.belowThreshold(5), "Il profilo usa le risposte arrivate finora: le aree e il confronto si vedono da 5 risposte.");
+  assert.equal(READINESS_TEXT.results.radarLabel, "Punteggio per sezione, da 0 a 5");
   const results = read("src/components/ai-readiness/results-tab.tsx").replace(/\s+/g, " ");
   assert.ok(results.includes("{!p.thresholdMet ? <p className=\"mt-2 text-center text-xs text-muted-foreground\">{R.belowThreshold(p.threshold)}</p> : null}"));
   assert.doesNotMatch(results, /Il radar si popola/);
