@@ -2,7 +2,17 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "..";
 import { ensureDbSchema } from "../ensure-schema";
-import { areaNormSql, areasActive, areasConfigOf, areasConfigValue, openStartArea, type AreaPerson, type ReadinessArea, type ReadinessAreasConfig } from "@/lib/ai-readiness/areas";
+import {
+  areaSpellings,
+  areasActive,
+  areasConfigOf,
+  areasConfigValue,
+  openStartArea,
+  type AreaPerson,
+  type AreaPlan,
+  type ReadinessArea,
+  type ReadinessAreasConfig,
+} from "@/lib/ai-readiness/areas";
 import { openStartMenu, type OpenStartMenu } from "@/lib/public/survey";
 
 /**
@@ -48,18 +58,21 @@ export async function readAreas(assessmentId: string): Promise<AreasSnapshot | n
 }
 
 /**
- * Scrive l'elenco nuovo, solo se quello salvato è ancora `before.raw`; con `move`, nella stessa istruzione, porta le
- * persone con l'area `fromKey` (normalizzata) a `toName`. `ok: false`: l'elenco è cambiato nel frattempo, niente scritto.
+ * Scrive l'elenco nuovo, solo se quello salvato è ancora `before.raw`; con `move`, nella stessa istruzione, porta a
+ * `toName` le persone con una delle grafie `spellings` (quelle che il confronto dell'app ha trovato: `areaSpellings`).
+ * Il database confronta solo testi uguali, mai maiuscole e minuscole a modo suo. `ok: false`: l'elenco è cambiato nel
+ * frattempo, niente scritto.
  */
 export async function writeAreas(i: {
   assessmentId: string;
   before: AreasSnapshot;
   after: ReadinessAreasConfig;
-  move?: { fromKey: string; toName: string } | null;
+  move?: { spellings: readonly string[]; toName: string } | null;
 }): Promise<{ ok: true; moved: number } | { ok: false }> {
   const before = JSON.stringify(i.before.raw ?? null);
   const after = JSON.stringify(areasConfigValue(i.after));
   const move = i.move ?? null;
+  const spellings = JSON.stringify(move ? [...move.spellings] : []);
   const { rows } = await db.execute(sql`WITH cfg AS (
   UPDATE ai_readiness_assessments
   SET scoring_config = jsonb_set(coalesce(scoring_config, '{}'::jsonb), '{areas}', ${after}::jsonb, true), updated_at = (now() AT TIME ZONE 'UTC')
@@ -68,14 +81,23 @@ export async function writeAreas(i: {
 ), moved AS (
   UPDATE ai_readiness_respondents r SET organization_unit = ${move?.toName ?? null}, updated_at = (now() AT TIME ZONE 'UTC')
   FROM cfg
-  WHERE r.assessment_id = cfg.id AND ${move !== null} AND r.invite_status <> ${ERASED}
-    AND ${sql.raw(areaNormSql("r.organization_unit"))} = ${move?.fromKey ?? ""}
+  WHERE r.assessment_id = cfg.id AND r.invite_status <> ${ERASED}
+    AND r.organization_unit IN (SELECT jsonb_array_elements_text(${spellings}::jsonb))
   RETURNING r.id
 )
 SELECT (SELECT count(*) FROM cfg)::int AS updated, (SELECT count(*) FROM moved)::int AS moved`);
   const row = rows[0] as Record<string, unknown> | undefined;
   if (Number(row?.updated ?? 0) !== 1) return { ok: false };
   return { ok: true, moved: Number(row?.moved ?? 0) };
+}
+
+/**
+ * Scrive un cambio deciso dalle regole (`plan…` di `areas.ts`): l'elenco e, se il cambio sposta persone, quelle con le
+ * grafie che la lettura mette nell'area di partenza, lette adesso. Lo usano le azioni e i test.
+ */
+export async function applyAreaPlan(i: { assessmentId: string; before: AreasSnapshot; plan: Extract<AreaPlan, { ok: true }> }): Promise<{ ok: true; moved: number } | { ok: false }> {
+  const move = i.plan.move ? { spellings: areaSpellings(await listAreaPeople(i.assessmentId), i.plan.move.fromKey), toName: i.plan.move.toName } : null;
+  return writeAreas({ assessmentId: i.assessmentId, before: i.before, after: i.plan.after, move });
 }
 
 /** RF-5: l'area di una persona (un invito già creato, anche dopo la risposta). null: nessuna area. */

@@ -8,6 +8,7 @@ import {
   AREA_UNMATCHED,
   areaByChoice,
   areaChoice,
+  areaSpellings,
   areaThresholdWarning,
   areasActive,
   areasConfigOf,
@@ -57,6 +58,20 @@ test("names: trimmed, inner spaces collapsed, compared without case (CA-11)", ()
   assert.equal(AREA_ERRORS.duplicate("Sales"), "«Sales» c'è già (maiuscole e minuscole non contano).");
   assert.deepEqual(checkNewAreaNames([], ["Tecnica", "TECNICA"]), { ok: false, error: AREA_ERRORS.duplicate("TECNICA") }, "doppioni anche fra le righe incollate");
   assert.deepEqual(checkNewAreaNames([], ["  Deal   Flow "]), { ok: true, names: ["Deal Flow"] });
+});
+
+test("accented capitals: the app compares, the database moves the exact spellings the app matched", () => {
+  assert.equal(normalizeAreaName("  QUALITÀ "), "qualità");
+  const people = [
+    { unit: "QUALITÀ", submitted: true, invited: false },
+    { unit: "qualità", submitted: false, invited: true },
+    { unit: "Qualità  ", submitted: true, invited: false },
+    { unit: "QUALITÀ", submitted: true, invited: false },
+    { unit: "Qualità totale", submitted: true, invited: false },
+    { unit: null, submitted: true, invited: false },
+  ];
+  assert.deepEqual(areaSpellings(people, "qualità"), ["QUALITÀ", "qualità", "Qualità  "]);
+  assert.deepEqual(areaSpellings(people, "nessuna"), []);
 });
 
 test("the list: at least one area (CA-2), at most 60 characters, at most 30 areas", () => {

@@ -19,7 +19,7 @@ import {
   summarizeAreas,
   type AreaPlan,
 } from "@/lib/ai-readiness/areas";
-import { listAreaPeople, listAreaSources, readAreas, setRespondentArea, writeAreas, type AreasSnapshot } from "@/lib/db/queries/ai-readiness-areas";
+import { applyAreaPlan, listAreaPeople, listAreaSources, readAreas, setRespondentArea, type AreasSnapshot } from "@/lib/db/queries/ai-readiness-areas";
 import { createAiReadinessAuditEvent, recomputeAiReadinessScores } from "@/lib/db/queries/ai-readiness";
 import { logSafeError } from "@/lib/log/safe-error";
 import type { AiReadinessActionState } from "./ai-readiness";
@@ -28,7 +28,7 @@ import type { AiReadinessActionState } from "./ai-readiness";
  * Le azioni delle aree aziendali predefinite (docs/ai-readiness/AREE-PREDEFINITE.md, Parte A), dal blocco «Aree
  * aziendali» di Impostazioni e dalla riga di una persona in «Raccolta». Solo chi gestisce il workspace, come le altre
  * azioni della raccolta. Le regole stanno in `src/lib/ai-readiness/areas.ts` (`plan…`); qui si controlla chi agisce, si
- * scrive (`writeAreas`: l'elenco e le persone da spostare in un'istruzione sola), si registra senza dati personali e si
+ * scrive (`applyAreaPlan`: l'elenco e le persone da spostare, con le grafie che la lettura trova, in un'istruzione sola), si registra senza dati personali e si
  * ricalcolano i punteggi salvati. I risultati per area si leggono a ogni richiesta: si aggiornano da soli (RF-7, CA-9).
  */
 
@@ -64,7 +64,7 @@ async function recompute(assessmentId: string) {
 /** Scrive un cambio deciso da `plan…`: l'elenco e, nella stessa istruzione, le persone da spostare. */
 async function apply(workspaceId: string, assessmentId: string, m: Extract<Managed, { ok: true }>, plan: AreaPlan): Promise<State> {
   if (!plan.ok) return fail(plan.error, plan.field ? { [plan.field]: plan.error } : {});
-  const written = await writeAreas({ assessmentId, before: m.snapshot, after: plan.after, move: plan.move });
+  const written = await applyAreaPlan({ assessmentId, before: m.snapshot, plan });
   if (!written.ok) return fail(AREA_ERRORS.changed);
   await recompute(assessmentId);
   await createAiReadinessAuditEvent({

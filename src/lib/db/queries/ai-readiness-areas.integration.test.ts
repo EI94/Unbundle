@@ -87,7 +87,7 @@ async function apply(decide: (config: import("../../ai-readiness/areas.ts").Read
   const plan = decide(snapshot.config);
   assert.ok(plan.ok, JSON.stringify(plan));
   if (!plan.ok) throw new Error("piano rifiutato");
-  const written = await db.writeAreas({ assessmentId: A, before: snapshot, after: plan.after, move: plan.move });
+  const written = await db.applyAreaPlan({ assessmentId: A, before: snapshot, plan });
   assert.ok(written.ok, "scritto");
   return written;
 }
@@ -299,4 +299,31 @@ test("copying (D4): only from another assessment of the same workspace; missing 
   const names = (await config()).list.map((a) => a.name);
   assert.equal(names.at(-1), "Legale", "solo quella che mancava, in fondo");
   assert.deepEqual([...names].sort(), ["Acquisti", "Deal Flow", "Legale", "Operations & Administration", "Qualità", "Tecnica"], "«deal flow» e «Acquisti» c'erano già");
+});
+
+test("accented capitals move with their area: the database moves the spellings the app matched, never its own lower() (C collation)", opts, async () => {
+  // Nel cluster dei test la collazione è C: lower('QUALITÀ') = 'qualitÀ'. Il confronto si fa in JavaScript.
+  const qualita = (await config()).list.find((a) => a.name === "Qualità")!;
+  const typed = [await person("QUALITÀ"), await person("qualità"), await person("QUALITÀ  ", { submitted: false })];
+  assert.deepEqual((await summary()).areas.find((a) => a.id === qualita.id)?.people, 3, "la lettura le mette insieme");
+  let written = await apply((c) => rules.planRename(c, qualita.id, "Controllo qualità"));
+  assert.equal(written.ok && written.moved, 3, "rinomina: tutte e tre");
+  const units = async (ids: string[]) =>
+    (await q(`SELECT organization_unit FROM ai_readiness_respondents WHERE id = ANY($1::uuid[]) ORDER BY organization_unit`, [ids])).map((r) => r.organization_unit);
+  assert.deepEqual(await units(typed), ["Controllo qualità", "Controllo qualità", "Controllo qualità"]);
+  // Eliminare verso un'area: «CONTROLLO QUALITÀ» scritto a mano va con le altre.
+  typed.push(await person("CONTROLLO QUALITÀ"));
+  const s = await summary();
+  const acquisti = (await config()).list.find((a) => a.name === "Acquisti")!;
+  written = await apply((c) => rules.planDelete(c, s, qualita.id, acquisti.id));
+  assert.equal(written.ok && written.moved, 4, "eliminata verso «Acquisti»: tutte e quattro");
+  assert.deepEqual(await units(typed), ["Acquisti", "Acquisti", "Acquisti", "Acquisti"]);
+  // Abbinare un'area libera: «ÈLITE» ed «èlite» sono un gruppo solo, e passano insieme.
+  const free = [await person("ÈLITE"), await person("èlite")];
+  const groups = await summary();
+  assert.deepEqual(groups.unmatched.find((g) => g.key === "èlite")?.people, 2);
+  written = await apply((c) => rules.planResolve(c, groups, "èlite", rules.areaChoice(acquisti.id)));
+  assert.equal(written.ok && written.moved, 2, "abbinata: tutte e due");
+  assert.deepEqual(await units(free), ["Acquisti", "Acquisti"]);
+  assert.equal((await summary()).unmatched.find((g) => g.key === "èlite"), undefined);
 });

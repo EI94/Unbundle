@@ -40,7 +40,11 @@ export const EMPTY_AREAS: ReadinessAreasConfig = Object.freeze({ enabled: false,
 
 const ID = /^[a-z0-9]{6,32}$/;
 
-/** «  Sales   Team » → «sales team»: lo stesso confronto qui e nel database (`areaNormSql`). */
+/**
+ * «  Sales   Team » → «sales team». Il confronto si fa solo qui, in JavaScript: il database sposta le grafie esatte che
+ * questo confronto trova (`areaSpellings`), perché il suo `lower()` dipende dalla collazione (in C, «QUALITÀ» resta
+ * «qualitÀ»).
+ */
 export function normalizeAreaName(name: string | null | undefined): string {
   return typeof name === "string" ? name.replace(/\s+/g, " ").trim().toLowerCase() : "";
 }
@@ -48,12 +52,6 @@ export function normalizeAreaName(name: string | null | undefined): string {
 /** Il nome come si scrive: senza spazi in più. */
 export function cleanAreaName(name: string): string {
   return name.replace(/\s+/g, " ").trim();
-}
-
-/** La stessa normalizzazione in SQL, su una colonna (un'espressione nota, scritta qui). */
-export function areaNormSql(column: string): string {
-  if (!/^[a-z_][a-z0-9_.]{0,62}$/.test(column)) throw new Error("Colonna non valida");
-  return `lower(btrim(regexp_replace(coalesce(${column}, ''), '\\s+', ' ', 'g')))`;
 }
 
 /** La configurazione salvata, letta con prudenza: un valore strano vale «spento». */
@@ -229,6 +227,14 @@ export function areaThresholdWarning(i: { expected: number | null; areas: number
   return `Con ${i.expected.toLocaleString("it-IT")} risposte attese e ${i.areas.toLocaleString("it-IT")} ${i.areas === 1 ? "area" : "aree"}, è probabile che alcune aree restino sotto soglia.`;
 }
 
+/**
+ * Le grafie salvate che la lettura mette in un'area (`key`, normalizzata): «Qualità», «QUALITÀ», «qualità ». Rinominare,
+ * abbinare o eliminare verso un'area sposta proprio queste persone, con lo stesso confronto con cui le si conta.
+ */
+export function areaSpellings(people: readonly AreaPerson[], key: string): string[] {
+  return [...new Set(people.map((person) => person.unit).filter((unit): unit is string => typeof unit === "string" && normalizeAreaName(unit) === key))];
+}
+
 /** Una persona della rilevazione, per i conteggi: il suo campo area, se ha inviato le risposte, se è un invito personale. */
 export interface AreaPerson {
   unit: string | null;
@@ -302,7 +308,7 @@ export function areaLabel(placement: AreaPlacement): string {
   return `Da abbinare: ${placement.label}`;
 }
 
-// ── I cambi dell'elenco (le azioni li scrivono così come sono: `writeAreas`) ─────────────────────────────────────────
+// ── I cambi dell'elenco (le azioni li scrivono così come sono: `applyAreaPlan`) ──────────────────────────────────────
 
 /**
  * Un cambio pronto da scrivere: l'elenco nuovo e, se serve, le persone da spostare nella stessa istruzione (da un'area,
