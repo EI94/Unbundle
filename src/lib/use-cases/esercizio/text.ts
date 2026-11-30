@@ -296,10 +296,11 @@ export const AGENT_KEY_TEXT = Object.freeze({
   validity: (until: string) => `Vale fino al ${until}, solo per questo caso.`,
   done: "Fatto",
   rotateTitle: (code: string) => `Ruotare la chiave dell'agente di ${code}?`,
-  rotateBody: "Nasce una chiave nuova, da mettere nel progetto dell'agente al posto della vecchia. La vecchia vale fino al primo invio con la nuova, al massimo 7 giorni.",
+  rotateBody:
+    "Nasce una chiave nuova, da mettere nel progetto dell'agente al posto della vecchia. La vecchia vale fino al primo invio con la nuova, al massimo 7 giorni: poi, senza la nuova, l'agente del modello 1.9 si ferma e uno di prima non manda più le esecuzioni.",
   rotateButton: "Ruota",
   revokeTitle: (code: string) => `Revocare la chiave dell'agente di ${code}?`,
-  revokeBody: "Da subito l'agente non manda più le esecuzioni e non legge lo stato: dopo 10 minuti lavora al gradino di riserva.",
+  revokeBody: "La chiave smette di valere subito: l'agente del modello 1.9 si ferma finché non ne ha una nuova; uno di prima continua a lavorare, ma le esecuzioni non arrivano più qui.",
   revokeButton: "Revoca",
   moreActions: "Chiave dell'agente: altre azioni",
   failed: "Non è stato possibile: riprova tra poco.",
