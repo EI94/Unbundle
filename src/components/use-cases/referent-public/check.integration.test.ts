@@ -81,12 +81,17 @@ const MODEL = {
   ],
 };
 
+/** Il codice di ogni scheda di prova: un contatore nel workspace del file, che è nuovo a ogni esecuzione.
+ * Prima era a caso fra 8.000 e, con molte schede, ogni tanto due codici uguali violavano l'indice unico
+ * (workspace, codice). */
+let cardSeq = 0;
+
 async function newCard(model: unknown): Promise<{ id: string; needs: string[] }> {
   const id = randomUUID();
   await q(
     `INSERT INTO use_cases (id, workspace_id, title, description, status, portfolio_review_status, portfolio_kind, code, source, value_model)
      VALUES ($1::uuid, $2::uuid, 'Fatture fornitori', 'Le fatture arrivano via PEC. Si risparmiano 4.000 € l''anno. Il controllo è a mano.', 'accepted', 'scored', 'use_case_ai', $3, 'web_proposed', $4::jsonb)`,
-    [id, ids.ws, `RK-${String(1000 + Math.floor(Math.random() * 8000))}`, model === null ? null : JSON.stringify(model)],
+    [id, ids.ws, `RK-${1000 + cardSeq++}`, model === null ? null : JSON.stringify(model)],
   );
   ok(await referents.prepareReferentQuestions(as(), id), "prepara");
   const rows = await q(`SELECT n.id::text AS id FROM use_case_needs n JOIN use_case_need_links l ON l.need_id = n.id WHERE l.use_case_id = $1::uuid ORDER BY n.sort_order, n.id`, [id]);

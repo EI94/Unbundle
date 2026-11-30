@@ -73,12 +73,17 @@ const MODEL = {
   components: [{ kind: "ore", key: "tempo-1", lever: "tempo", label: "Controllo delle fatture", confidence: "ipotesi", volumeYear: 3000, unit: "pratiche", minutesPerUnit: 12, automatablePct: 50, basis: "Dal team" }],
 };
 
+/** Il codice di ogni scheda di prova: un contatore nel workspace del file, che è nuovo a ogni esecuzione.
+ * Prima era a caso fra 8.000 e, con molte schede, ogni tanto due codici uguali violavano l'indice unico
+ * (workspace, codice). */
+let cardSeq = 0;
+
 async function newCard(model: unknown): Promise<string> {
   const id = randomUUID();
   await q(
     `INSERT INTO use_cases (id, workspace_id, title, description, status, portfolio_review_status, portfolio_kind, code, source, value_model, target_quarter)
      VALUES ($1::uuid, $2::uuid, 'Fatture fornitori', 'Le fatture arrivano via PEC.', 'accepted', 'scored', 'use_case_ai', $3, 'web_proposed', $4::jsonb, '2027-Q1')`,
-    [id, ids.ws, `RV-${String(1000 + Math.floor(Math.random() * 8000))}`, model === null ? null : JSON.stringify(model)],
+    [id, ids.ws, `RV-${1000 + cardSeq++}`, model === null ? null : JSON.stringify(model)],
   );
   return id;
 }
