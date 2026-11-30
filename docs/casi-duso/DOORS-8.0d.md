@@ -398,7 +398,7 @@ Tutti i nuovi confronti con `'esterno_caso'` sono `::text` (prova di guardia).
 | `src/lib/actions/learning.ts :: submitLearningDecisions` | chiusa: porta della Formazione per elenco |
 | `src/lib/actions/notifications.ts :: markAllBellReadAction` | APERTA a esterno_caso (allowCaseOnly): solo cose sue |
 | `src/lib/actions/notifications.ts :: setBellEmailAlertsAction` | chiusa: porta senza opzione |
-| `src/lib/actions/onet.ts :: runOnetMatchingAction` | chiusa: porta senza opzione |
+| `src/lib/actions/onet.ts :: runOnetMatchingAction` | rimossa (ondata 8, 29/11/2026: nessun componente la importava) |
 | `src/lib/actions/portfolio.ts :: updateAiTransformationTeamNameAction` | chiusa: porta senza opzione |
 | `src/lib/actions/portfolio.ts :: updateWhatsappWebhookAction` | chiusa: porta senza opzione |
 | `src/lib/actions/portfolio.ts :: updateScoringModelAction` | chiusa: porta senza opzione |
@@ -459,8 +459,8 @@ Tutti i nuovi confronti con `'esterno_caso'` sono `::text` (prova di guardia).
 | `src/lib/actions/uc-integrations.ts :: proposedCaseAccessLabelAction` | chiusa: porta senza opzione |
 | `src/lib/actions/uc-integrations.ts :: createCaseReadTokenAction` | chiusa: porta senza opzione |
 | `src/lib/actions/uc-integrations.ts :: revokeCaseReadTokenAction` | chiusa: porta senza opzione |
-| `src/lib/actions/uc-notifications.ts :: markUcNotificationReadAction` | chiusa: porta senza opzione |
-| `src/lib/actions/uc-notifications.ts :: markAllUcNotificationsReadAction` | chiusa: porta senza opzione |
+| `src/lib/actions/uc-notifications.ts :: markUcNotificationReadAction` | rimossa (ondata 8, 29/11/2026: la campanella usa `markAllBellReadAction`) |
+| `src/lib/actions/uc-notifications.ts :: markAllUcNotificationsReadAction` | rimossa (ondata 8, 29/11/2026: la campanella usa `markAllBellReadAction`) |
 | `src/lib/actions/uc-people.ts :: createContactAction` | chiusa: porta senza opzione |
 | `src/lib/actions/uc-people.ts :: updateContactAction` | chiusa: porta senza opzione |
 | `src/lib/actions/uc-people.ts :: anonymizeContactAction` | chiusa: porta senza opzione |

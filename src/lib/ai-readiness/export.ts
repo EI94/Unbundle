@@ -265,10 +265,6 @@ export function buildAiReadinessExcelBuffer(payload: AiReadinessExportPayload) {
   return writeXlsx(workbook);
 }
 
-function escapePdfText(text: string) {
-  return text.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
-}
-
 function splitPdfLines(text: string, max = 88) {
   const words = text.replace(/\s+/g, " ").trim().split(" ");
   const lines: string[] = [];

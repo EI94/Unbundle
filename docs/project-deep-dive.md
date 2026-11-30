@@ -492,7 +492,7 @@ L'analisi competitiva viene generata on demand e mostrata in locale nel componen
 
 ## 11.7 `src/components/agent/`
 
-- `src/components/agent/chat-interface.tsx` - componente chat riusato per discovery e activity mapping; gestisce streaming, timer, suggerimenti, visualizzazione tool AI e nudge all'utente.
+- `src/components/agent/chat-interface.tsx` - (rimosso nell'ondata 8, 29/11/2026: nessuno lo importava) componente chat riusato per discovery e activity mapping; gestisce streaming, timer, suggerimenti, visualizzazione tool AI e nudge all'utente.
 
 ## 11.8 `src/components/auth/`
 
@@ -516,7 +516,7 @@ L'analisi competitiva viene generata on demand e mostrata in locale nel componen
 - `src/components/dashboard/generate-use-cases-button.tsx` - genera use case AI dalle attivita classificate.
 - `src/components/dashboard/generate-value-map-button.tsx` - genera posizionamento Wardley map.
 - `src/components/dashboard/goal-form.tsx` - modal per creare goal/objective/KR.
-- `src/components/dashboard/leadership-sidebar.tsx` - sidebar polling durante discovery con thesis/unita/goal.
+- `src/components/dashboard/leadership-sidebar.tsx` - (rimosso nell'ondata 8, 29/11/2026: nessuno lo importava) sidebar polling durante discovery con thesis/unita/goal.
 - `src/components/dashboard/signals-feed.tsx` - feed dei weekly signals / portfolio signals.
 - `src/components/dashboard/simulation-viewer.tsx` - UI client per scenari di org redesign.
 - `src/components/dashboard/slack-install-button.tsx` - bottone installazione Slack.
@@ -579,7 +579,7 @@ Questi file sono primitive UI generiche, quasi tutte in stile shadcn/base-nova. 
 - `src/lib/actions/blueprints.ts` - genera e persiste blueprint agentici.
 - `src/lib/actions/classify.ts` - classifica attivita del workspace.
 - `src/lib/actions/intelligence.ts` - gestione signals e analisi competitiva.
-- `src/lib/actions/onet.ts` - matching O*NET e AI exposure.
+- `src/lib/actions/onet.ts` - (rimosso nell'ondata 8, 29/11/2026: nessuno lo importava) matching O*NET e AI exposure.
 - `src/lib/actions/portfolio.ts` - cuore del portfolio: submit, review, scoring model, notifiche.
 - `src/lib/actions/pre-generate-activities.ts` - estrazione attivita da documenti e conferma.
 - `src/lib/actions/reports.ts` - genera report.
@@ -604,7 +604,7 @@ Questi file sono primitive UI generiche, quasi tutte in stile shadcn/base-nova. 
 
 - `src/lib/ai/prompts/activity-mapping.ts` - prompt di intervista per activity mapping.
 - `src/lib/ai/prompts/discovery.ts` - prompt discovery leadership.
-- `src/lib/ai/prompts/leadership-setup.ts` - prompt alternativo/legacy per leadership setup.
+- `src/lib/ai/prompts/leadership-setup.ts` - (rimosso nell'ondata 8, 29/11/2026: nessuno lo importava) prompt alternativo/legacy per leadership setup.
 
 ### Tools AI
 
@@ -627,7 +627,7 @@ Questi file sono primitive UI generiche, quasi tutte in stile shadcn/base-nova. 
 - `src/lib/db/index.ts` - bootstrap connessione Neon/Drizzle.
 - `src/lib/db/ensure-schema.ts` - self-healing schema runtime.
 - `src/lib/db/schema.ts` - schema applicativo principale.
-- `src/lib/db/schema-onet.ts` - tabelle di riferimento O*NET/benchmark, oggi non realmente sfruttate nel runtime.
+- `src/lib/db/schema-onet.ts` - (rimosso nell'ondata 8, 29/11/2026: nessuno lo importava) tabelle di riferimento O*NET/benchmark, oggi non realmente sfruttate nel runtime.
 - `src/lib/db/use-case-scoring.ts` - calcolo metriche aggregate e categoria use case.
 
 ### Query layer
