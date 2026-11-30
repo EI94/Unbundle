@@ -249,15 +249,22 @@ push su `main`.
 - un JWT `RS256` firmato con una chiave di GitHub: il `kid` nell'insieme di
   `https://token.actions.githubusercontent.com/.well-known/jwks`, letto con un tempo massimo di 3 secondi e tenuto in memoria
   un'ora; un `kid` nuovo (GitHub ruota le chiavi) lo fa rileggere, al più una volta al minuto; se GitHub non risponde valgono
-  le chiavi già lette;
+  le chiavi già lette, ma al più un giorno dall'ultima lettura riuscita (poi come senza chiavi: 503);
 - `iss` = `https://token.actions.githubusercontent.com`, `aud` = (o contiene) `unbundle`, non scaduto e non di domani (un
   minuto di margine sull'orologio);
-- `repository` = il repository della chiave della CI (senza badare alle maiuscole), `ref` = `refs/heads/main`,
-  `event_name` = `push`, `sha` = il `commit` del corpo.
+- `repository` = il repository della chiave della CI (senza badare alle maiuscole), con il suo `repository_id` (senza: non è
+  un token di GitHub); `ref` = `refs/heads/main`, `event_name` = `push`, `sha` = il `commit` del corpo;
+- **la chiave legata al repository**: il nome non basta (un repository cancellato, o passato ad altri, e ricreato con lo
+  stesso nome ha un altro `repository_id`). Il primo token verificato con una chiave della CI la lega al suo
+  `repository_id`; dopo, un token con un altro id non vale: per le impostazioni 403 `altro_repository` («Questa chiave della CI
+  è legata a un altro repository GitHub con lo stesso nome: se il repository è stato ricreato, crea una chiave nuova.»), per
+  le evals «non verificate». Il legame sta nel segno «da main» (sotto), con la chiave che l'ha scritto: la chiave della CI e i
+  repository della famiglia non hanno un campo JSON, e il segno è il solo posto senza migrazione. Una chiave nuova, anche
+  dopo una rotazione, parte libera.
 
-Unbundle non conserva `repository_id` né il ramo predefinito dei repository: confronta il nome, e accetta solo `main` (un
-repository con il ramo predefinito `master` non passa). Il motivo di un rifiuto va nel log come codice (`ramo`, `evento`,
-`commit`, `firma`…); mai il token.
+Unbundle non conosce il ramo predefinito dei repository: accetta solo `main` (un repository con il ramo predefinito `master`
+non passa). Il motivo di un rifiuto va nel log come codice (`ramo`, `evento`, `commit`, `repository_id`, `firma`…); mai il
+token.
 
 **Dove vale:**
 
@@ -271,15 +278,30 @@ Le evals non verificate valgono per «Qualità», che lo dice («dalla CI, non v
 
 **Il segno «da main»** sta in un campo JSON che c'era già, sotto la chiave riservata `_da_main` (nessuna migrazione): in
 `use_case_agent_settings.step_thresholds` per le impostazioni, in `use_case_eval_runs.models` per evals e banco. Dice il
-commit, il repository, `repository_id`, il ramo, l'esecuzione e il tentativo di GitHub, e quando è stato verificato; mai chi ha
-unito (`actor` non si legge). Nessun corpo lo può scrivere: le chiavi delle soglie sono gradini e quelle dei modelli ruoli che
+commit, il repository, `repository_id`, il ramo, l'esecuzione e il tentativo di GitHub, la chiave della CI (`keyId`) e quando
+è stato verificato; mai chi ha unito (`actor` non si legge). Nessun corpo lo può scrivere: le chiavi delle soglie sono gradini e quelle dei modelli ruoli che
 cominciano con una lettera (`_da_main` è 400), e chi legge i modelli tiene solo i valori di testo.
 
-**Che cosa serve al repository del cliente.** Il token prova «un push su `main`», non «una modifica rivista». Su `main` ci
-vuole la protezione del ramo (o un ruleset) con la pull request obbligatoria e almeno una revisione approvata, senza push
-diretti e senza eccezioni per gli amministratori. **Senza, chiunque abbia il push su `main` può ancora mandare le impostazioni
-e le prove del G2**: basta un commit su main con un `agent.yaml` (o un workflow) cambiato. Con la protezione anche il workflow
-stesso passa dalla revisione.
+**Che cosa serve al repository del cliente.** Il token prova «un push su `main`», non «una modifica rivista». **Senza la
+protezione di `main`, chiunque abbia il push su `main` può ancora mandare le impostazioni e le prove del G2**: basta un commit
+su main con un `agent.yaml` (o un workflow) cambiato. Su `main` ci vuole la protezione del ramo (o un ruleset) con:
+
+- la pull request obbligatoria, con almeno una revisione approvata, e niente push diretti;
+- «Dismiss stale pull request approvals when new commits are pushed» oppure «Require approval of the most recent reviewable
+  push»: un'approvazione non vale per i commit aggiunti dopo;
+- nessuna eccezione: nessuno nell'elenco di chi può aggirare le regole (il «bypass list» del ruleset vuoto; nella protezione
+  classica «Do not allow bypassing the above settings»), amministratori compresi;
+- in Settings › Actions › General, «Allow GitHub Actions to create and approve pull requests» spento: un workflow non apre e
+  non approva da sé la propria pull request.
+
+Consigliato: `CODEOWNERS` per `.github/workflows/` e per gli `agent.yaml`, con «Require review from Code Owners», così il
+workflow che chiede il token e le impostazioni dei casi li rivede chi ne risponde. Con la protezione anche il workflow stesso
+passa dalla revisione.
+
+**Più avanti**, quando tutti i repository saranno alla 1.9: chiedere il segno anche per la versione del modello che la CI
+dice del repository. Oggi la aggiornano anche le evals non verificate (`repoVersionFromCiSql` in
+`src/lib/db/queries/use-case-evals.ts`), e la riga della famiglia la tiene per buona (`CI_VERSION_FROM_MAIN_SQL` in
+`src/lib/db/queries/use-case-factory-line.ts`): basterà la condizione del segno in tutte e due.
 
 ## 5. Che cosa calcola Unbundle
 
