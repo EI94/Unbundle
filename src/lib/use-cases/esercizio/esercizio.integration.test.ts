@@ -329,6 +329,31 @@ test("le rotte dell'agente: il corpo del modello 1.6.0, `id` una volta, un altro
   // Un altro caso, o la chiave di un altro workspace: come un caso che non c'è.
   assert.deepEqual([(await send(key, todayBody(CODE.uc2))).status, codeOf(await send(key, todayBody(CODE.ucB)))], [404, "non_trovato"]);
   assert.equal((await send(keyB, todayBody(CODE.uc1))).status, 404);
+  // (Revisione del modello 1.9.0) L'area spenta o esclusa per il workspace della chiave non è «un caso che non c'è»: 503
+  // `area_spenta` con Retry-After (il modello lo legge come «Unbundle non risponde», al gradino di riserva; 401 e 404 lo
+  // fermano), a ogni rotta, niente scritto. Riaccesa, tutto torna.
+  const runsBefore = (await q(`SELECT count(*)::int AS n FROM use_case_agent_runs WHERE use_case_id = $1`, [ids.uc1]))[0].n;
+  for (const off of [
+    () => (process.env.USE_CASE_HUB_EXCLUDE = ids.ws),
+    () => (process.env.UC_WORKSPACE_IDS = ids.wsB),
+  ]) {
+    const saved = { exclude: process.env.USE_CASE_HUB_EXCLUDE, uc: process.env.UC_WORKSPACE_IDS };
+    off();
+    try {
+      const run = await send(key, todayBody());
+      assert.deepEqual([run.status, codeOf(run), run.headers.get("retry-after")], [503, "area_spenta", "300"], run.text);
+      assert.equal((run.json.errore as Row).messaggio, "Unbundle non è attivo per questo workspace: riprova più tardi.");
+      const state = await call(routes.stato.GET, `agente/stato?caso=${CODE.uc1}`, { key });
+      assert.deepEqual([state.status, codeOf(state), state.headers.get("retry-after")], [503, "area_spenta", "300"]);
+      assert.equal(codeOf(await send(null, todayBody())), "chiave", "senza chiave resta 401: la chiave prima dell'area");
+    } finally {
+      if (saved.exclude === undefined) delete process.env.USE_CASE_HUB_EXCLUDE;
+      else process.env.USE_CASE_HUB_EXCLUDE = saved.exclude;
+      process.env.UC_WORKSPACE_IDS = saved.uc;
+    }
+  }
+  assert.equal((await q(`SELECT count(*)::int AS n FROM use_case_agent_runs WHERE use_case_id = $1`, [ids.uc1]))[0].n, runsBefore, "niente scritto");
+  assert.deepEqual((await send(key, withId)).json, { ricevuta: true, ripetuta: true }, "riaccesa");
   // Un campo fuori elenco: 400, niente scritto.
   const extra = await send(key, todayBody(CODE.uc1, { testo: "la risposta al cliente" }));
   assert.deepEqual([extra.status, codeOf(extra)], [400, "dati_non_validi"]);

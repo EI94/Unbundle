@@ -9,8 +9,10 @@ import "server-only";
  * - **La 0045 pronta**, altrimenti 503 `non_disponibile` (durante il self-heal, o se è fallito).
  * - **La chiave** (`authenticateAgentKey`): né revocata né scaduta, altrimenti 401 `chiave`, senza dire perché.
  * - **I limiti per chiave**: 1.200 letture e 3.600 scritture l'ora (429, con `Retry-After`).
- * - **L'area accesa** per il workspace della chiave: spenta, il caso per l'agente non c'è (404); le tabelle dei dossier che
- *   non rispondono sono 503.
+ * - **L'area accesa** per il workspace della chiave: spenta (o il workspace escluso), 503 `area_spenta` con `Retry-After`,
+ *   che il modello 1.9.0 legge come «Unbundle non risponde» (il gradino di riserva); le tabelle dei dossier che non
+ *   rispondono sono 503 `non_disponibile`. 404 `non_trovato` resta solo per un caso che non è quello della chiave (le rotte,
+ *   con `sameCase`): con 401 `chiave` ferma l'agente.
  *
  * Nei log solo codici, nell'area `agente`: mai la chiave, mai il corpo. Mai una persona nelle risposte.
  */
@@ -27,7 +29,7 @@ import { logSafeError } from "@/lib/log/safe-error";
 import { CLI_DEVICE_CODE_PREFIX, CLI_TOKEN_PREFIX, hashSecret } from "@/lib/use-cases/cli/codes";
 import { readCliBody, revokeCiKeysInUrl } from "@/lib/use-cases/cli/route-kit";
 import { isUseCaseHubWorkspace } from "@/lib/use-cases/rollout";
-import { AGENT_ERRORS, AGENT_ROUTE_LIMITS, type AgentErrorCode } from "./api";
+import { AGENT_AREA_OFF_RETRY_SECONDS, AGENT_ERRORS, AGENT_ROUTE_LIMITS, type AgentErrorCode } from "./api";
 
 /** I prefissi dei segreti di Unbundle che le difese riconoscono in un indirizzo, chiave dell'agente compresa. */
 const TOKEN_PREFIXES = [...DEFAULT_TOKEN_PREFIXES, CLI_TOKEN_PREFIX, CLI_DEVICE_CODE_PREFIX];
@@ -119,7 +121,7 @@ export async function openAgent(request: Request, input: { method: "GET" | "POST
   if (!decision.ok) return { ok: false, response: agentError("troppe_richieste", { "Retry-After": String(decision.retryAfterSeconds) }) };
   const area = await agentArea(principal.workspaceId);
   if (area === "non_disponibile") return { ok: false, response: agentError("non_disponibile", RETRY) };
-  if (area === "spenta") return { ok: false, response: agentError("non_trovato") };
+  if (area === "spenta") return { ok: false, response: agentError("area_spenta", { "Retry-After": String(AGENT_AREA_OFF_RETRY_SECONDS) }) };
   return { ok: true, value: { principal, executor } };
 }
 

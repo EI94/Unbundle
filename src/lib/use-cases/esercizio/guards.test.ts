@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { DEFAULT_TOKEN_PREFIXES, findTokenInUrl } from "../../connector/http-hygiene.ts";
 import { enqueueSql } from "../../db/queries/uc-notifications.ts";
 import { AGENT_KEY_PREFIX, newAgentKey } from "./keys.ts";
+import { AGENT_AREA_OFF_RETRY_SECONDS, AGENT_ERRORS } from "./api.ts";
 
 // Le prove di guardia dell'esercizio (rilascio 8.3a, RILASCIO-8.3-SPEC.md §4.1, §4.2, §7; il contratto in
 // docs/rilascio-8/RILASCIO-8.3a-CONTRATTO.md §2):
@@ -102,6 +103,11 @@ test("le rotte dell'agente: ogni metodo passa dalle difese; `openAgent` nell'ord
   assert.ok(order.every((at) => at > 0), String(order));
   assert.deepEqual([...order].sort((a, b) => a - b), order, "nell'ordine");
   assert.match(open, /request\.headers\.get\("authorization"\)/, "la chiave solo dall'intestazione");
+  // (Revisione del modello 1.9.0) L'area spenta: 503 `area_spenta` con Retry-After («Unbundle non risponde» per il modello),
+  // mai 404: 404 `non_trovato` resta per un caso che non è della chiave, nelle rotte, e con 401 ferma l'agente.
+  assert.match(open, /if \(area === "spenta"\) return \{ ok: false, response: agentError\("area_spenta", \{ "Retry-After": String\(AGENT_AREA_OFF_RETRY_SECONDS\) \}\) \};/);
+  assert.ok(!open.includes('agentError("non_trovato")'), "openAgent non risponde mai 404");
+  assert.deepEqual([AGENT_ERRORS.area_spenta.status, AGENT_ERRORS.non_trovato.status, AGENT_ERRORS.chiave.status, AGENT_AREA_OFF_RETRY_SECONDS], [503, 404, 401, 300]);
 
   const routes = readdirSync(join(root, "src/app/api/agente")).sort();
   assert.deepEqual(routes, ["battito", "esecuzioni", "esiti", "giudizi", "mcp", "stato"]);
