@@ -45,6 +45,7 @@ import { EXERCISE_REFUSALS, type ExerciseRefusal } from "../../use-cases/eserciz
 import { exerciseView, type ExerciseFacts, type ExerciseView } from "../../use-cases/esercizio/view.ts";
 import { ALERT_KINDS, EVENT_KINDS, EXERCISE_LIMITS, FIRST_STEP, PROFILES, SIDES, WEEKS_LOOKED, isStep, type AlertKind, type EventKind, type Profile, type Side, type Step } from "../../use-cases/esercizio/vocab.ts";
 import { TRACE_REF_RE } from "../use-case-hub-esercizio-ddl.ts";
+import { FROM_MAIN_KEY, fromMainSql, type FromMainStamp } from "../../use-cases/ci/from-main.ts";
 import { loadBuilderScope, NO_EXTERNAL_BUILDERS, type BuilderScope } from "./use-case-builders.ts";
 import { EXERCISE_AUDIENCE, exerciseEmailSql, exerciseNoticeSql, type ExerciseTarget } from "./use-case-esercizio-notify.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
@@ -158,7 +159,7 @@ export async function loadExerciseFacts(executor: UcExecutor, target: ExerciseTa
 FROM use_cases u
 LEFT JOIN uc_cases c ON c.portfolio_use_case_id = u.id AND c.workspace_id = u.workspace_id
 LEFT JOIN use_case_agent_state s ON s.use_case_id = u.id AND s.workspace_id = u.workspace_id
-LEFT JOIN use_case_agent_settings st ON st.use_case_id = u.id AND st.workspace_id = u.workspace_id
+LEFT JOIN use_case_agent_settings st ON st.use_case_id = u.id AND st.workspace_id = u.workspace_id AND ${raw(fromMainSql("st.step_thresholds"))}
 WHERE u.id = ${uc} AND u.workspace_id = ${ws}`),
     toStatement(ucSql`SELECT ${RUN_COUNTS},
   (SELECT count(*)::int FROM use_case_judgments j WHERE j.workspace_id = ${ws} AND j.use_case_id = ${uc} AND j.created_at > ${at} - interval '7 days') AS judged,
@@ -763,11 +764,17 @@ WHERE s.workspace_id = ${ws} AND s.use_case_id = ANY(${cast([...useCaseIds], "uu
 
 // ─── Le impostazioni di agent.yaml ───────────────────────────────────
 
-/** Scrive le impostazioni di `agent.yaml` di main (dalla CI o da una persona): l'ultimo invio vale. */
-export async function saveAgentSettings(executor: UcExecutor, target: ExerciseTarget, s: AgentSettings, source: "ci" | "cli"): Promise<Result<{ salvate: true }>> {
+/**
+ * Scrive le impostazioni di `agent.yaml` di main, dalla CI con il token OIDC verificato: con il segno «da main»
+ * (`stamp`, sotto `_da_main` di `step_thresholds`). Chi legge le impostazioni legge solo le righe con il segno: quelle di
+ * prima di questo rilascio restano nella tabella e non valgono (le soglie del catalogo, finché main non le rimanda).
+ * L'ultimo invio vale.
+ */
+export async function saveAgentSettings(executor: UcExecutor, target: ExerciseTarget, s: AgentSettings, stamp: FromMainStamp): Promise<Result<{ salvate: true }>> {
   if (!(await esercizioStoreReady(executor))) return refuse("non_disponibile");
   const judges = s.judges.map((j) => ({ key: j.key, question: j.question, threshold: j.threshold, critical: j.critical, wholeOutput: j.wholeOutput }));
-  const thresholds = Object.fromEntries(Object.entries(s.stepThresholds).map(([k, t]) => [k, { ...t }]));
+  const thresholds = { ...Object.fromEntries(Object.entries(s.stepThresholds).map(([k, t]) => [k, { ...t }])), [FROM_MAIN_KEY]: stamp };
+  const source = "ci";
   await executor.batch([
     toStatement(ucSql`INSERT INTO use_case_agent_settings (use_case_id, workspace_id, commit_sha, template_version, source, recipe, profile, fallback_step, target_step, limits,
   step_thresholds, alert_thresholds, judges, benefits, trace_base, updated_at)

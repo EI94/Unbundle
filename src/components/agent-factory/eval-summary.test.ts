@@ -82,7 +82,7 @@ test("who builds: the date and «dalla CI» with the link, and for each role onl
   assert.equal(s.advice.length, 1);
   assert.equal(s.advice[0].role, "lettura");
   assert.equal(s.advice[0].text, FULL.benches[0].analysis.verdict.text);
-  const html = render(s, { origins: new Map([[RUN_ID, { source: "ci", ciRunUrl: "https://github.com/acme/agente/actions/runs/42" }]]), ciLinks: true });
+  const html = render(s, { origins: new Map([[RUN_ID, { source: "ci", ciRunUrl: "https://github.com/acme/agente/actions/runs/42", fromMain: true }]]), ciLinks: true });
   const text = textOf(html);
   assert.ok(text.includes("96,4% · soglie rispettate"));
   assert.match(html, /data-slot="eval-source" data-source="ci"/);
@@ -101,7 +101,7 @@ test("a bench superseded by main's evals does not advise any more: it stays in t
 test("the client's roles: one sentence, no date, branch, source, model or command", () => {
   const s = qualitySummary(FULL, { builder: false })!;
   assert.deepEqual(s, { line: "96,4% · soglie rispettate", tone: "verde", runId: null, meta: null, alert: null, advice: [] });
-  const html = render(s, { origins: new Map([[RUN_ID, { source: "ci", ciRunUrl: "https://github.com/acme/agente/actions/runs/42" }]]) });
+  const html = render(s, { origins: new Map([[RUN_ID, { source: "ci", ciRunUrl: "https://github.com/acme/agente/actions/runs/42", fromMain: true }]]) });
   assert.equal(textOf(html), "96,4% · soglie rispettate");
   assert.deepEqual(findForbidden(textOf(html), "cliente"), []);
   assert.equal(qualitySummary({ evals: { latest: null, trend: [] }, benches: [bench("lettura", LETTURA)] }, { builder: false }), null, "only benches: nothing for the client");

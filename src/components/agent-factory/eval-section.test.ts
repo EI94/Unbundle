@@ -322,8 +322,8 @@ const BENCH_ID = "00000000-0000-4000-8000-0000000000b1";
 const RUN_URL = "https://github.com/Voltaen/esempio-rosa/actions/runs/12345678901";
 const SOURCED: EvalOverview = { ...FULL, benches: [benchOf("lettura", LETTURA, { id: BENCH_ID })] };
 const ORIGINS = new Map<string, EvalRunOrigin>([
-  [EVALS_ID, { source: "ci", ciRunUrl: RUN_URL }],
-  [BENCH_ID, { source: "cli", ciRunUrl: null }],
+  [EVALS_ID, { source: "ci", ciRunUrl: RUN_URL, fromMain: true }],
+  [BENCH_ID, { source: "cli", ciRunUrl: null, fromMain: false }],
 ]);
 
 /** Il tag di apertura dell'elemento con `data-slot="eval-source"` dopo `after`. */
@@ -358,9 +358,14 @@ test("(8.2b) il cliente legge «dalla CI» senza link; un indirizzo che non è u
   assert.match(sourceTag(client, 'data-slot="eval-latest"'), /^<span [^>]*data-source="ci"/);
   assert.doesNotMatch(client, /github\.com/, "nessun link all'esecuzione per il cliente");
   for (const url of ["https://github.com/Voltaen/esempio-rosa/pull/3", "javascript:alert(1)", "https://example.test/actions/runs/1", null]) {
-    const html = render(SOURCED, { origins: new Map([[EVALS_ID, { source: "ci", ciRunUrl: url }]]), ciLinks: true });
+    const html = render(SOURCED, { origins: new Map([[EVALS_ID, { source: "ci", ciRunUrl: url, fromMain: true }]]), ciLinks: true });
     assert.ok(textOf(html).includes("commit a1b2c3d · dalla CI"), String(url));
     assert.doesNotMatch(html, /<a [^>]*data-slot="eval-source"/, String(url));
+  }
+  // (Prove G2 solo da main) Dalla CI senza il token di GitHub verificato: lo dice, con o senza link.
+  for (const ciLinks of [false, true]) {
+    const unverified = render(SOURCED, { origins: new Map([[EVALS_ID, { source: "ci", ciRunUrl: RUN_URL, fromMain: false }]]), ciLinks });
+    assert.ok(textOf(unverified).includes("commit a1b2c3d · dalla CI, non verificate da main"), String(ciLinks));
   }
   // Gli id si confrontano senza badare alle maiuscole: la lettura li dà in minuscolo.
   const upper: EvalOverview = { ...SOURCED, evals: { ...SOURCED.evals, latest: run({ id: EVALS_ID.toUpperCase() }) } };

@@ -205,7 +205,7 @@ export const EXERCISE_TEXT = Object.freeze({
   g2: {
     label: "Porta in «Prova sul passato»",
     title: "Portare il caso in «Prova sul passato»?",
-    body: "Le evals di main al livello completo, dalla CI e con i modelli veri, rispettano le soglie: il G2 si approva e il caso passa alla prova sui dati veri.",
+    body: "Le evals di main al livello completo, dalla CI verificata da main e con i modelli veri, rispettano le soglie: il G2 si approva e il caso passa alla prova sui dati veri.",
   },
   historyLine: (what: string, side: string, note: string | null) => `${what} ${side}${note ? `: «${note}»` : ""}`,
   historyStep: (from: Step | null, to: Step | null) => (from && to ? ` (da ${stepNumber(from)} a ${stepNumber(to)})` : to ? ` (gradino ${stepNumber(to)})` : ""),

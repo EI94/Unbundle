@@ -103,6 +103,8 @@ export const EVAL_TEXT = Object.freeze({
   notMeasured: "non misurato",
   /** (8.2b) In fondo alla riga di un'esecuzione: da dove è arrivata. */
   fromCi: "dalla CI",
+  /** (Prove G2 solo da main) Arrivate dalla CI senza il token di GitHub che dice main: valgono per «Qualità», non per il G2. */
+  fromCiUnverified: "dalla CI, non verificate da main",
   fromCli: "dalla CLI",
   /** (8.2b) Per i lettori di schermo, dopo «dalla CI» quando porta all'esecuzione su GitHub. */
   fromCiLink: "l'esecuzione su GitHub",
@@ -114,9 +116,13 @@ export const EVAL_TEXT = Object.freeze({
   benchWithoutAi: "Caso senza AI: non c'è un modello da scegliere, quindi niente banco di prova.",
 });
 
-/** (8.2b) «dalla CI» o «dalla CLI», in fondo alla riga di un'esecuzione. */
-export function evalSourceText(source: EvalRunOrigin["source"]): string {
-  return source === "ci" ? EVAL_TEXT.fromCi : EVAL_TEXT.fromCli;
+/**
+ * (8.2b) «dalla CI» o «dalla CLI», in fondo alla riga di un'esecuzione. (Prove G2 solo da main) Dalla CI senza il token di
+ * GitHub verificato: «dalla CI, non verificate da main».
+ */
+export function evalSourceText(origin: Pick<EvalRunOrigin, "source" | "fromMain">): string {
+  if (origin.source !== "ci") return EVAL_TEXT.fromCli;
+  return origin.fromMain ? EVAL_TEXT.fromCi : EVAL_TEXT.fromCiUnverified;
 }
 
 /**

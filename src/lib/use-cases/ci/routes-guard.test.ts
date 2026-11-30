@@ -113,11 +113,20 @@ test("le rotte della CI: ogni metodo passa dalle difese, la chiave nell'indirizz
   assert.match(evals, /export async function GET\(request: Request\): Promise<Response> \{\n {2}return ciMethodNotAllowed\(request, "POST"\);/);
   // La CI scrive senza persona, con la fonte `ci`.
   assert.match(evals, /actorUserId: null,/);
-  assert.match(evals, /source: \{ kind: "ci", keyId: principal\.keyId, runUrl: run\.url, repo: principal\.repo \}/);
+  assert.match(evals, /source: \{ kind: "ci", keyId: principal\.keyId, runUrl: run\.url, repo: principal\.repo, fromMain \}/);
+  // (Prove G2 solo da main) Il token OIDC di GitHub, dall'intestazione, verificato sul commit dell'invio: il segno solo se vale.
+  assert.match(evals, /verifyGithubOidc\(token, \{ repository: principal\.repo, refs: \[OIDC_MAIN_REF\], sha: input\.commit \}/);
+  assert.match(evals, /const fromMain = oidc\?\.ok \? fromMainStamp\(oidc\.claims, new Date\(\)\) : null;/);
+  // (Impostazioni solo da main) Senza un token che vale, 403 `solo_da_main` prima di scrivere; il segno con le impostazioni.
+  const settings = read("src/app/api/ci/impostazioni/route.ts");
+  const verify = settings.indexOf("verifyGithubOidc(request.headers.get(OIDC_HEADER)");
+  assert.ok(verify > 0 && verify < settings.indexOf("runCiWrite("), "il token prima della scrittura");
+  assert.match(settings, /return oidc\.reason === "jwks_non_disponibile" \? ciError\("oidc_non_disponibile", \{ "Retry-After": "60" \}\) : ciError\("solo_da_main"\);/);
+  assert.match(settings, /saveAgentSettings\(executor, target, parsed\.value, stamp\)/);
 });
 
 test("nei log delle rotte della CI solo codici dell'area ci: mai la console, mai il corpo o la chiave", () => {
-  for (const path of ["src/lib/use-cases/ci/route-kit.ts", "src/lib/use-cases/ci/api.ts", "src/app/api/ci/casi/route.ts", "src/app/api/ci/evals/route.ts"]) {
+  for (const path of ["src/lib/use-cases/ci/route-kit.ts", "src/lib/use-cases/ci/api.ts", "src/app/api/ci/casi/route.ts", "src/app/api/ci/evals/route.ts", "src/app/api/ci/impostazioni/route.ts"]) {
     const text = read(path);
     assert.ok(!/console\.(log|info|warn|error|debug)\(/.test(text), path);
     for (const call of text.match(/logSafeError\([^)]*\)/g) ?? []) assert.match(call, /^logSafeError\("ci", "[a-z ]+", error\)$/, `${path}: ${call}`);

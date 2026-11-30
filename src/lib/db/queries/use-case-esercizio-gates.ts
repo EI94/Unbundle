@@ -18,11 +18,12 @@ import type { UcExecutor } from "../uc-executor.ts";
 import { runUcBatch } from "../uc-executor.ts";
 import { checkCaseTransition } from "../../uc/case-state.ts";
 import { caseTransitionSql } from "../../uc/sql/transitions.ts";
-import { cast, jsonb, toStatement, ucSql, type UcStatement } from "../../uc/sql/statement.ts";
+import { cast, jsonb, raw, toStatement, ucSql, type UcStatement } from "../../uc/sql/statement.ts";
 import { fail, ok, type Approval, type Result } from "../../uc/types.ts";
 import type { CaseStatus, GateKey } from "../../uc/vocab.ts";
 import type { FactoryRole } from "../../use-cases/factory/builders.ts";
 import type { Step } from "../../use-cases/esercizio/vocab.ts";
+import { FROM_MAIN_KEY, fromMainSql } from "../../use-cases/ci/from-main.ts";
 
 /** I gate che la fabbrica approva da sé (gli altri restano del catalogo, o chiusi). */
 export const FACTORY_GATES: readonly GateKey[] = Object.freeze(["G2", "G3"]);
@@ -111,7 +112,9 @@ export interface G2Evals {
 
 /**
  * Le ultime evals di main al livello completo del caso, se rispettano le soglie; null altrimenti. Solo quelle dalla CI (la
- * fonte `ci`, 8.2b) e con i modelli veri: le evals di una persona dalla CLI o con i modelli finti non aprono G2.
+ * fonte `ci`, 8.2b), con i modelli veri e (prove G2 solo da main) con il segno «da main» sul loro commit: il token OIDC di
+ * GitHub ha verificato un push su main. Le evals di una persona dalla CLI, con i modelli finti o dalla CI senza il token
+ * (un ramo qualunque legge il segreto della chiave) non aprono G2.
  */
 export async function g2Evals(executor: UcExecutor, target: { workspaceId: string; useCaseId: string }): Promise<G2Evals | null> {
   const [rows] = await executor.batch([
@@ -119,7 +122,7 @@ export async function g2Evals(executor: UcExecutor, target: { workspaceId: strin
 JOIN use_case_eval_results x ON x.run_id = r.id AND x.workspace_id = r.workspace_id AND x.current
 WHERE r.workspace_id = ${cast(target.workspaceId, "uuid")} AND r.use_case_id = ${cast(target.useCaseId, "uuid")}
   AND r.kind = 'evals' AND r.branch = 'main' AND r.level = 'pull_request' AND NOT r.in_construction
-  AND r.source = 'ci' AND NOT r.fake_models
+  AND r.source = 'ci' AND NOT r.fake_models AND ${raw(fromMainSql("r.models"))} AND r.models -> ${cast(FROM_MAIN_KEY, "text")} ->> 'commit' = r.commit_sha
 ORDER BY r.created_at DESC, r.id DESC LIMIT 1`),
   ]);
   const row = rows[0];
@@ -131,7 +134,7 @@ ORDER BY r.created_at DESC, r.id DESC LIMIT 1`),
 export const G2_REFUSALS = Object.freeze({
   permesso_negato: "Il G2 lo approva il responsabile del caso.",
   stato: "Il G2 si approva con il caso «In sviluppo».",
-  evals: "Prima le evals di main dalla CI, al livello completo e con i modelli veri, sopra le soglie.",
+  evals: "Prima le evals di main dalla CI, verificate da main (il token di GitHub del push), al livello completo e con i modelli veri, sopra le soglie.",
   conflitto: "Il caso è appena cambiato: ricarica la pagina.",
 });
 
