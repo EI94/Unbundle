@@ -8,7 +8,9 @@ import { fileURLToPath } from "node:url";
 // sul database del pacchetto, come lo lancia l'operatore: il gradino di partenza di un caso che lavora già al gradino 1 o 2
 // di agent.yaml. Ogni punto di partenza: nessuna riga dello stato; una riga nata da una sintesi, da un battito, da una
 // lettura dello stato, da «Ferma» (tutte al gradino 0, con la versione di adesso). Poi lo stato che legge l'agente dice il
-// gradino scritto; rilanciato, «niente da cambiare»; un caso già salito o sceso si ferma con lo stato di adesso.
+// gradino scritto; rilanciato, «niente da cambiare»; un caso già salito o sceso si ferma con lo stato di adesso. Solo con il
+// dossier prima del collaudo (da «In prova» il primo gradino firma il G3), ricontrollato dopo il lock; chi scrive è di
+// Lateral Space.
 //
 // - Con scripts/use-case-test/run-db-tests.mjs (HUB_TEST_ISOLATED=true, database hub_<id> su 127.0.0.1). Dati sintetici,
 //   creati e cancellati qui.
@@ -27,6 +29,7 @@ let exec: import("../../db/uc-executor.ts").UcExecutor;
 let agent: typeof import("../../db/queries/use-case-esercizio-agent.ts");
 let ex: typeof import("../../db/queries/use-case-esercizio.ts");
 let inputs: typeof import("../esercizio/inputs.ts");
+let seed: typeof import("../../db/queries/use-case-esercizio-seed.ts");
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const parsedUrl = enabled ? new URL(url!) : null;
@@ -36,7 +39,9 @@ const suffix = randomBytes(3).toString("hex");
 const LS = ["ls.test"];
 const LEAD_EMAIL = `responsabile-gradino-${suffix}@ls.test`;
 const REASON = "Al gradino 2 in agent.yaml dal modello 1.6.0";
-const ids = { org: randomUUID(), ws: randomUUID(), template: randomUUID(), lead: randomUUID() };
+const ids = { org: randomUUID(), ws: randomUUID(), template: randomUUID(), lead: randomUUID(), client: randomUUID(), unverified: randomUUID(), noDossier: randomUUID() };
+const CLIENT_EMAIL = `cliente-gradino-${suffix}@cliente.test`;
+const UNVERIFIED_EMAIL = `non-verificato-gradino-${suffix}@ls.test`;
 /** Un caso per punto di partenza: lo use case, il dossier «In prova», una chiave dell'agente (solo l'impronta). */
 const CASES = {
   vuoto: { code: "XX-0071", uc: randomUUID(), dossier: randomUUID(), key: randomUUID() },
@@ -45,6 +50,8 @@ const CASES = {
   lettura: { code: "XX-0074", uc: randomUUID(), dossier: randomUUID(), key: randomUUID() },
   fermo: { code: "XX-0075", uc: randomUUID(), dossier: randomUUID(), key: randomUUID() },
   salito: { code: "XX-0076", uc: randomUUID(), dossier: randomUUID(), key: randomUUID() },
+  inProva: { code: "XX-0077", uc: randomUUID(), dossier: randomUUID(), key: randomUUID() },
+  corsa: { code: "XX-0078", uc: randomUUID(), dossier: randomUUID(), key: randomUUID() },
 } as const;
 type CaseKey = keyof typeof CASES;
 
@@ -56,6 +63,7 @@ function runAdmin(args: string[]): { status: number; docs: Row[]; last: Row; std
     UC_TEST_PG_PORT: port,
     UC_TEST_PG_DB: packageDb,
     USE_CASE_ADMIN_DATABASE_URL: url!,
+    UC_LS_EMAIL_DOMAINS: "ls.test",
     // Lo script non legge mai DATABASE_URL: qui punta a un database che non c'è.
     DATABASE_URL: `postgresql://uc_test@127.0.0.1:${port}/hub_trappola_gradino`,
   };
@@ -71,7 +79,7 @@ function runAdmin(args: string[]): { status: number; docs: Row[]; last: Row; std
     .filter(Boolean)
     .map((chunk) => JSON.parse(`${chunk}\n}`) as Row);
   // Mai persone nell'uscita.
-  assert.ok(!result.stdout.includes(LEAD_EMAIL) && !result.stdout.includes(ids.lead), "mai chi");
+  for (const who of [LEAD_EMAIL, CLIENT_EMAIL, UNVERIFIED_EMAIL, ids.lead, ids.client, ids.unverified]) assert.ok(!result.stdout.includes(who), "mai chi");
   return { status: result.status ?? -1, docs, last: docs.at(-1) ?? {}, stdout: result.stdout };
 }
 
@@ -94,9 +102,17 @@ before(async () => {
   agent = await import("../../db/queries/use-case-esercizio-agent.ts");
   ex = await import("../../db/queries/use-case-esercizio.ts");
   inputs = await import("../esercizio/inputs.ts");
+  seed = await import("../../db/queries/use-case-esercizio-seed.ts");
   await q(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'Organizzazione di prova gradino', $2)`, [ids.org, `org-gradino-${suffix}`]);
   await q(`INSERT INTO workspaces (id, organization_id, name) VALUES ($1, $2, 'Cliente di prova gradino')`, [ids.ws, ids.org]);
-  await q(`INSERT INTO users (id, email, name, email_verified) VALUES ($1, $2, 'Responsabile di prova', now())`, [ids.lead, LEAD_EMAIL]);
+  await q(`INSERT INTO users (id, email, name, email_verified) VALUES ($1, $2, 'Responsabile di prova', now()), ($3, $4, 'Cliente di prova', now()), ($5, $6, 'Non verificato di prova', NULL)`, [
+    ids.lead,
+    LEAD_EMAIL,
+    ids.client,
+    CLIENT_EMAIL,
+    ids.unverified,
+    UNVERIFIED_EMAIL,
+  ]);
   await q(`INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'transformation_lead'::member_role)`, [ids.ws, ids.lead]);
   await q(
     `INSERT INTO uc_templates (id, key, version, name, archetype, definition, definition_hash)
@@ -107,8 +123,9 @@ before(async () => {
     await q(`INSERT INTO use_cases (id, workspace_id, title, code) VALUES ($1, $2, 'Caso di prova gradino', $3)`, [c.uc, ids.ws, c.code]);
     await q(
       `INSERT INTO uc_cases (id, workspace_id, organization_id, portfolio_use_case_id, template_id, template_version, code, title, status, setup_completed_at)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '1.0.0', $6, 'Dossier di prova gradino', 'collaudo', now())`,
-      [c.dossier, ids.ws, ids.org, c.uc, ids.template, `XG-${suffix.toUpperCase()}-${c.code.slice(-2)}`],
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '1.0.0', $6, 'Dossier di prova gradino', $7, now())`,
+      // Prima del collaudo, dove il gradino di partenza si scrive; XX-0077 già «In prova».
+      [c.dossier, ids.ws, ids.org, c.uc, ids.template, `XG-${suffix.toUpperCase()}-${c.code.slice(-2)}`, c.code === CASES.inProva.code ? "collaudo" : "in_sviluppo"],
     );
     await q(`INSERT INTO uc_case_members (case_id, user_id, role) VALUES ($1, $2, 'ls_lead')`, [c.dossier, ids.lead]);
     // La chiave dell'agente: solo l'impronta di byte a caso e il prefisso, come fa l'app.
@@ -119,7 +136,7 @@ before(async () => {
       createHash("sha256").update(randomBytes(32)).digest("hex"),
     ]);
   }
-  await q(`INSERT INTO use_cases (id, workspace_id, title, code) VALUES ($1, $2, 'Caso senza dossier', 'XX-0079')`, [randomUUID(), ids.ws]);
+  await q(`INSERT INTO use_cases (id, workspace_id, title, code) VALUES ($1, $2, 'Caso senza dossier', 'XX-0079')`, [ids.noDossier, ids.ws]);
 });
 
 after(async () => {
@@ -127,7 +144,7 @@ after(async () => {
   await q(`DELETE FROM workspaces WHERE id = $1`, [ids.ws]);
   await q(`DELETE FROM uc_templates WHERE id = $1`, [ids.template]);
   await q(`DELETE FROM organizations WHERE id = $1`, [ids.org]);
-  await q(`DELETE FROM users WHERE id = $1`, [ids.lead]);
+  await q(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [[ids.lead, ids.client, ids.unverified]]);
 });
 
 test("senza la riga dello stato: a secco il piano; con --apply il gradino, la versione e la riga dello storico; rilanciato, niente da cambiare", opts, async () => {
@@ -230,4 +247,35 @@ test("le difese: un caso che non c'è o senza dossier, --to e --reason, mai un l
   const production = runAdmin([...base("vuoto", "2"), "--actor", ids.lead, "--apply", "--confirm-authorized", "--confirm-database", `127.0.0.1:${port}/${packageDb}`, "--environment", "production", "--production-approved"]);
   assert.deepEqual([production.status, production.last.code], [1, "ambiente"], production.stdout);
   assert.equal((await stateOf("vuoto"))?.version, 1, "niente scritto");
+  // Chi scrive è una persona di Lateral Space con l'e-mail verificata: mai una del cliente, mai una non verificata.
+  for (const who of [ids.client, ids.unverified]) {
+    const r = runAdmin([...base("battito", "1"), "--actor", who, ...confirm()]);
+    assert.deepEqual([r.status, r.last.code], [1, "non_lateral_space"], r.stdout);
+  }
+});
+
+test("il dossier «In prova» o oltre si ferma (il primo gradino firma il G3: si chiede come sempre); dopo il lock si ricontrolla il dossier", opts, async () => {
+  for (const status of ["collaudo", "stabilizzazione", "in_esercizio"]) {
+    await q(`UPDATE uc_cases SET status = $2 WHERE id = $1`, [CASES.inProva.dossier, status]);
+    for (const run of [runAdmin(base("inProva", "1")), apply("inProva", "1")]) {
+      assert.deepEqual([run.status, run.last.code], [1, "in_prova"], `${status}: ${run.stdout}`);
+      assert.match(String(run.last.message), /AI Board.*G3.*Chiedi il gradino/);
+    }
+  }
+  // Sospeso dal collaudo: vale lo stato di prima.
+  await q(`UPDATE uc_cases SET status = 'sospeso', status_before_suspension = 'collaudo' WHERE id = $1`, [CASES.inProva.dossier]);
+  assert.equal(runAdmin(base("inProva", "1")).last.code, "in_prova");
+  assert.equal(await stateOf("inProva"), null, "niente scritto");
+
+  // La scrittura stessa, dopo il lock: un dossier chiuso, «In prova» o che non c'è non si scrive, anche se il piano diceva sì.
+  const write = (useCaseId: string) => seed.seedStartingStep(exec, { workspaceId: ids.ws, useCaseId, to: "1_propone", note: REASON, actorUserId: ids.lead });
+  for (const status of ["chiuso", "collaudo"]) {
+    await q(`UPDATE uc_cases SET status = $2 WHERE id = $1`, [CASES.corsa.dossier, status]);
+    assert.deepEqual(await write(CASES.corsa.uc), { written: false, version: null, unreadByAgent: null }, status);
+  }
+  assert.deepEqual(await write(ids.noDossier), { written: false, version: null, unreadByAgent: null }, "senza dossier");
+  assert.equal(await stateOf("corsa"), null);
+  assert.equal((await eventsOf("corsa")).length, 0);
+  await q(`UPDATE uc_cases SET status = 'in_sviluppo' WHERE id = $1`, [CASES.corsa.dossier]);
+  assert.deepEqual(await write(CASES.corsa.uc), { written: true, version: 1, unreadByAgent: true }, "prima del collaudo sì");
 });

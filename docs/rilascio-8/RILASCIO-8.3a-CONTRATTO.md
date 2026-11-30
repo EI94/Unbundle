@@ -378,9 +378,11 @@ node --no-warnings scripts/use-case-admin.ts esercizio-gradino --workspace <id> 
 #   --apply --confirm-authorized --confirm-database <host/database> --environment production --production-approved
 ```
 
-Scrive solo se il caso è ancora a `0_ombra` e il suo gradino non è mai cambiato (nello storico nessun «approvato», «sceso»,
-«sceso da solo»): un upsert della riga dello stato che fa salire la versione e chiude una richiesta di gradino aperta, più la
-riga «approvato» dello storico con chi (`--actor`, una persona di Lateral Space) e perché (`--reason`), in una transazione
-sotto il lock dello stato del caso, lo stesso delle azioni dell'esercizio. Già a quel gradino: «niente da cambiare» (si può
+Scrive solo se il caso è ancora a `0_ombra`, il suo gradino non è mai cambiato (nello storico nessun «approvato», «sceso»,
+«sceso da solo») e il dossier è prima del collaudo: da «In prova» in poi il primo gradino in più vuole l'ok dell'AI Board e
+firma il G3 (D7), e si chiede come sempre («Chiedi il gradino»). Tutto ricontrollato dopo il lock: un upsert della riga dello
+stato che fa salire la versione e chiude una richiesta di gradino aperta, più la riga «approvato» dello storico con chi
+(`--actor`, una persona di Lateral Space con l'e-mail verificata, `UC_LS_EMAIL_DOMAINS`) e perché (`--reason`), in una
+transazione sotto il lock dello stato del caso, lo stesso delle azioni dell'esercizio. Già a quel gradino: «niente da cambiare» (si può
 rilanciare). Un caso già salito o sceso: si ferma e dice lo stato di adesso. Con la riga dello storico le misure per salire
 contano dal gradino di partenza (`step_since`). Poi il deploy della 1.9.0.
