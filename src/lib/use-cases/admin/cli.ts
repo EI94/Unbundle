@@ -40,6 +40,8 @@ export const ADMIN_COMMANDS = [
   "ci-key-revoke",
   // (Schema di partenza, R4) Un dossier in Bozza passa a un altro schema di partenza, di solito «Dal caso d'uso».
   "reschema",
+  // (8.3a, per il modello 1.9.0) Il gradino di partenza di un caso che lavora già al gradino 1 o 2 di agent.yaml.
+  "esercizio-gradino",
 ] as const;
 export type AdminCommandName = (typeof ADMIN_COMMANDS)[number];
 

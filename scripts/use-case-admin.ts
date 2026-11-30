@@ -30,6 +30,9 @@
  *   ci-key-revoke --repo owner/nome                le chiavi della CI di un repository revocate (con --workspace)
  *   reschema --case <codice>[,<codice>…] --to dal_caso|<templateId> [--actor <userId>]
  *                                                  lo schema di partenza di dossier in Bozza (con --workspace; --actor con --apply)
+ *   esercizio-gradino --case <codice> --to 1|2 --reason "…" [--actor <userId>]
+ *                                                  il gradino di partenza di un caso che lavora già, prima del modello 1.9.0
+ *                                                  (con --workspace; --actor con --apply)
  *
  * Regole (sul modello di `scripts/uc-case-admin.ts`):
  * - il database è solo `USE_CASE_ADMIN_DATABASE_URL`: lo script non legge file d'ambiente né
