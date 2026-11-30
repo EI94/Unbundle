@@ -365,21 +365,22 @@ modello, mai prima: la 8.3a lascia la 1.6.0.
 Con il modello di oggi (1.6.0, e le 1.7.0 e 1.8.0 ancora da unire) Unbundle funziona com'è: le sintesi senza i campi nuovi si
 ricevono, e senza esiti, giudizi e battito «Esercizio» mostra quello che c'è.
 
-**(Nota per A8, nessun codice qui) Il gradino di partenza dei casi già al lavoro.** Un caso che oggi, con la 1.6.0, lavora al
-gradino 1 o 2 di `agent.yaml` non ha ancora uno stato in Unbundle: alla prima lettura con la 1.N risponderebbe `0_ombra`, e
-l'agente tornerebbe in ombra. Prima di passare un caso così alla 1.N, il responsabile (o l'operatore) scrive il gradino di
-partenza, con una riga dello storico che lo dice:
+**Il gradino di partenza dei casi già al lavoro (prima del modello 1.9.0).** Un caso che oggi, con la 1.6.0, lavora al
+gradino 1 o 2 di `agent.yaml` in Unbundle è ancora a `0_ombra`: senza la riga dello stato, oppure con una riga nata da una
+sintesi mandata con la chiave, da un battito, da una lettura dello stato o da «Ferma» (tutte al gradino 0). Alla prima
+lettura con la 1.9.0 lo stato risponderebbe `0_ombra` e l'agente tornerebbe in ombra. Prima di passare un caso così alla
+1.9.0 l'operatore scrive il gradino di partenza con il comando, mai con SQL a mano:
 
-```sql
-BEGIN;
-INSERT INTO use_case_agent_state (use_case_id, workspace_id, step, step_since)
-SELECT u.id, u.workspace_id, '<gradino di oggi>', now() FROM use_cases u WHERE u.workspace_id = '<workspace>' AND u.code = 'XX-0049'
-ON CONFLICT (use_case_id) DO NOTHING;
-INSERT INTO use_case_agent_events (workspace_id, use_case_id, kind, from_step, to_step, side, note, unread_by_agent)
-SELECT u.workspace_id, u.id, 'approvato', '0_ombra', '<gradino di oggi>', 'team', 'Gradino di partenza dal modello 1.6.0', true
-FROM use_cases u WHERE u.workspace_id = '<workspace>' AND u.code = 'XX-0049';
-COMMIT;
+```
+node --no-warnings scripts/use-case-admin.ts esercizio-gradino --workspace <id> --case XX-0049 --to 2 \
+  --reason "Al gradino 2 in agent.yaml dal modello 1.6.0" --actor <userId>
+# a secco: lo stato di adesso e che cosa farebbe; poi lo stesso con
+#   --apply --confirm-authorized --confirm-database <host/database> --environment production --production-approved
 ```
 
-Poi il deploy della 1.N. Con la riga dello storico le misure per salire contano dal gradino di partenza (`step_since`). A8
-può farne un comando dell'operatore (`use-case-admin esercizio-gradino --caso XX-0049 --gradino 2_approva_una_persona`).
+Scrive solo se il caso è ancora a `0_ombra` e il suo gradino non è mai cambiato (nello storico nessun «approvato», «sceso»,
+«sceso da solo»): un upsert della riga dello stato che fa salire la versione e chiude una richiesta di gradino aperta, più la
+riga «approvato» dello storico con chi (`--actor`, una persona di Lateral Space) e perché (`--reason`), in una transazione
+sotto il lock dello stato del caso, lo stesso delle azioni dell'esercizio. Già a quel gradino: «niente da cambiare» (si può
+rilanciare). Un caso già salito o sceso: si ferma e dice lo stato di adesso. Con la riga dello storico le misure per salire
+contano dal gradino di partenza (`step_since`). Poi il deploy della 1.9.0.
