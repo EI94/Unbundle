@@ -109,12 +109,12 @@ function overview(o: Partial<FactoryOverview> = {}): Pick<FactoryOverview, "case
   return {
     cases,
     families: o.families ?? [
-      { repo: B, templateVersion: "1.5.0", commonVersion: "1.2.0", cases: cases.filter((c) => c.repo === B) },
-      { repo: C, templateVersion: "1.6.0", commonVersion: null, cases: cases.filter((c) => c.repo === C) },
+      { repo: B, templateVersion: "1.7.0", commonVersion: "1.2.0", cases: cases.filter((c) => c.repo === B) },
+      { repo: C, templateVersion: "1.8.0", commonVersion: null, cases: cases.filter((c) => c.repo === C) },
       { repo: null, templateVersion: null, commonVersion: null, cases: cases.filter((c) => c.repo === null) },
     ],
     todos: o.todos ?? TODOS,
-    queue: o.queue ?? [{ repo: B, text: "Ha il modello 1.5.0, c'è il 1.6.0: «unbundle aggiorna» apre la pull request." }],
+    queue: o.queue ?? [{ repo: B, text: "Ha il modello 1.7.0, c'è il 1.8.0: «unbundle aggiorna» apre la pull request." }],
     judgeQueue: o.judgeQueue ?? [],
     exerciseMore: o.exerciseMore ?? 0,
   };
@@ -204,11 +204,11 @@ test("le famiglie: un nome di parole; repository, modello (e se è indietro) e c
   assert.equal(contabilita.anchor, "famiglia-cliente-demo-contabilita");
   assert.deepEqual(contabilita.details, [
     { label: "Repository", value: B },
-    { label: "Modello", value: "1.5.0 · indietro: c'è il 1.6.0" },
+    { label: "Modello", value: "1.7.0 · indietro: c'è il 1.8.0" },
     { label: "Comune", value: "1.2.0" },
     { label: "Aggiornamento", value: "«unbundle aggiorna» apre la pull request." },
   ]);
-  assert.deepEqual(vendite.details.map((d) => d.value), [C, "1.6.0"]);
+  assert.deepEqual(vendite.details.map((d) => d.value), [C, "1.8.0"]);
   assert.equal(senza.anchor, "da-avviare");
   assert.deepEqual(senza.details, []);
 });

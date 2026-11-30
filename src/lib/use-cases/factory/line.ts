@@ -28,8 +28,11 @@ import type { Step } from "../esercizio/vocab.ts";
  * più solo l'elenco dei ruoli di Lateral Space). Il modello 1.5.0 si unisce prima del rilascio 8.0c.
  * (9b) La 1.6.0: il contesto del cliente nella CLI (`context --contesto`, `contesto`, `nota`, `impara`, `CONTESTO.md`
  * nel pacchetto). Unita sul main del modello il 18/11/2026; Unbundle la serve dal rilascio 9b (19/11).
+ * (8.2b) La 1.7.0 (i casi senza AI) e la 1.8.0 (`unbundle ci evals`, `ci casi`, `ci banco`: le evals dalla CI di main):
+ * sul main del modello dal 30/11/2026 (PR #8 e #10). Con il rilascio «solo da main» le evals della 1.8.0 arrivano non
+ * verificate (la 1.8.0 non manda il token OIDC di GitHub): si vedono in «Qualità», non contano per la G2.
  */
-export const AGENT_FACTORY_TEMPLATE_VERSION = "1.6.0";
+export const AGENT_FACTORY_TEMPLATE_VERSION = "1.8.0";
 
 /** (8.0c) Il repository modello dell'Agent Factory: non è mai il repository di un cliente, per nessuno. */
 export const AGENT_FACTORY_TEMPLATE_REPO = "Voltaen/agent-factory-modello";
