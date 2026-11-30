@@ -12,7 +12,7 @@ scelta e il perché.
 | Chi | Con che cosa | Dove |
 |---|---|---|
 | L'agente di un caso, in esercizio | la **chiave dell'agente** (`ub_run_…`), del caso, di sola scrittura | `/api/agente/*` |
-| La CI di main della famiglia | la **chiave della CI** (`ub_ci_…`, 8.2b) | `/api/ci/impostazioni` |
+| La CI di main della famiglia | la **chiave della CI** (`ub_ci_…`, 8.2b) e il **token OIDC di GitHub Actions** di un push su main (§4.3) | `/api/ci/impostazioni`; per le prove del G2, `/api/ci/evals` |
 | Una persona, dal terminale | il **token della CLI** (`ub_cli_…`, 8.0b) | `/api/cli/esercizio`, `/api/cli/setup` |
 
 Tutte le risposte d'errore sono `{ "errore": { "codice": "…", "messaggio": "…" } }`, con il messaggio in italiano da mostrare
@@ -104,6 +104,11 @@ Il modello 1.N aggiunge (tutti facoltativi, una sintesi senza è quella di prima
 - La risposta: `{ "ricevuta": true }` (con `ripetuta: true` per un `id` già arrivato). La telemetria non legge la risposta:
   una sintesi che non arriva non ferma mai l'agente.
 - A ogni sintesi Unbundle controlla gli allarmi del caso, al massimo una volta al minuto (§5).
+- (Revisione del modello 1.9.0) Dal modello 1.9.0 ogni sintesi manda `gradino`. Quando le impostazioni di main (§4.1,
+  `versioneModello`) dicono 1.9.0 o dopo, le sintesi degli ultimi 7 giorni senza `gradino` si contano e «Esercizio» lo dice a
+  chi costruisce, nella pagina e nella CLI: «N sintesi degli ultimi 7 giorni non dicono il gradino: con il modello 1.9 ogni
+  sintesi lo manda…». Non passano più in silenzio come quelle della 1.6.0. È una riga dello stato, non un allarme (nessun tipo
+  nuovo); al cliente non si mostra.
 
 ### 3.2 `GET /api/agente/stato?caso=XX-0049` · acceso o fermo, gradino, giudici
 
@@ -182,10 +187,14 @@ un batch risponde 400 `batch` (il limite della chiave conta le richieste).
 
 ## 4. Le impostazioni da `agent.yaml`
 
-### 4.1 `POST /api/ci/impostazioni` (la CI di main, chiave della CI)
+### 4.1 `POST /api/ci/impostazioni` (la CI di main, chiave della CI e token OIDC)
 
-Con `Idempotency-Key: gh-<esecuzione>-<caso>-impostazioni`, a ogni unione su main che tocca un caso. Il caso è uno di quelli
-registrati sul repository della chiave (404 altrimenti), aperto.
+Con `Idempotency-Key: gh-<esecuzione>-<caso>-impostazioni`, a ogni unione su main che tocca un caso, e con il token OIDC di
+GitHub Actions in `X-Unbundle-Oidc` (§4.3): senza, o con un token che non è di un push su `main` del repository della chiave
+sul `commit` del corpo, 403 `solo_da_main` («Le impostazioni arrivano solo da un push su main: serve il token OIDC di GitHub
+Actions (il modello 1.9.0 lo manda da solo, con id-token: write).»); con le chiavi di GitHub che non si leggono, 503
+`oidc_non_disponibile` con `Retry-After: 60`. Il caso è uno di quelli registrati sul repository della chiave (404 altrimenti),
+aperto.
 
 ```json
 { "caso": "XX-0049", "commit": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", "versioneModello": "1.9.0",
@@ -211,7 +220,10 @@ registrati sul repository della chiave (404 altrimenti), aperto.
   o un nome locale); il link di un giudizio è `tracce` più l'id della traccia, e la pagina scrive l'host accanto a «Apri la
   traccia». La specifica non dà un elenco di strumenti: la revisione della PR su main lo protegge.
 - `profilo`: `codice`, `langgraph`, `agent_sdk`, `cowork` o `n8n`. Con `cowork` Unbundle non chiede né approva gradini oltre il 2.
-- Risposta: `{ "ricevute": true }`, con `ripetuta: true` per lo stesso invio.
+- Risposta: `{ "ricevute": true }`, con `ripetuta: true` per lo stesso invio (anche dal job rilanciato, con un token nuovo).
+- Le impostazioni si scrivono con il segno «da main» (§4.3) e valgono solo con il segno: quelle ricevute prima di questo
+  rilascio restano nella tabella, ma non si leggono, e Unbundle misura con le soglie del catalogo (§5.2, §5.3; i giudici con
+  la domanda presa dalla chiave, la soglia 0,95 e senza «critico») finché main non le manda di nuovo, con il token.
 
 ### 4.2 `POST /api/cli/esercizio`, `azione: "impostazioni"` (una persona): no
 
@@ -219,6 +231,54 @@ registrati sul repository della chiave (404 altrimenti), aperto.
 dichiarato da una persona non si può verificare, e le impostazioni allentano soglie, giudici critici, profilo, limiti e
 tracce. La CLI risponde 403 `solo_ci` con il testo «Le impostazioni dell'agente arrivano solo dalla CI di main, con la chiave
 della CI: unisci la modifica di agent.yaml su main.»
+
+### 4.3 Solo da main: il token OIDC di GitHub Actions (impostazioni e prove del G2)
+
+(Decisione del titolare: «le impostazioni e le prove G2 solo dalla CI di main».) La chiave della CI (`UNBUNDLE_CI_TOKEN`) è
+un segreto del repository: ogni workflow di ogni ramo di chi ha il push lo legge, e la chiave da sola non dice da quale ramo
+arriva un invio. Il token OIDC di GitHub Actions sì: lo firma GitHub e dice repository, ramo, evento e commit.
+
+**Il modello (1.9.0).** Il job che parla con Unbundle ha `permissions: id-token: write`, chiede il token con l'audience
+`unbundle` (`core.getIDToken("unbundle")`) e lo manda nell'intestazione `X-Unbundle-Oidc` (mai nell'indirizzo, mai nel corpo),
+insieme alla chiave della CI, a `POST /api/ci/impostazioni` e a `POST /api/ci/evals` (evals e banco). Il workflow gira sul
+push su `main`.
+
+**Che cosa controlla Unbundle** (`src/lib/use-cases/ci/oidc.ts`, modulo puro):
+
+- un JWT `RS256` firmato con una chiave di GitHub: il `kid` nell'insieme di
+  `https://token.actions.githubusercontent.com/.well-known/jwks`, letto con un tempo massimo di 3 secondi e tenuto in memoria
+  un'ora; un `kid` nuovo (GitHub ruota le chiavi) lo fa rileggere, al più una volta al minuto; se GitHub non risponde valgono
+  le chiavi già lette;
+- `iss` = `https://token.actions.githubusercontent.com`, `aud` = (o contiene) `unbundle`, non scaduto e non di domani (un
+  minuto di margine sull'orologio);
+- `repository` = il repository della chiave della CI (senza badare alle maiuscole), `ref` = `refs/heads/main`,
+  `event_name` = `push`, `sha` = il `commit` del corpo.
+
+Unbundle non conserva `repository_id` né il ramo predefinito dei repository: confronta il nome, e accetta solo `main` (un
+repository con il ramo predefinito `master` non passa). Il motivo di un rifiuto va nel log come codice (`ramo`, `evento`,
+`commit`, `firma`…); mai il token.
+
+**Dove vale:**
+
+| Invio | Senza token, o con un token che non vale | Con il token di un push su main |
+|---|---|---|
+| `/api/ci/impostazioni` | 403 `solo_da_main`, niente scritto | scritte, con il segno |
+| `/api/ci/evals` (evals e banco) | ricevute come prima (la CI del modello 1.8.0 continua a funzionare), **non verificate**; così anche quando le chiavi di GitHub non si leggono | ricevute, con il segno |
+
+Le evals non verificate valgono per «Qualità», che lo dice («dalla CI, non verificate da main»); la lettura della CLI ha
+`daMain: false`; l'e-mail delle evals in calo non dice «di main». Il **G2** conta solo le evals con il segno (§7).
+
+**Il segno «da main»** sta in un campo JSON che c'era già, sotto la chiave riservata `_da_main` (nessuna migrazione): in
+`use_case_agent_settings.step_thresholds` per le impostazioni, in `use_case_eval_runs.models` per evals e banco. Dice il
+commit, il repository, `repository_id`, il ramo, l'esecuzione e il tentativo di GitHub, e quando è stato verificato; mai chi ha
+unito (`actor` non si legge). Nessun corpo lo può scrivere: le chiavi delle soglie sono gradini e quelle dei modelli ruoli che
+cominciano con una lettera (`_da_main` è 400), e chi legge i modelli tiene solo i valori di testo.
+
+**Che cosa serve al repository del cliente.** Il token prova «un push su `main`», non «una modifica rivista». Su `main` ci
+vuole la protezione del ramo (o un ruleset) con la pull request obbligatoria e almeno una revisione approvata, senza push
+diretti e senza eccezioni per gli amministratori. **Senza, chiunque abbia il push su `main` può ancora mandare le impostazioni
+e le prove del G2**: basta un commit su main con un `agent.yaml` (o un workflow) cambiato. Con la protezione anche il workflow
+stesso passa dalla revisione.
 
 ## 5. Che cosa calcola Unbundle
 
@@ -333,8 +393,10 @@ Il dossier non cambia (nessuna modifica al DDL uc). Un gate della fabbrica si ap
 transazione, con l'attore «sistema» (`checkCaseTransition`). G1 resta quello del catalogo, con proposta e firme.
 
 - **G2** (da «In sviluppo» a «Prova sul passato»): lo approva il responsabile del caso quando le evals di main, al livello
-  completo, **dalla CI e con i modelli veri** (`source = 'ci'`, `NOT fake_models`), rispettano le soglie. I fatti: commit,
-  qualità, soglie. Le evals di una persona dalla CLI o con i modelli finti non aprono G2.
+  completo, **dalla CI, verificate da main e con i modelli veri** (`source = 'ci'`, `NOT fake_models`, il segno «da main» di
+  §4.3 con il commit della riga), rispettano le soglie. I fatti: commit, qualità, soglie. Le evals di una persona dalla CLI,
+  quelle della CI senza il token di main (la 1.8.0, o un ramo che legge il segreto) e quelle con i modelli finti non aprono
+  G2.
 - **G3** (da «In prova» a «In rodaggio», D7): l'ok dell'AI Board al primo gradino in più (dal gradino 0) vale come firma del
   cliente sul G3. Se nel team non c'è l'AI Board, il responsabile registra l'ok con la nota «chi l'ha dato e quando». I fatti:
   il gradino, le misure fotografate. Il rodaggio dura almeno 14 giorni (regola di oggi); poi il responsabile porta il caso
@@ -358,8 +420,9 @@ transazione, con l'attore «sistema» (`checkCaseTransition`). G1 resta quello d
 
 `componenti/gradino`, `esiti`, `giudici`, `battito`; `telemetria` con i campi di §3.1; `modelli` con `prova`; `agent.yaml`
 (`ricetta`, `gradini`, `giudici`, `allarmi`, `misure`, `tracce`); i nodi n8n; `doctor` C11-C13 e N5; la CI che manda le
-impostazioni; la palestra a ogni gradino; lo standard 1.2; la CLI (`esercizio`, `ferma`, `riaccendi`, `gradino`, `allarmi`,
-`allarme chiudi`, `giudizi`, `correzioni`). `AGENT_FACTORY_TEMPLATE_VERSION` in Unbundle sale nello stesso rilascio del
+impostazioni, e con loro e con le evals il token OIDC (`id-token: write`, audience `unbundle`, `X-Unbundle-Oidc`, §4.3); la
+palestra a ogni gradino; lo standard 1.2; la CLI (`esercizio`, `ferma`, `riaccendi`, `gradino`, `allarmi`, `allarme chiudi`,
+`giudizi`, `correzioni`). `AGENT_FACTORY_TEMPLATE_VERSION` in Unbundle sale nello stesso rilascio del
 modello, mai prima: la 8.3a lascia la 1.6.0.
 
 Con il modello di oggi (1.6.0, e le 1.7.0 e 1.8.0 ancora da unire) Unbundle funziona com'è: le sintesi senza i campi nuovi si
