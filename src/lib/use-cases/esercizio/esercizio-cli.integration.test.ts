@@ -503,6 +503,26 @@ test("l'Agent Factory e il brief: «Da fare per te» di chi guarda, la coda dei 
   // La riga del brief.
   assert.deepEqual(await ex.exerciseBriefFacts(exec, T1()), { active: false, step: "0_ombra", openAlerts: ["errori"] });
   assert.equal(await ex.exerciseBriefFacts(exec, { workspaceId: ids.ws, useCaseId: ids.uc2 }), null, "senza agente nessuna riga");
+
+  // (Revisione del modello 1.9.0: una chiave scaduta ferma l'agente) La chiave che scade: «Da fare per te» lo dice a chi la
+  // gestisce da 14 giorni prima, come la chiave della CI, e la piega «Chiave dell'agente» (lo stato della CLI) pure; prima
+  // no. Nessuna e-mail.
+  const created = await keys.createAgentKey(exec, { ...T1(), actorUserId: ids.manager, lsDomains: LS });
+  assert.ok(created.ok);
+  issuedKeyIds.push(created.value.keyId);
+  const keyTodo = async (person: Person) => (await todosOf(person, true)).todos.find((t) => t.kind === "chiave");
+  const expiresIn = async (days: number) => {
+    const [row] = await q(`UPDATE use_case_agent_keys SET expires_at = now() + make_interval(days => $2) WHERE id = $1 RETURNING expires_at`, [created.value.keyId, days]);
+    return new Date(String(row.expires_at));
+  };
+  await expiresIn(15);
+  assert.equal(await keyTodo("lead"), undefined, "a 15 giorni niente");
+  assert.equal(((await cliGet("lead")).json.chiave as Row).stato, "mai_usata");
+  const on = await expiresIn(13);
+  assert.deepEqual(await keyTodo("lead"), { kind: "chiave", useCaseId: ids.uc1, key: "ruota", text: `Ruota la chiave dell'agente: scade il ${ex.EXERCISE_FORMAT.day(on)}.` });
+  assert.equal(await keyTodo("dev"), undefined, "a chi la gestisce, non a chi sviluppa");
+  assert.deepEqual([((await cliGet("lead")).json.chiave as Row).stato, ((await cliGet("lead")).json.chiave as Row).scade], ["in_scadenza", on.toISOString()]);
+  assert.equal(await q(`SELECT count(*)::int AS n FROM uc_notifications WHERE workspace_id = $1`, [ids.ws]).then((r) => r[0].n), 0, "nessuna e-mail");
 });
 
 test("le e-mail dell'allarme critico e del gradino chiesto: a chi costruisce e all'AI Board, con l'ok ai sub-responsabili", opts, async () => {
