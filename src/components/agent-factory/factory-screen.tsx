@@ -157,7 +157,13 @@ function CaseRow({ c, onOpen }: { c: FactoryCaseView; onOpen: (key: string) => v
           </>
         }
         fact={`${c.stationLabel} · ${c.next}`}
-        trailing={c.health ? <StatusDot tone={c.health.tone} label={c.health.label} /> : undefined}
+        trailing={
+          c.health ? (
+            // (8.3a) La parola dell'esercizio è lunga («gradino 2 · senza correzioni 92 % · 1 allarme»): la riga non la
+            // restringe, quindi ha un limite suo e si tronca; per intero nel titolo, al lettore di schermo e nel pannello.
+            <StatusDot tone={c.health.tone} label={c.health.label} title={c.health.label} className="max-w-[10rem] sm:max-w-xs" />
+          ) : undefined
+        }
       />
     </li>
   );
