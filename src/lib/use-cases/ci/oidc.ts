@@ -9,9 +9,10 @@
  *   al minuto);
  * - `iss` è https://token.actions.githubusercontent.com, `aud` è (o contiene) `unbundle`, non è scaduto (con un margine di
  *   un minuto sull'orologio) e non è di domani;
- * - `repository` è il repository della chiave della CI (senza badare alle maiuscole: Unbundle non conserva `repository_id`,
- *   che resta nel risultato), `ref` è `refs/heads/main` (Unbundle non conosce il ramo predefinito dei repository),
- *   `event_name` è `push` e `sha` è il commit del corpo.
+ * - `repository` è il repository della chiave della CI (senza badare alle maiuscole), con un `repository_id`; se la chiave è
+ *   già legata a un `repository_id` (quello del suo primo token verificato), lo stesso: un repository cancellato e ricreato
+ *   da altri con lo stesso nome ha un altro id; `ref` è `refs/heads/main` (Unbundle non conosce il ramo predefinito dei
+ *   repository), `event_name` è `push` e `sha` è il commit del corpo.
  * Mai il token nei log o nelle risposte: solo il motivo, con un codice.
  *
  * Modulo puro: `node:crypto` e le dipendenze passate da fuori (l'insieme delle chiavi, l'orologio); gira con `node --test`.
@@ -43,14 +44,19 @@ export type OidcFailure =
   | "scaduto"
   | "non_ancora_valido"
   | "repository"
+  | "repository_id"
   | "ramo"
   | "evento"
   | "commit"
   | "jwks_non_disponibile";
 
-/** Che cosa deve dire il token: il repository della chiave, i rami ammessi, il commit del corpo. */
+/**
+ * Che cosa deve dire il token: il repository della chiave, i rami ammessi, il commit del corpo e, se la chiave è già legata a
+ * un repository, il suo `repository_id` (null o assente: una chiave nuova, che si lega al primo token verificato).
+ */
 export interface OidcExpectation {
   repository: string;
+  repositoryId?: string | null;
   refs: readonly string[];
   sha: string;
 }
@@ -58,7 +64,7 @@ export interface OidcExpectation {
 /** I fatti di un token valido, da scrivere con l'invio (mai una persona: niente `actor`). */
 export interface VerifiedOidc {
   repository: string;
-  repositoryId: string | null;
+  repositoryId: string;
   ref: string;
   sha: string;
   runId: string | null;
@@ -93,8 +99,8 @@ const digits = (v: unknown): string | null => (typeof v === "string" && /^[0-9]{
 
 /**
  * Verifica il token di GitHub Actions contro `expect`. `now`: millisecondi (l'orologio di chi chiama). Prima la forma e la
- * firma (con la chiave del suo `kid`), poi le affermazioni, in quest'ordine: emittente, destinatario, tempi, repository,
- * ramo, evento, commit.
+ * firma (con la chiave del suo `kid`), poi le affermazioni, in quest'ordine: emittente, destinatario, tempi, repository (il
+ * nome, poi l'id), ramo, evento, commit. Un token senza `repository_id` non è di GitHub: malformato.
  */
 export async function verifyGithubOidc(token: string | null | undefined, expect: OidcExpectation, deps: { jwks: JwksSource; now: () => number }): Promise<OidcVerdict> {
   const fail = (reason: OidcFailure): OidcVerdict => ({ ok: false, reason });
@@ -132,6 +138,9 @@ export async function verifyGithubOidc(token: string | null | undefined, expect:
 
   const repository = str(claims.repository);
   if (!repository || repository.toLowerCase() !== expect.repository.toLowerCase()) return fail("repository");
+  const repositoryId = digits(claims.repository_id);
+  if (!repositoryId) return fail("malformato");
+  if (expect.repositoryId && repositoryId !== expect.repositoryId) return fail("repository_id");
   const ref = str(claims.ref);
   if (!ref || !expect.refs.includes(ref)) return fail("ramo");
   if (claims.event_name !== "push") return fail("evento");
@@ -141,7 +150,7 @@ export async function verifyGithubOidc(token: string | null | undefined, expect:
     ok: true,
     claims: {
       repository,
-      repositoryId: digits(claims.repository_id),
+      repositoryId,
       ref,
       sha: sha.toLowerCase(),
       runId: digits(claims.run_id),
@@ -153,10 +162,14 @@ export async function verifyGithubOidc(token: string | null | undefined, expect:
 
 // ─── L'insieme delle chiavi di GitHub, in memoria ─────────────────────
 
-/** Le chiavi lette restano buone un'ora; un `kid` sconosciuto fa rileggere, al più una volta al minuto. */
+/**
+ * Le chiavi lette restano buone un'ora; un `kid` sconosciuto fa rileggere, al più una volta al minuto. Con GitHub che non
+ * risponde valgono le chiavi già lette, ma al più un giorno dall'ultima lettura riuscita: poi «non disponibile».
+ */
 export const JWKS_TTL_MS = 60 * 60_000;
 export const JWKS_REFETCH_MIN_MS = 60_000;
 export const JWKS_TIMEOUT_MS = 3_000;
+export const JWKS_STALE_MAX_MS = 24 * 60 * 60_000;
 
 /** Le chiavi RSA di firma di un insieme JWKS (`kty: RSA`, per la firma, RS256 o senza `alg`, da 2048 bit), per `kid`. */
 export function parseJwks(body: unknown): Map<string, KeyObject> {
@@ -182,14 +195,18 @@ export function parseJwks(body: unknown): Map<string, KeyObject> {
 
 /**
  * L'insieme delle chiavi di GitHub, letto da `url` con `fetch` (al più `timeoutMs`) e tenuto in memoria `ttlMs`. Se la
- * lettura non riesce si usano le chiavi già lette (anche vecchie); senza, «non_disponibile».
+ * lettura non riesce si usano le chiavi già lette, anche vecchie ma al più `staleMaxMs` dall'ultima lettura riuscita; senza,
+ * o più vecchie, «non_disponibile».
  */
-export function cachedJwks(o: { fetch?: typeof fetch; now?: () => number; url?: string; timeoutMs?: number; ttlMs?: number; refetchMinMs?: number } = {}): JwksSource {
+export function cachedJwks(
+  o: { fetch?: typeof fetch; now?: () => number; url?: string; timeoutMs?: number; ttlMs?: number; refetchMinMs?: number; staleMaxMs?: number } = {},
+): JwksSource {
   const url = o.url ?? GITHUB_OIDC_JWKS_URL;
   // L'orologio letto a ogni chiamata (non la funzione di adesso): le prove con il database lo spostano avanti.
   const now = o.now ?? (() => Date.now());
   const ttl = o.ttlMs ?? JWKS_TTL_MS;
   const refetchMin = o.refetchMinMs ?? JWKS_REFETCH_MIN_MS;
+  const staleMax = o.staleMaxMs ?? JWKS_STALE_MAX_MS;
   let keys = new Map<string, KeyObject>();
   let fetchedAt = -Infinity;
   let triedAt = -Infinity;
@@ -216,8 +233,8 @@ export function cachedJwks(o: { fetch?: typeof fetch; now?: () => number; url?: 
       if (now() - fetchedAt < ttl && keys.has(kid)) return keys.get(kid) ?? null;
       // Vecchie, oppure un `kid` che non conosciamo (GitHub ruota le chiavi): si rilegge, ma al più una volta al minuto.
       if (now() - triedAt >= refetchMin) await refresh();
-      // Anche vecchia: con GitHub che non risponde vale la chiave che avevamo.
-      if (keys.has(kid)) return keys.get(kid) ?? null;
+      // Anche vecchia: con GitHub che non risponde vale la chiave che avevamo, ma al più un giorno.
+      if (keys.has(kid)) return now() - fetchedAt < staleMax ? (keys.get(kid) ?? null) : "non_disponibile";
       return lastOk ? null : "non_disponibile";
     },
   };

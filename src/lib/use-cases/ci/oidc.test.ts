@@ -4,6 +4,7 @@ import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import {
   GITHUB_OIDC_ISSUER,
   GITHUB_OIDC_JWKS_URL,
+  JWKS_STALE_MAX_MS,
   OIDC_CLOCK_SKEW_SECONDS,
   OIDC_MAIN_REF,
   cachedJwks,
@@ -108,6 +109,20 @@ test("ogni affermazione sbagliata ferma il token, con il suo motivo", async () =
   assert.equal(await reasonOf(token({ ref: "refs/heads/master" }), { ...EXPECT, refs: [OIDC_MAIN_REF, "refs/heads/master"] }), "ok");
 });
 
+test("il repository_id: sempre nel token; con la chiave già legata a un repository, lo stesso (un repository ricreato da altri con lo stesso nome no)", async () => {
+  // Senza `repository_id`, o non di cifre: non è un token di GitHub.
+  for (const id of [undefined, "", "abc", "12a", -1, 1.5]) assert.equal(await reasonOf(token({ repository_id: id })), "malformato", String(id));
+  // Una chiave nuova (nessun id legato): ogni id passa, e il risultato lo dice per legarla.
+  const free = await verify(token({ repository_id: "555" }), { ...EXPECT, repositoryId: null });
+  assert.ok(free.ok && free.claims.repositoryId === "555");
+  // Legata: lo stesso id passa (anche come numero), un altro no, con il suo motivo.
+  assert.equal(await reasonOf(token(), { ...EXPECT, repositoryId: "123456789" }), "ok");
+  assert.equal(await reasonOf(token({ repository_id: 123456789 }), { ...EXPECT, repositoryId: "123456789" }), "ok");
+  assert.equal(await reasonOf(token({ repository_id: "987654321" }), { ...EXPECT, repositoryId: "123456789" }), "repository_id");
+  // Il nome prima dell'id: un altro nome resta «repository».
+  assert.equal(await reasonOf(token({ repository: "Voltaen/altro", repository_id: "987654321" }), { ...EXPECT, repositoryId: "123456789" }), "repository");
+});
+
 test("la firma: un'altra chiave, un kid sconosciuto, un algoritmo diverso, un token rotto", async () => {
   assert.equal(await reasonOf(token({}, { key: other.privateKey })), "firma", "firmato con un'altra chiave, con il kid di GitHub");
   assert.equal(await reasonOf(token({}, { kid: "kid-che-non-esiste" })), "chiave_sconosciuta");
@@ -153,6 +168,16 @@ test("l'insieme delle chiavi di GitHub: letto con il suo indirizzo, tenuto un'or
   assert.equal(await reasonOf(token(), EXPECT, jwks), "ok", "la chiave di prima");
   clock += 61_000;
   assert.equal(await reasonOf(token({}, { kid: "mai-visto" }), EXPECT, jwks), "jwks_non_disponibile");
+  // Ma al più un giorno dall'ultima lettura riuscita (la rotazione, sopra): poi nemmeno la chiave di prima.
+  const lastRead = NOW + 61_000;
+  clock = lastRead + JWKS_STALE_MAX_MS - 1_000;
+  assert.equal(await reasonOf(token(), EXPECT, jwks), "ok", "ancora dentro il giorno");
+  clock = lastRead + JWKS_STALE_MAX_MS + 1_000;
+  assert.equal(await reasonOf(token(), EXPECT, jwks), "jwks_non_disponibile", "più di un giorno: 503 come senza chiavi");
+  // GitHub torna: si rilegge (passato il minuto) e vale di nuovo.
+  down = false;
+  clock += 61_000;
+  assert.equal(await reasonOf(token(), EXPECT, jwks), "ok");
   // Mai lette e GitHub giù (o una risposta che non è un insieme di chiavi): non disponibile.
   const never = cachedJwks({ fetch: (async () => { throw new Error("rete giù"); }) as typeof fetch, now: () => NOW });
   assert.equal(await reasonOf(token(), EXPECT, never), "jwks_non_disponibile");

@@ -1,4 +1,4 @@
-import { findCiKeyCase } from "@/lib/db/queries/use-case-ci-keys";
+import { ciKeyRepositoryPin, findCiKeyCase } from "@/lib/db/queries/use-case-ci-keys";
 import { esercizioStoreReady, saveAgentSettings } from "@/lib/db/queries/use-case-esercizio";
 import { ciCaseFailureCode } from "@/lib/use-cases/ci/api";
 import { ciError, ciMethodNotAllowed, openCi, runCiWrite } from "@/lib/use-cases/ci/route-kit";
@@ -19,7 +19,8 @@ import { logSafeError } from "@/lib/log/safe-error";
  * qualunque può leggerlo. Le impostazioni si scrivono solo con il token OIDC di GitHub Actions in `X-Unbundle-Oidc`
  * (`verifyGithubOidc`: un push su `refs/heads/main` del repository della chiave, sul `commit` del corpo), e si scrivono con
  * il segno «da main»; senza token, o con un token che non vale, 403 `solo_da_main` (il motivo solo nel log, mai il token);
- * con le chiavi di GitHub che non si leggono, 503 `oidc_non_disponibile`.
+ * con le chiavi di GitHub che non si leggono, 503 `oidc_non_disponibile`. La chiave si lega al `repository_id` del suo primo
+ * token verificato (`ciKeyRepositoryPin`): un token di un altro repository con lo stesso nome, 403 `altro_repository`.
  */
 export const runtime = "nodejs";
 
@@ -35,14 +36,17 @@ export async function POST(request: Request): Promise<Response> {
   if (!(await esercizioStoreReady(executor))) return ciError("non_disponibile", { "Retry-After": "60" });
   const parsed = parseAgentSettings(read.body);
   if (!parsed.ok) return cliError(400, "dati_non_validi", parsed.message);
-  const oidc = await verifyGithubOidc(request.headers.get(OIDC_HEADER), { repository: principal.repo, refs: [OIDC_MAIN_REF], sha: parsed.value.commit }, { jwks: githubJwksSource(), now: Date.now });
+  const token = request.headers.get(OIDC_HEADER);
+  const pinned = token ? await ciKeyRepositoryPin(executor, principal, { withSettings: true }) : null;
+  const oidc = await verifyGithubOidc(token, { repository: principal.repo, repositoryId: pinned, refs: [OIDC_MAIN_REF], sha: parsed.value.commit }, { jwks: githubJwksSource(), now: Date.now });
   if (!oidc.ok) {
     // Solo il motivo, come codice: mai il token.
     const error = { name: "OidcRefused", code: oidc.reason };
     logSafeError("ci", "impostazioni non da main", error);
-    return oidc.reason === "jwks_non_disponibile" ? ciError("oidc_non_disponibile", { "Retry-After": "60" }) : ciError("solo_da_main");
+    if (oidc.reason === "jwks_non_disponibile") return ciError("oidc_non_disponibile", { "Retry-After": "60" });
+    return ciError(oidc.reason === "repository_id" ? "altro_repository" : "solo_da_main");
   }
-  const stamp = fromMainStamp(oidc.claims, new Date());
+  const stamp = fromMainStamp(oidc.claims, principal.keyId, new Date());
   const target = { workspaceId: principal.workspaceId, useCaseId: found.value.useCaseId };
   return runCiWrite(request, opened.value, "impostazioni", read.body, async () => {
     const r = await saveAgentSettings(executor, target, parsed.value, stamp);

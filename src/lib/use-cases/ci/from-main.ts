@@ -13,6 +13,10 @@
  * Nessun corpo può scrivere la chiave: i tasti dei gradini e dei ruoli cominciano con una lettera, e chi legge i modelli
  * tiene solo i valori di testo (il segno è un oggetto).
  *
+ * Il segno dice anche la chiave della CI che l'ha scritto (`keyId`) e il `repository_id` del token: il primo segno di una
+ * chiave la lega a quel repository (`ciKeyRepositoryPin`). La chiave della CI e i repository della famiglia non hanno un
+ * campo JSON: il segno è il solo posto senza migrazione.
+ *
  * Modulo puro: lo usano le rotte, le query e le prove.
  */
 import type { VerifiedOidc } from "./oidc.ts";
@@ -20,19 +24,23 @@ import type { VerifiedOidc } from "./oidc.ts";
 /** La chiave riservata del segno, nei campi JSON. */
 export const FROM_MAIN_KEY = "_da_main";
 
-/** Il segno: il commit, il repository, il ramo, l'esecuzione di GitHub e quando è stato verificato. Mai una persona. */
+/**
+ * Il segno: il commit, il repository e il suo id, il ramo, l'esecuzione di GitHub, la chiave della CI che l'ha mandato e
+ * quando è stato verificato. Mai una persona.
+ */
 export interface FromMainStamp {
   commit: string;
   repository: string;
-  repositoryId: string | null;
+  repositoryId: string;
   ref: string;
   run: string | null;
   attempt: string | null;
+  keyId: string;
   at: string;
 }
 
-export function fromMainStamp(c: VerifiedOidc, at: Date): FromMainStamp {
-  return { commit: c.sha, repository: c.repository, repositoryId: c.repositoryId, ref: c.ref, run: c.runId, attempt: c.runAttempt, at: at.toISOString() };
+export function fromMainStamp(c: VerifiedOidc, keyId: string, at: Date): FromMainStamp {
+  return { commit: c.sha, repository: c.repository, repositoryId: c.repositoryId, ref: c.ref, run: c.runId, attempt: c.runAttempt, keyId: keyId.toLowerCase(), at: at.toISOString() };
 }
 
 /** Vero se il valore di un campo JSON ha il segno «da main». */
@@ -42,8 +50,16 @@ export function hasFromMainStamp(field: unknown): boolean {
   return typeof stamp === "object" && stamp !== null && typeof (stamp as Record<string, unknown>).commit === "string";
 }
 
+const COLUMN = /^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/;
+
 /** La condizione SQL «ha il segno», sul campo JSON `column` (un nome di colonna scritto qui, mai un valore). */
 export function fromMainSql(column: string): string {
-  if (!/^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/.test(column)) throw new Error("fromMainSql: colonna non valida");
+  if (!COLUMN.test(column)) throw new Error("fromMainSql: colonna non valida");
   return `(jsonb_typeof(${column} -> '${FROM_MAIN_KEY}') = 'object')`;
+}
+
+/** Un campo del segno come testo, sul campo JSON `column` (nomi scritti qui, mai valori). */
+export function fromMainFieldSql(column: string, field: "repositoryId" | "keyId" | "commit"): string {
+  if (!COLUMN.test(column)) throw new Error("fromMainFieldSql: colonna non valida");
+  return `(${column} -> '${FROM_MAIN_KEY}' ->> '${field}')`;
 }

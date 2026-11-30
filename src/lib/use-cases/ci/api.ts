@@ -57,6 +57,10 @@ export const CI_ERRORS = Object.freeze({
     message: "Le impostazioni arrivano solo da un push su main: serve il token OIDC di GitHub Actions (il modello 1.9.0 lo manda da solo, con id-token: write).",
   }),
   oidc_non_disponibile: Object.freeze({ status: 503, message: "Non riesco a verificare il token di GitHub adesso: riprova tra qualche minuto." }),
+  altro_repository: Object.freeze({
+    status: 403,
+    message: "Questa chiave della CI è legata a un altro repository GitHub con lo stesso nome: se il repository è stato ricreato, crea una chiave nuova.",
+  }),
 });
 export type CiErrorCode = keyof typeof CI_ERRORS;
 

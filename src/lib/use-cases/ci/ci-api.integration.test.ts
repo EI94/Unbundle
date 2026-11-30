@@ -568,9 +568,9 @@ test("la riga dell'esecuzione: fonte ci, la chiave, il link, nessuna persona; la
   assert.deepEqual(person, { source: "cli", ci_key_id: null, ci_run_url: null });
 });
 
-test("(solo da main) le evals senza il token di GitHub: accettate, non verificate («Qualità» e la CLI lo dicono); con il token di un push su main il segno «da main»", opts, async () => {
+test("(solo da main) le evals senza il token di GitHub: accettate, non verificate («Qualità» e la CLI lo dicono); con il token di un push su main il segno «da main», con la chiave legata al suo repository", opts, async () => {
   await clearKeys();
-  const { key } = await issue();
+  const { key, keyId } = await issue();
   const gh = github!;
   const tokensSent: string[] = [];
   const oidc = (o: { sha?: string; claims?: Row; signer?: "altra" } = {}) => {
@@ -603,7 +603,7 @@ test("(solo da main) le evals senza il token di GitHub: accettate, non verificat
   assert.equal(verified.status, 200, verified.text);
   assert.deepEqual(Object.keys(verified.json).sort(), ["avviso", "id", "link", "raccomandazione"]);
   const { at, ...stamp } = (await stampOf(verified.json.id)) ?? {};
-  assert.deepEqual(stamp, { commit: SHA, repository: REPO, repositoryId: "123456789", ref: "refs/heads/main", run: "71234567890", attempt: "1" });
+  assert.deepEqual(stamp, { commit: SHA, repository: REPO, repositoryId: "123456789", ref: "refs/heads/main", run: "71234567890", attempt: "1", keyId });
   assert.match(String(at), /^\d{4}-\d{2}-\d{2}T/);
   assert.ok(!JSON.stringify((await q(`SELECT models FROM use_case_eval_runs WHERE id = $1`, [verified.json.id]))[0]).includes("persona-della-ci"));
   assert.deepEqual([(await latest())?.fromMain, (await cliLatest()).daMain], [true, true]);
@@ -620,6 +620,30 @@ test("(solo da main) le evals senza il token di GitHub: accettate, non verificat
     headers: { "idempotency-key": `cli-${suffix}-segno` },
   });
   assert.equal(forged.status, 400, forged.text);
+  // La chiave è legata al `repository_id` del suo primo token verificato: un altro repository con lo stesso nome (cancellato e
+  // ricreato da altri) manda evals accettate ma mai verificate.
+  const recreated = await send(key, realBody(95), undefined, oidc({ claims: { repository_id: "987654321" } }));
+  assert.equal(recreated.status, 200, recreated.text);
+  assert.equal(await stampOf(recreated.json.id), undefined);
+  // Il legame vale anche quando la chiave l'ha preso con le impostazioni (il segno con `keyId`), prima di ogni evals.
+  await clearKeys();
+  const second = await issue();
+  const settingsStamp = { commit: SHA, repository: REPO, repositoryId: "555000555", ref: "refs/heads/main", run: "71234567000", attempt: "1", keyId: second.keyId, at: new Date().toISOString() };
+  await q(`INSERT INTO use_case_agent_settings (use_case_id, workspace_id, commit_sha, source, step_thresholds) VALUES ($1, $2, $3, 'ci', $4::jsonb)`, [
+    ids.uc1,
+    ids.ws,
+    SHA,
+    JSON.stringify({ _da_main: settingsStamp }),
+  ]);
+  try {
+    const other = await send(second.key, realBody(95), undefined, oidc());
+    assert.equal(other.status, 200, other.text);
+    assert.equal(await stampOf(other.json.id), undefined, "legata a 555000555 dalle impostazioni");
+    const same = await send(second.key, realBody(95), undefined, oidc({ claims: { repository_id: "555000555" } }));
+    assert.equal((await stampOf(same.json.id))?.repositoryId, "555000555");
+  } finally {
+    await q(`DELETE FROM use_case_agent_settings WHERE use_case_id = $1`, [ids.uc1]);
+  }
   // Mai il token nei log: solo il motivo.
   assert.ok(tokensSent.every((t) => logged.every((line) => !line.includes(t))), "mai il token nei log");
   afterQueue().splice(0);

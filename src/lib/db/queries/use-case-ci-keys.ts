@@ -27,6 +27,7 @@ import type { UcExecutor, UcRow } from "../uc-executor.ts";
 import { CI_KEYS_PROBE_SQL, CI_KEY_REVOKED_REASONS, type CiKeyRevokedReason } from "../use-case-hub-ci-keys-ddl.ts";
 import { rowDate, rowStringArray } from "../../uc/sql/readiness.ts";
 import { cast, raw, toStatement, ucSql, type SqlFragment, type UcStatement } from "../../uc/sql/statement.ts";
+import { fromMainFieldSql, fromMainSql } from "../../use-cases/ci/from-main.ts";
 import { fail, ok, type Result } from "../../uc/types.ts";
 import {
   CI_KEY_ACTION_TEXT,
@@ -353,6 +354,30 @@ SELECT facts.allowed, (SELECT count(*)::int FROM revoked) AS revoked FROM facts`
 // ─── Ogni richiesta della CI ─────────────────────────────────────────
 
 /** Chi chiama dalla CI: una chiave, un workspace, un repository. Nessuna persona. */
+/**
+ * (Solo da main) Il `repository_id` a cui è legata una chiave della CI: quello del suo primo token di GitHub verificato,
+ * scritto nel segno «da main» delle esecuzioni delle evals e del banco (`ci_key_id`) e delle impostazioni (`keyId` nel
+ * segno; `withSettings` solo con la 0045 pronta). Null: la chiave non ha ancora mandato niente di verificato, e si lega al
+ * primo token che passa. Una chiave nuova (anche dopo una rotazione) parte libera.
+ */
+export async function ciKeyRepositoryPin(executor: UcExecutor, key: { keyId: string; workspaceId: string }, o: { withSettings: boolean }): Promise<string | null> {
+  const ws = cast(key.workspaceId, "uuid");
+  const settings = o.withSettings
+    ? ucSql`
+  UNION ALL
+  SELECT ${raw(fromMainFieldSql("st.step_thresholds", "repositoryId"))}, st.updated_at FROM use_case_agent_settings st
+  WHERE st.workspace_id = ${ws} AND ${raw(fromMainFieldSql("st.step_thresholds", "keyId"))} = ${cast(key.keyId.toLowerCase(), "text")}`
+    : raw("");
+  const [rows] = await executor.batch([
+    toStatement(ucSql`SELECT x.pin FROM (
+  SELECT ${raw(fromMainFieldSql("r.models", "repositoryId"))} AS pin, r.created_at AS at FROM use_case_eval_runs r
+  WHERE r.workspace_id = ${ws} AND r.ci_key_id = ${cast(key.keyId, "uuid")} AND ${raw(fromMainSql("r.models"))}${settings}
+) x WHERE x.pin IS NOT NULL ORDER BY x.at, x.pin LIMIT 1`),
+  ]);
+  const pin = rows[0]?.pin;
+  return typeof pin === "string" && /^[0-9]{1,20}$/.test(pin) ? pin : null;
+}
+
 export interface CiKeyPrincipal {
   keyId: string;
   workspaceId: string;

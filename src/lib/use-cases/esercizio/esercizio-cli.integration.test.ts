@@ -305,8 +305,9 @@ test("POST /api/ci/impostazioni: solo da un push su main (il token di GitHub), c
     gh.header({ repository: o.repository ?? REPO, sha: o.sha ?? SHA, claims: o.claims, signer: o.signer, kid: o.kid });
   let runs = 0;
   const newRun = (code = CODE.uc1) => `gh-${71234567000 + ++runs}-${code}-impostazioni`;
-  const send = (headers: Record<string, string>, run = newRun(), b: Row = body) =>
-    call(routes.ci.POST, "ci/impostazioni", { method: "POST", key: created.value.key, body: b, headers: { "idempotency-key": run, ...headers } });
+  const send = (headers: Record<string, string>, run = newRun(), b: Row = body, key = created.value.key) =>
+    call(routes.ci.POST, "ci/impostazioni", { method: "POST", key, body: b, headers: { "idempotency-key": run, ...headers } });
+  const pinOf = async () => ((await q(`SELECT step_thresholds FROM use_case_agent_settings WHERE use_case_id = $1`, [ids.uc1]))[0]?.step_thresholds as Row | undefined)?._da_main as Row | undefined;
   const count = async () => (await q(`SELECT count(*)::int AS n FROM use_case_agent_settings WHERE use_case_id = $1`, [ids.uc1]))[0].n;
 
   // La chiave della CI è un segreto che ogni ramo legge: senza il token di un push su main del repository della chiave,
@@ -351,7 +352,7 @@ test("POST /api/ci/impostazioni: solo da un push su main (il token di GitHub), c
     judges: [{ key: "fonte_prezzo", question: "Il prezzo ha la sua fonte?", threshold: 0.95, critical: true, wholeOutput: false }],
   });
   const { at, ...facts } = stamp as Row;
-  assert.deepEqual(facts, { commit: SHA, repository: REPO, repositoryId: "123456789", ref: "refs/heads/main", run: "71234567890", attempt: "1" });
+  assert.deepEqual(facts, { commit: SHA, repository: REPO, repositoryId: "123456789", ref: "refs/heads/main", run: "71234567890", attempt: "1", keyId: created.value.keyId });
   assert.ok(Math.abs(Date.parse(String(at)) - Date.now()) < 120_000, String(at));
   assert.ok(!JSON.stringify(saved).includes("persona-della-ci"), "mai chi ha unito");
   const read = await ex.loadExerciseFacts(exec, T1());
@@ -411,6 +412,22 @@ test("POST /api/ci/impostazioni: solo da un push su main (il token di GitHub), c
     gh.down(false);
     gh.later(-61_000);
   }
+
+  // La chiave è legata al repository del suo primo token verificato (`repository_id` 123456789): un repository cancellato e
+  // ricreato da altri con lo stesso nome ha un altro id, e con la chiave rubata non manda niente (403, niente cambia).
+  const recreated = await send(oidc({ claims: { repository_id: "987654321" } }));
+  assert.deepEqual([recreated.status, codeOf(recreated)], [403, "altro_repository"], recreated.text);
+  assert.equal((recreated.json.errore as Row).messaggio, CI_ERRORS.altro_repository.message);
+  assert.deepEqual([(await pinOf())?.repositoryId, (await pinOf())?.keyId], ["123456789", created.value.keyId]);
+  // Una chiave nuova (qui la rotazione) parte libera: si lega al suo primo token verificato, e da lì vale lo stesso.
+  const rotatedKey = await ciKeys.rotateCiKey(exec, { workspaceId: ids.ws, repo: REPO, actor: { userId: ids.manager }, lsDomains: LS });
+  assert.ok(rotatedKey.ok, rotatedKey.ok ? "" : rotatedKey.code);
+  ciKeyIds.push(rotatedKey.value.keyId);
+  const fresh = await send(oidc({ claims: { repository_id: "987654321" } }), newRun(), body, rotatedKey.value.key);
+  assert.equal(fresh.status, 200, fresh.text);
+  assert.deepEqual([(await pinOf())?.repositoryId, (await pinOf())?.keyId], ["987654321", rotatedKey.value.keyId]);
+  const back = await send(oidc(), newRun(), body, rotatedKey.value.key);
+  assert.deepEqual([back.status, codeOf(back)], [403, "altro_repository"], "la chiave nuova è legata al suo primo repository");
   afterQueue().splice(0);
 });
 
