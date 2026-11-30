@@ -76,16 +76,16 @@ test("la coda della fabbrica: i repository indietro con il modello, o senza vers
   assert.match(queue[1].text, /Ha il modello 1\.2\.0, c'è il 1\.3\.0: «unbundle aggiorna»/);
 });
 
-test("(8.2b) il modello di oggi è la 1.8.0 (le evals dalla CI; la 1.7.0 i casi senza AI): i repository con la 1.7.x o prima vanno in coda per «unbundle aggiorna»", () => {
-  assert.equal(AGENT_FACTORY_TEMPLATE_VERSION, "1.8.0");
+test("(8.3a) il modello di oggi è la 1.9.0 (l'esercizio; la 1.8.0 le evals dalla CI): i repository con la 1.8.x o prima vanno in coda per «unbundle aggiorna»", () => {
+  assert.equal(AGENT_FACTORY_TEMPLATE_VERSION, "1.9.0");
   const queue = factoryQueue([
     { repo: "Voltaen/beta-rosa", templateVersion: "1.6.0" },
-    { repo: "Voltaen/alfa-esploso", templateVersion: "1.7.0" },
-    { repo: "Voltaen/gamma-esploso", templateVersion: "1.8.0" },
+    { repo: "Voltaen/alfa-esploso", templateVersion: "1.8.0" },
+    { repo: "Voltaen/gamma-esploso", templateVersion: "1.9.0" },
   ]);
   assert.deepEqual(queue, [
-    { repo: "Voltaen/alfa-esploso", text: "Ha il modello 1.7.0, c'è il 1.8.0: «unbundle aggiorna» apre la pull request." },
-    { repo: "Voltaen/beta-rosa", text: "Ha il modello 1.6.0, c'è il 1.8.0: «unbundle aggiorna» apre la pull request." },
+    { repo: "Voltaen/alfa-esploso", text: "Ha il modello 1.8.0, c'è il 1.9.0: «unbundle aggiorna» apre la pull request." },
+    { repo: "Voltaen/beta-rosa", text: "Ha il modello 1.6.0, c'è il 1.9.0: «unbundle aggiorna» apre la pull request." },
   ]);
 });
 

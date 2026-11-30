@@ -29,10 +29,14 @@ import type { Step } from "../esercizio/vocab.ts";
  * (9b) La 1.6.0: il contesto del cliente nella CLI (`context --contesto`, `contesto`, `nota`, `impara`, `CONTESTO.md`
  * nel pacchetto). Unita sul main del modello il 18/11/2026; Unbundle la serve dal rilascio 9b (19/11).
  * (8.2b) La 1.7.0 (i casi senza AI) e la 1.8.0 (`unbundle ci evals`, `ci casi`, `ci banco`: le evals dalla CI di main):
- * sul main del modello dal 30/11/2026 (PR #8 e #10). Con il rilascio «solo da main» le evals della 1.8.0 arrivano non
- * verificate (la 1.8.0 non manda il token OIDC di GitHub): si vedono in «Qualità», non contano per la G2.
+ * sul main del modello dal 30/11/2026 (PR #8 e #10). Le evals della 1.8.0 arrivano non verificate (non manda il token
+ * OIDC di GitHub): si vedono in «Qualità», non contano per la G2.
+ * (8.3a) La 1.9.0, l'«Esercizio» (stato, gradini, esiti, giudici, battito; impostazioni e evals con il token OIDC di
+ * GitHub): sul main del modello dal 30/11/2026 (PR #11). Unbundle la propone dal rilascio «solo da main» (1/12), che la
+ * verifica. Prima di aggiornare un repository: le righe di CODEOWNERS e la protezione di main della PR #11; per un agente
+ * già al lavoro, il gradino di partenza con `use-case-admin esercizio-gradino` prima dell'unione.
  */
-export const AGENT_FACTORY_TEMPLATE_VERSION = "1.8.0";
+export const AGENT_FACTORY_TEMPLATE_VERSION = "1.9.0";
 
 /** (8.0c) Il repository modello dell'Agent Factory: non è mai il repository di un cliente, per nessuno. */
 export const AGENT_FACTORY_TEMPLATE_REPO = "Voltaen/agent-factory-modello";
