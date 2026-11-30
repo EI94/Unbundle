@@ -362,23 +362,30 @@ test("POST /api/ci/impostazioni: solo da un push su main (il token di GitHub), c
     { errori: 0.08 },
   ]);
 
-  // (Revisione del modello 1.9.0) Con le impostazioni di main a 1.9.0, le sintesi degli ultimi 7 giorni senza gradino si
-  // dicono a chi costruisce (CLI e pagina), non al cliente.
+  // (Revisione del modello 1.9.0) Con le impostazioni di main a 1.9.0, le sintesi degli ultimi 7 giorni del modello 1.N
+  // (con `id` o `rilascio`) senza gradino si dicono a chi costruisce (CLI e pagina), non al cliente. Quelle della 1.6.0
+  // (senza i campi nuovi) no, anche nei giorni subito dopo il passaggio; quelle più vecchie di 7 giorni no.
   await q(
-    `INSERT INTO use_case_agent_runs (workspace_id, use_case_id, outcome, duration_ms, occurred_at, step) SELECT $1, $2, 'fatto', 900, now() - make_interval(mins => g), CASE WHEN g <= 2 THEN NULL ELSE '0_ombra' END FROM generate_series(1, 5) g`,
+    `INSERT INTO use_case_agent_runs (workspace_id, use_case_id, outcome, duration_ms, occurred_at, run_ref, release_ref, step)
+     SELECT $1, $2, 'fatto', 900, now() - make_interval(mins => g),
+       CASE WHEN g IN (1, 3) THEN 'run_senza_gradino_' || g END,
+       CASE WHEN g IN (2, 3) THEN 'abcdef0' END,
+       CASE WHEN g <= 3 THEN NULL ELSE '1_propone' END
+     FROM generate_series(1, 6) g`,
     [ids.ws, ids.uc1],
   );
-  await q(`INSERT INTO use_case_agent_runs (workspace_id, use_case_id, outcome, duration_ms, occurred_at) VALUES ($1, $2, 'fatto', 900, now() - interval '8 days')`, [ids.ws, ids.uc1]);
-  assert.equal((await ex.loadExerciseFacts(exec, T1())).steplessWeek, 2, "solo gli ultimi 7 giorni");
-  assert.ok(String((await cliGet("lead")).json.testo).split("\n").includes(EXERCISE_TEXT.stepMissing(2)), "a chi costruisce");
-  assert.ok(!String((await cliGet("board")).json.testo).includes(EXERCISE_TEXT.stepMissing(2)), "al cliente no");
+  await q(`INSERT INTO use_case_agent_runs (workspace_id, use_case_id, outcome, duration_ms, occurred_at) VALUES ($1, $2, 'fatto', 900, now() - interval '2 hours')`, [ids.ws, ids.uc1]);
+  await q(`INSERT INTO use_case_agent_runs (workspace_id, use_case_id, outcome, duration_ms, occurred_at, run_ref) VALUES ($1, $2, 'fatto', 900, now() - interval '8 days', 'run_vecchia_0001')`, [ids.ws, ids.uc1]);
+  assert.equal((await ex.loadExerciseFacts(exec, T1())).steplessWeek, 3, "le tre del modello 1.N degli ultimi 7 giorni; non quella della 1.6.0, non quella di 8 giorni fa");
+  assert.ok(String((await cliGet("lead")).json.testo).split("\n").includes(EXERCISE_TEXT.stepMissing(3)), "a chi costruisce");
+  assert.ok(!String((await cliGet("board")).json.testo).includes(EXERCISE_TEXT.stepMissing(3)), "al cliente no");
 
   // Le impostazioni ricevute prima di questo rilascio (senza il segno): restano nella tabella, ma non si leggono; le soglie
   // tornano quelle del catalogo finché main non le manda di nuovo (e senza la versione del modello niente riga del gradino).
   await q(`UPDATE use_case_agent_settings SET step_thresholds = step_thresholds - '_da_main' WHERE use_case_id = $1`, [ids.uc1]);
   assert.equal(await count(), 1, "la riga resta");
   assert.equal((await ex.loadExerciseFacts(exec, T1())).settings, null, "non si legge");
-  assert.ok(!String((await cliGet("lead")).json.testo).includes(EXERCISE_TEXT.stepMissing(2)));
+  assert.ok(!String((await cliGet("lead")).json.testo).includes(EXERCISE_TEXT.stepMissing(3)));
   // Un segno scritto da un corpo non c'è: le chiavi delle soglie sono solo gradini.
   const forged = await send(oidc(), newRun(), { ...body, gradini: { soglie: { _da_main: { senzaCorrezioni: 0.5 } } } });
   assert.equal(forged.status, 400, forged.text);

@@ -161,7 +161,7 @@ LEFT JOIN uc_cases c ON c.portfolio_use_case_id = u.id AND c.workspace_id = u.wo
 LEFT JOIN use_case_agent_state s ON s.use_case_id = u.id AND s.workspace_id = u.workspace_id
 LEFT JOIN use_case_agent_settings st ON st.use_case_id = u.id AND st.workspace_id = u.workspace_id AND ${raw(fromMainSql("st.step_thresholds"))}
 WHERE u.id = ${uc} AND u.workspace_id = ${ws}`),
-    toStatement(ucSql`SELECT ${RUN_COUNTS}, count(r.id) FILTER (WHERE r.step IS NULL)::int AS stepless,
+    toStatement(ucSql`SELECT ${RUN_COUNTS}, count(r.id) FILTER (WHERE r.step IS NULL AND (r.run_ref IS NOT NULL OR r.release_ref IS NOT NULL))::int AS stepless,
   (SELECT count(*)::int FROM use_case_judgments j WHERE j.workspace_id = ${ws} AND j.use_case_id = ${uc} AND j.created_at > ${at} - interval '7 days') AS judged,
   (SELECT count(*)::int FROM use_case_judgments j WHERE j.workspace_id = ${ws} AND j.use_case_id = ${uc} AND j.created_at > ${at} - interval '7 days' AND j.passed) AS judged_passed
 FROM use_case_agent_runs r WHERE ${runsOf} AND r.occurred_at > ${at} - interval '7 days'`),

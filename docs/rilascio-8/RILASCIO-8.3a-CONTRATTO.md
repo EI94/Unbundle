@@ -105,10 +105,11 @@ Il modello 1.N aggiunge (tutti facoltativi, una sintesi senza è quella di prima
   una sintesi che non arriva non ferma mai l'agente.
 - A ogni sintesi Unbundle controlla gli allarmi del caso, al massimo una volta al minuto (§5).
 - (Revisione del modello 1.9.0) Dal modello 1.9.0 ogni sintesi manda `gradino`. Quando le impostazioni di main (§4.1,
-  `versioneModello`) dicono 1.9.0 o dopo, le sintesi degli ultimi 7 giorni senza `gradino` si contano e «Esercizio» lo dice a
-  chi costruisce, nella pagina e nella CLI: «N sintesi degli ultimi 7 giorni non dicono il gradino: con il modello 1.9 ogni
-  sintesi lo manda…». Non passano più in silenzio come quelle della 1.6.0. È una riga dello stato, non un allarme (nessun tipo
-  nuovo); al cliente non si mostra.
+  `versioneModello`) dicono 1.9.0 o dopo, le sintesi degli ultimi 7 giorni con i campi del modello 1.N (`id` o `rilascio`) ma
+  senza `gradino` si contano e «Esercizio» lo dice a chi costruisce, nella pagina e nella CLI: «N sintesi degli ultimi 7 giorni
+  non dicono il gradino: con il modello 1.9 ogni sintesi lo manda…». Non passano più in silenzio come quelle della 1.6.0, che
+  invece non contano (nemmeno nei giorni subito dopo il passaggio alla 1.9.0). È una riga dello stato, non un allarme (nessun
+  tipo nuovo); al cliente non si mostra.
 
 ### 3.2 `GET /api/agente/stato?caso=XX-0049` · acceso o fermo, gradino, giudici
 

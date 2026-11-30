@@ -125,7 +125,10 @@ export interface ExerciseFacts {
   hasRuns: boolean;
   lastRunAt: Date | null;
   week: RunCounts;
-  /** Le sintesi degli ultimi 7 giorni senza `gradino` (il modello 1.6.0 non lo manda; dal 1.9.0 sempre). */
+  /**
+   * Le sintesi degli ultimi 7 giorni con i campi del modello 1.N (`id` o `rilascio`) ma senza `gradino`. Quelle della 1.6.0
+   * (senza i campi nuovi, e senza gradino) non contano, nemmeno nei giorni subito dopo il passaggio alla 1.9.0.
+   */
   steplessWeek: number;
   weeks: WeekFacts[];
   alerts: OpenAlert[];
@@ -181,9 +184,9 @@ export interface ExerciseView {
   /** Le misure fotografate alla richiesta del gradino aperta (quelle che vede l'AI Board), o null. */
   requestSnapshot: { at: Date; measures: Record<string, unknown> } | null;
   /**
-   * (Revisione del modello 1.9.0) Le sintesi degli ultimi 7 giorni senza `gradino` di un caso il cui `agent.yaml` dice il
-   * modello 1.9.0 o dopo, che lo manda sempre: la sezione lo dice a chi costruisce, invece di lasciarle senza gradino come
-   * quelle della 1.6.0. 0 altrimenti.
+   * (Revisione del modello 1.9.0) Le sintesi degli ultimi 7 giorni del modello 1.N senza `gradino` (`steplessWeek`), di un
+   * caso il cui `agent.yaml` di main dice il modello 1.9.0 o dopo, che lo manda sempre: la sezione lo dice a chi costruisce,
+   * invece di lasciarle senza gradino come quelle della 1.6.0. 0 altrimenti.
    */
   stepMissing: number;
 }

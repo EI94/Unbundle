@@ -65,7 +65,7 @@ export const EXERCISE_TEXT = Object.freeze({
   historyUnread: "registrato; l'agente non lo legge ancora",
   // (Revisione del modello 1.9.0) Le sintesi senza `gradino` di un agente che lo dovrebbe mandare: non si leggono come «in ombra».
   stepMissing: (n: number) =>
-    `${n === 1 ? "Una sintesi degli ultimi 7 giorni non dice" : `${intIt(n)} sintesi degli ultimi 7 giorni non dicono`} il gradino: con il modello 1.9 ogni sintesi lo manda. Finché manca, Unbundle non sa a che gradino ha lavorato l'agente: controlla il componente della telemetria.`,
+    `${n === 1 ? "Una sintesi degli ultimi 7 giorni non dice" : `${intIt(n)} sintesi degli ultimi 7 giorni non dicono`} il gradino: con il modello 1.9 ogni sintesi lo manda. Finché manca, Unbundle non sa a che gradino ha lavorato l'agente: controlla la telemetria dell'agente.`,
   // (Revisione) All'AI Board le misure fotografate alla richiesta, quelle che l'agente aveva mandato.
   requestMeasures: (on: string, kind: "ombra" | "senza_correzioni" | "giudici", now: number | null, ratio: number | null, weeks: number | null, total: number | null) => {
     const measure = kind === "ombra" ? "uguale alle persone" : kind === "giudici" ? "giudici sul lavoro fatto da solo" : "senza correzioni";
