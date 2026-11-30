@@ -74,6 +74,6 @@ export function exerciseCliPayload(code: string, read: { facts: ExerciseFacts; v
       chiudereAllarmi: a.closeAlert,
       rivedereGiudizi: a.reviewJudgments,
     },
-    testo: exerciseCliText(code, v),
+    testo: exerciseCliText(code, v, { builder: keys !== null }),
   };
 }

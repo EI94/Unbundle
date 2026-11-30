@@ -6,7 +6,7 @@ import { exerciseCliPayload } from "./cli.ts";
 import { EMPTY_COUNTS } from "./measures.ts";
 import { exerciseAbilities, type ExerciseCaseFacts } from "./rules.ts";
 import { AGENT_KEY_TEXT, ALERT_TEXT, EXERCISE_CARD_TEXT, EXERCISE_FACTORY_TEXT, EXERCISE_REFUSALS, EXERCISE_TEXT, STEP_TEXT, exerciseBriefLine } from "./text.ts";
-import { AGENT_CHANGING_EVENTS, alertLine, alertTodoText, alertValueText, exerciseCliText, exercisePrimary, exerciseView, requestMeasuresLine, type ExerciseFacts, type OpenAlert } from "./view.ts";
+import { AGENT_CHANGING_EVENTS, STEP_REQUIRED_FROM_TEMPLATE, alertLine, alertTodoText, alertValueText, exerciseCliText, exercisePrimary, exerciseView, requestMeasuresLine, templateAtLeast, type ExerciseFacts, type OpenAlert } from "./view.ts";
 import type { AgentKeyRow } from "./keys.ts";
 import { ALERT_KINDS, type Step } from "./vocab.ts";
 
@@ -45,6 +45,7 @@ function facts(o: Partial<ExerciseFacts> = {}): ExerciseFacts {
     hasRuns: true,
     lastRunAt: new Date("2027-03-12T10:40:00.000Z"),
     week: { ...EMPTY_COUNTS, runs: 1240, done: 1000, toPerson: 223, outcomes: 300, clean: 279, costSum: 4.96, costRuns: 1240 },
+    steplessWeek: 0,
     weeks: [],
     alerts: [],
     lastCriticalAt: null,
@@ -84,7 +85,7 @@ test("la riga dello stato: acceso con il gradino e gli allarmi; fermo con quando
 test("le altre righe: il gradino chiesto; l'agente che non legge lo stato da 10 minuti lavora al gradino di riserva", () => {
   const asked = exerciseView(facts({ requestedStep: "3_da_solo_con_soglia", requestedAt: new Date("2027-03-10T09:00:00.000Z") }), FMT);
   assert.equal(asked.requestLine, "Il gradino 3 aspetta l'ok dell'AI Board, chiesto il 10/03.");
-  const settings = { commit: "a".repeat(40), recipe: null, profile: null, fallbackStep: "1_propone" as Step, targetStep: null, limits: null, stepThresholds: {}, alertThresholds: {}, judges: [], traceBase: null };
+  const settings = { commit: "a".repeat(40), templateVersion: null, recipe: null, profile: null, fallbackStep: "1_propone" as Step, targetStep: null, limits: null, stepThresholds: {}, alertThresholds: {}, judges: [], traceBase: null };
   const silent = exerciseView(facts({ lastReadAt: new Date("2027-03-12T10:33:00.000Z"), settings }), FMT);
   assert.equal(silent.notReadingLine, "L'agente non legge lo stato da 12 minuti: lavora al gradino di riserva (1).");
   assert.equal(exerciseView(facts({ lastReadAt: new Date("2027-03-12T10:40:00.000Z") }), FMT).notReadingLine, null);
@@ -103,7 +104,7 @@ test("i numeri: «senza correzioni» da 20 esiti in su; al gradino obiettivo da 
   const v = exerciseView(facts(), FMT);
   assert.equal(v.quality, 0.93);
   assert.equal(exerciseView(facts({ week: { ...EMPTY_COUNTS, runs: 50, outcomes: 10, clean: 10 } }), FMT).quality, null);
-  const settings = { commit: "a".repeat(40), recipe: null, profile: null, fallbackStep: null, targetStep: "2_approva_una_persona" as Step, limits: null, stepThresholds: {}, alertThresholds: {}, judges: [], traceBase: null };
+  const settings = { commit: "a".repeat(40), templateVersion: null, recipe: null, profile: null, fallbackStep: null, targetStep: "2_approva_una_persona" as Step, limits: null, stepThresholds: {}, alertThresholds: {}, judges: [], traceBase: null };
   assert.equal(exerciseView(facts({ settings, stepSince: new Date("2027-02-20T08:00:00.000Z") }), FMT).atTargetSince?.toISOString(), "2027-02-20T08:00:00.000Z");
   assert.equal(exerciseView(facts({ settings }), FMT).atTargetSince, null, "da 11 giorni: non ancora");
 });
@@ -112,6 +113,7 @@ test("la coda dei giudizi: al più 5 per giudice a settimana, meno i già rivist
   const items = (judge: string, n: number) => Array.from({ length: n }, (_, i) => ({ id: `${judge}-${i}`, judge, runRef: `run_${judge}_${i}0000`, passed: false, criterion: null, traceUrl: null }));
   const settings = {
     commit: "a".repeat(40),
+    templateVersion: null,
     recipe: null,
     profile: null,
     fallbackStep: null,
@@ -165,6 +167,7 @@ test("gli allarmi in una riga: il valore, il solito, da quando; per «Da fare pe
 test("la CLI: le righe del §4.2 «Testi: CLI»; mai la chiave, mai una persona; i giudizi da rivedere solo a chi costruisce", () => {
   const settings = {
     commit: "a".repeat(40),
+    templateVersion: null,
     recipe: null,
     profile: null,
     fallbackStep: null,
@@ -247,6 +250,41 @@ test("(revisione) l'agente non ha mai letto lo stato: la vista lo dice, la CLI p
   }
   assert.ok(EXERCISE_TEXT.stopToday.includes("AGENT_FACTORY_SPENTO=1") && EXERCISE_TEXT.stopToday.includes("AGENT_FACTORY_INTERRUTTORE_URL"));
   assert.deepEqual(findForbidden(EXERCISE_TEXT.stopTodayClient, "cliente"), [], "ai ruoli del cliente niente gergo");
+});
+
+test("(revisione del modello 1.9.0) le sintesi senza gradino di un agente 1.9: la vista le conta, la CLI lo dice; con la 1.6.0 no", () => {
+  const settings = (templateVersion: string | null) => ({
+    commit: "a".repeat(40),
+    templateVersion,
+    recipe: null,
+    profile: null,
+    fallbackStep: null,
+    targetStep: null,
+    limits: null,
+    stepThresholds: {},
+    alertThresholds: {},
+    judges: [],
+    traceBase: null,
+  });
+  const v19 = exerciseView(facts({ settings: settings("1.9.0"), steplessWeek: 3 }), FMT);
+  assert.equal(v19.stepMissing, 3);
+  assert.ok(exerciseCliText("XX-0049", v19, { builder: true }).split("\n").includes(EXERCISE_TEXT.stepMissing(3)));
+  assert.ok(!exerciseCliText("XX-0049", v19).includes("non dic"), "ai ruoli del cliente no, come nella pagina");
+  assert.match(EXERCISE_TEXT.stepMissing(3), /^3 sintesi degli ultimi 7 giorni non dicono il gradino/);
+  assert.match(EXERCISE_TEXT.stepMissing(1), /^Una sintesi degli ultimi 7 giorni non dice il gradino/);
+  assert.equal(exerciseView(facts({ settings: settings("1.10.2"), steplessWeek: 1 }), FMT).stepMissing, 1, "anche dopo la 1.9");
+  // Il modello 1.6.0 non manda il gradino; senza impostazioni da main non si sa; nessuna sintesi senza: niente da dire.
+  for (const f of [facts({ settings: settings("1.6.0"), steplessWeek: 5 }), facts({ settings: settings(null), steplessWeek: 5 }), facts({ settings: null, steplessWeek: 5 }), facts({ settings: settings("1.9.0"), steplessWeek: 0 })]) {
+    const v = exerciseView(f, FMT);
+    assert.equal(v.stepMissing, 0);
+    assert.ok(!exerciseCliText("XX-0049", v, { builder: true }).includes("non dic"));
+  }
+  assert.equal(templateAtLeast("1.9.0", STEP_REQUIRED_FROM_TEMPLATE), true);
+  assert.equal(templateAtLeast("1.8.9", STEP_REQUIRED_FROM_TEMPLATE), false);
+  assert.equal(templateAtLeast("2.0.0", STEP_REQUIRED_FROM_TEMPLATE), true);
+  assert.equal(templateAtLeast("1.9", STEP_REQUIRED_FROM_TEMPLATE), false, "una versione che non si legge");
+  assert.equal(templateAtLeast(null, STEP_REQUIRED_FROM_TEMPLATE), false);
+  assert.deepEqual(findForbidden(EXERCISE_TEXT.stepMissing(2), "cliente").map((m) => m.match), [], "nessun gergo, anche se la legge chi costruisce");
 });
 
 test("(revisione) «Chiedi», «Pronto» e la riga della fabbrica solo con l'agente acceso, nessuna richiesta aperta, dal collaudo in poi", () => {

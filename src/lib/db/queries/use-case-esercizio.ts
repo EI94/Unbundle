@@ -150,7 +150,7 @@ export async function loadExerciseFacts(executor: UcExecutor, target: ExerciseTa
   s.use_case_id IS NOT NULL AS has_state, s.active, s.step, s.step_since, s.requested_step, s.requested_at, s.version, s.stopped_at, s.stopped_side, s.stopped_note,
   s.judges_on, s.judges_sample::float8 AS judges_sample, s.judges_cap_usd::float8 AS judges_cap_usd, s.judges_cap_note, s.last_read_at, s.last_heartbeat_at,
   s.ready_notified_step, s.trial_notified,
-  st.commit_sha, st.recipe, st.profile, st.fallback_step, st.target_step, st.limits, st.step_thresholds, st.alert_thresholds, st.judges AS judge_settings, st.trace_base,
+  st.commit_sha, st.template_version AS settings_template, st.recipe, st.profile, st.fallback_step, st.target_step, st.limits, st.step_thresholds, st.alert_thresholds, st.judges AS judge_settings, st.trace_base,
   EXISTS (SELECT 1 FROM uc_case_members m WHERE m.case_id = c.id AND m.role = 'ai_board') AS board_in_team,
   (SELECT p.monthly_cost_eur::float8 FROM use_case_projects p WHERE p.workspace_id = u.workspace_id AND p.use_case_id = u.id AND p.status = 'approvato' ORDER BY p.version DESC LIMIT 1) AS estimate_eur,
   (SELECT max(r.occurred_at) FROM use_case_agent_runs r WHERE ${runsOf}) AS last_run_at,
@@ -161,7 +161,7 @@ LEFT JOIN uc_cases c ON c.portfolio_use_case_id = u.id AND c.workspace_id = u.wo
 LEFT JOIN use_case_agent_state s ON s.use_case_id = u.id AND s.workspace_id = u.workspace_id
 LEFT JOIN use_case_agent_settings st ON st.use_case_id = u.id AND st.workspace_id = u.workspace_id AND ${raw(fromMainSql("st.step_thresholds"))}
 WHERE u.id = ${uc} AND u.workspace_id = ${ws}`),
-    toStatement(ucSql`SELECT ${RUN_COUNTS},
+    toStatement(ucSql`SELECT ${RUN_COUNTS}, count(r.id) FILTER (WHERE r.step IS NULL)::int AS stepless,
   (SELECT count(*)::int FROM use_case_judgments j WHERE j.workspace_id = ${ws} AND j.use_case_id = ${uc} AND j.created_at > ${at} - interval '7 days') AS judged,
   (SELECT count(*)::int FROM use_case_judgments j WHERE j.workspace_id = ${ws} AND j.use_case_id = ${uc} AND j.created_at > ${at} - interval '7 days' AND j.passed) AS judged_passed
 FROM use_case_agent_runs r WHERE ${runsOf} AND r.occurred_at > ${at} - interval '7 days'`),
@@ -254,6 +254,7 @@ WHERE workspace_id = ${ws} AND use_case_id = ${uc} ORDER BY created_at DESC LIMI
     settings: h.commit_sha
       ? {
           commit: String(h.commit_sha),
+          templateVersion: text(h.settings_template),
           recipe: text(h.recipe),
           profile: (PROFILES as readonly unknown[]).includes(h.profile) ? (h.profile as Profile) : null,
           fallbackStep: stepOr(h.fallback_step, null),
@@ -268,6 +269,7 @@ WHERE workspace_id = ${ws} AND use_case_id = ${uc} ORDER BY created_at DESC LIMI
     hasRuns: rowDate(h.last_run_at) !== null,
     lastRunAt: rowDate(h.last_run_at),
     week: countsOf(week[0]),
+    steplessWeek: num(week[0]?.stepless),
     weeks: weeks.map((w) => {
       const auto = autoWeeks.find((a) => num(a.n) === num(w.n));
       return { outcomes: num(w.outcomes), clean: num(w.clean), autoJudged: num(auto?.judged), autoPassed: num(auto?.passed) } satisfies WeekFacts;

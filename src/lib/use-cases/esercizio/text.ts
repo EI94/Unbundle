@@ -63,6 +63,9 @@ export const EXERCISE_TEXT = Object.freeze({
     "Per fermarlo adesso: l'interruttore dell'agente (l'indirizzo di AGENT_FACTORY_INTERRUTTORE_URL risponde {\"acceso\": false}: vale in 30 secondi), oppure AGENT_FACTORY_SPENTO=1 nelle variabili del progetto Vercel dell'agente, con un deploy nuovo.",
   stopTodayClient: "Per fermarlo adesso, chiedi al team del caso: lo spegne con l'interruttore dell'agente.",
   historyUnread: "registrato; l'agente non lo legge ancora",
+  // (Revisione del modello 1.9.0) Le sintesi senza `gradino` di un agente che lo dovrebbe mandare: non si leggono come «in ombra».
+  stepMissing: (n: number) =>
+    `${n === 1 ? "Una sintesi degli ultimi 7 giorni non dice" : `${intIt(n)} sintesi degli ultimi 7 giorni non dicono`} il gradino: con il modello 1.9 ogni sintesi lo manda. Finché manca, Unbundle non sa a che gradino ha lavorato l'agente: controlla il componente della telemetria.`,
   // (Revisione) All'AI Board le misure fotografate alla richiesta, quelle che l'agente aveva mandato.
   requestMeasures: (on: string, kind: "ombra" | "senza_correzioni" | "giudici", now: number | null, ratio: number | null, weeks: number | null, total: number | null) => {
     const measure = kind === "ombra" ? "uguale alle persone" : kind === "giudici" ? "giudici sul lavoro fatto da solo" : "senza correzioni";
