@@ -110,6 +110,8 @@ export interface ExerciseFacts {
   estimateMonthlyEur: number | null;
   settings: {
     commit: string;
+    /** `versioneModello` di `agent.yaml` (le impostazioni «da main»): dal modello 1.9.0 ogni sintesi dice il gradino. */
+    templateVersion: string | null;
     recipe: string | null;
     profile: Profile | null;
     fallbackStep: Step | null;
@@ -123,6 +125,11 @@ export interface ExerciseFacts {
   hasRuns: boolean;
   lastRunAt: Date | null;
   week: RunCounts;
+  /**
+   * Le sintesi degli ultimi 7 giorni con i campi del modello 1.N (`id` o `rilascio`) ma senza `gradino`. Quelle della 1.6.0
+   * (senza i campi nuovi, e senza gradino) non contano, nemmeno nei giorni subito dopo il passaggio alla 1.9.0.
+   */
+  steplessWeek: number;
   weeks: WeekFacts[];
   alerts: OpenAlert[];
   lastCriticalAt: Date | null;
@@ -176,6 +183,25 @@ export interface ExerciseView {
   judgesCapped: boolean;
   /** Le misure fotografate alla richiesta del gradino aperta (quelle che vede l'AI Board), o null. */
   requestSnapshot: { at: Date; measures: Record<string, unknown> } | null;
+  /**
+   * (Revisione del modello 1.9.0) Le sintesi degli ultimi 7 giorni del modello 1.N senza `gradino` (`steplessWeek`), di un
+   * caso il cui `agent.yaml` di main dice il modello 1.9.0 o dopo, che lo manda sempre: la sezione lo dice a chi costruisce,
+   * invece di lasciarle senza gradino come quelle della 1.6.0. 0 altrimenti.
+   */
+  stepMissing: number;
+}
+
+/** Dal modello 1.9.0 ogni sintesi dice il gradino con cui l'esecuzione ha lavorato. */
+export const STEP_REQUIRED_FROM_TEMPLATE = "1.9.0";
+
+/** Vero se la versione del modello `v` («1.9.0») è almeno `min`; una versione che non si legge no. */
+export function templateAtLeast(v: string | null | undefined, min: string): boolean {
+  const parse = (s: string) => (/^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$/.test(s) ? s.split(".").map(Number) : null);
+  const a = v ? parse(v) : null;
+  const b = parse(min);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return true;
 }
 
 const minutes = (a: Date, b: Date) => Math.floor((a.getTime() - b.getTime()) / 60_000);
@@ -262,6 +288,7 @@ export function exerciseView(f: ExerciseFacts, fmt: { day: (d: Date) => string; 
     history: f.history,
     atTargetSince,
     notReadYet: f.lastReadAt === null,
+    stepMissing: templateAtLeast(f.settings?.templateVersion, STEP_REQUIRED_FROM_TEMPLATE) ? f.steplessWeek : 0,
     readyToAsk,
     judgesCapped: f.judges.on && f.judges.capUsd !== null && f.judges.monthSpendUsd >= f.judges.capUsd,
     requestSnapshot: request?.measures ? { at: request.at, measures: request.measures } : null,
@@ -348,13 +375,17 @@ export function alertTodoText(a: Pick<OpenAlert, "kind" | "facts" | "judge">): s
   return EXERCISE_FACTORY_TEXT.todo.allarme(ALERT_TEXT[a.kind], alertValueText(a));
 }
 
-/** I testi del blocco della CLI (`unbundle esercizio`, §4.2 «Testi: CLI»). */
-export function exerciseCliText(code: string, v: ExerciseView): string {
+/**
+ * I testi del blocco della CLI (`unbundle esercizio`, §4.2 «Testi: CLI»). `builder`: chi costruisce (Lateral Space
+ * compreso) legge anche le sintesi senza gradino di un agente 1.9, come nella pagina.
+ */
+export function exerciseCliText(code: string, v: ExerciseView, o: { builder?: boolean } = {}): string {
   const lines: string[] = [];
   const state = v.active ? "acceso" : "fermo";
   const alerts = v.alerts.length === 0 ? "nessun allarme" : v.alerts.length === 1 ? "1 allarme" : `${v.alerts.length} allarmi`;
   lines.push(`${code} · ${state} · gradino ${stepNumber(v.step)} di 4 (${STEP_TEXT[v.step].short}) · ${alerts}`);
   if (v.notReadYet) lines.push(EXERCISE_TEXT.notReadYet);
+  if (o.builder && v.stepMissing > 0) lines.push(EXERCISE_TEXT.stepMissing(v.stepMissing));
   const n = v.numbers;
   const parts = [
     `${FORMAT.int(n.runs)} esecuzioni`,

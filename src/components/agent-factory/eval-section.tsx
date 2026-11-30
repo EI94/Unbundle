@@ -152,12 +152,12 @@ export function RunSource({ origin, ciLinks }: { origin: EvalRunOrigin | null; c
           data-source={origin.source}
           className="-my-3.5 inline-block py-3.5 text-foreground underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:my-0 sm:py-0"
         >
-          {evalSourceText(origin.source)}
+          {evalSourceText(origin)}
           <span className="sr-only">, {EVAL_TEXT.fromCiLink}</span>
         </a>
       ) : (
         <span data-slot="eval-source" data-source={origin.source}>
-          {evalSourceText(origin.source)}
+          {evalSourceText(origin)}
         </span>
       )}
     </>

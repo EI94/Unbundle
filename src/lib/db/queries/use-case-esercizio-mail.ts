@@ -14,6 +14,7 @@ import { ALERT_KINDS, SIDES, isStep, type AlertKind, type Side } from "../../use
 import { probeExternalBuilders } from "./use-case-builders.ts";
 import { exerciseAudienceMemberSql, type ExerciseEmailTemplate } from "./use-case-esercizio-notify.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
+import { fromMainSql } from "../../use-cases/ci/from-main.ts";
 import { loadSubprocessorAck } from "./uc-subprocessors.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,7 +41,7 @@ FROM uc_cases c
 LEFT JOIN use_case_agent_events e ON e.id = ${cast(eventId, "uuid")} AND e.use_case_id = c.portfolio_use_case_id AND e.workspace_id = c.workspace_id
 LEFT JOIN use_case_alerts a ON a.id = ${cast(alertId, "uuid")} AND a.use_case_id = c.portfolio_use_case_id AND a.workspace_id = c.workspace_id
 LEFT JOIN use_case_agent_state s ON s.use_case_id = c.portfolio_use_case_id AND s.workspace_id = c.workspace_id
-LEFT JOIN use_case_agent_settings st ON st.use_case_id = c.portfolio_use_case_id AND st.workspace_id = c.workspace_id
+LEFT JOIN use_case_agent_settings st ON st.use_case_id = c.portfolio_use_case_id AND st.workspace_id = c.workspace_id AND ${raw(fromMainSql("st.step_thresholds"))}
 WHERE c.id = ${cast(i.caseId, "uuid")} AND c.workspace_id = ${cast(i.workspaceId, "uuid")}${raw("")}`),
   ]);
   const r = rows[0];

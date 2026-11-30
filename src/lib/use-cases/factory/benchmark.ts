@@ -334,6 +334,11 @@ export interface EvalRunView {
    */
   ciRunUrl?: string | null;
   /**
+   * (Prove G2 solo dalla CI di main) Per la fonte `ci`: il token OIDC di GitHub ha verificato che arriva da un push su
+   * main (il segno «da main»). Senza, «dalla CI, non verificate da main»: valgono per «Qualità», non per il G2.
+   */
+  fromMain?: boolean;
+  /**
    * (Casi senza AI) Le evals di un caso senza AI ({@link evalRunWithoutAi}): nessun modello, nessun costo né token.
    * Dove manca vale no.
    */

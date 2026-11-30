@@ -428,6 +428,8 @@ export function runForCli(run: EvalRunView, opts: CliRunReadOptions = {}) {
     risultati: run.results.map(resultForCli),
     fonte,
     ci: fonte === "ci" && opts.ciLinks === true ? (run.ciRunUrl ?? null) : null,
+    // (Prove G2 solo da main) Arrivata dalla CI con il token di GitHub verificato: un campo in più, che la CLI di prima ignora.
+    daMain: fonte === "ci" && run.fromMain === true,
   };
 }
 

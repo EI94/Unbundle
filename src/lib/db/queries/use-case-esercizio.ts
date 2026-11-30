@@ -45,6 +45,7 @@ import { EXERCISE_REFUSALS, type ExerciseRefusal } from "../../use-cases/eserciz
 import { exerciseView, type ExerciseFacts, type ExerciseView } from "../../use-cases/esercizio/view.ts";
 import { ALERT_KINDS, EVENT_KINDS, EXERCISE_LIMITS, FIRST_STEP, PROFILES, SIDES, WEEKS_LOOKED, isStep, type AlertKind, type EventKind, type Profile, type Side, type Step } from "../../use-cases/esercizio/vocab.ts";
 import { TRACE_REF_RE } from "../use-case-hub-esercizio-ddl.ts";
+import { FROM_MAIN_KEY, fromMainSql, type FromMainStamp } from "../../use-cases/ci/from-main.ts";
 import { loadBuilderScope, NO_EXTERNAL_BUILDERS, type BuilderScope } from "./use-case-builders.ts";
 import { EXERCISE_AUDIENCE, exerciseEmailSql, exerciseNoticeSql, type ExerciseTarget } from "./use-case-esercizio-notify.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
@@ -149,7 +150,7 @@ export async function loadExerciseFacts(executor: UcExecutor, target: ExerciseTa
   s.use_case_id IS NOT NULL AS has_state, s.active, s.step, s.step_since, s.requested_step, s.requested_at, s.version, s.stopped_at, s.stopped_side, s.stopped_note,
   s.judges_on, s.judges_sample::float8 AS judges_sample, s.judges_cap_usd::float8 AS judges_cap_usd, s.judges_cap_note, s.last_read_at, s.last_heartbeat_at,
   s.ready_notified_step, s.trial_notified,
-  st.commit_sha, st.recipe, st.profile, st.fallback_step, st.target_step, st.limits, st.step_thresholds, st.alert_thresholds, st.judges AS judge_settings, st.trace_base,
+  st.commit_sha, st.template_version AS settings_template, st.recipe, st.profile, st.fallback_step, st.target_step, st.limits, st.step_thresholds, st.alert_thresholds, st.judges AS judge_settings, st.trace_base,
   EXISTS (SELECT 1 FROM uc_case_members m WHERE m.case_id = c.id AND m.role = 'ai_board') AS board_in_team,
   (SELECT p.monthly_cost_eur::float8 FROM use_case_projects p WHERE p.workspace_id = u.workspace_id AND p.use_case_id = u.id AND p.status = 'approvato' ORDER BY p.version DESC LIMIT 1) AS estimate_eur,
   (SELECT max(r.occurred_at) FROM use_case_agent_runs r WHERE ${runsOf}) AS last_run_at,
@@ -158,9 +159,9 @@ export async function loadExerciseFacts(executor: UcExecutor, target: ExerciseTa
 FROM use_cases u
 LEFT JOIN uc_cases c ON c.portfolio_use_case_id = u.id AND c.workspace_id = u.workspace_id
 LEFT JOIN use_case_agent_state s ON s.use_case_id = u.id AND s.workspace_id = u.workspace_id
-LEFT JOIN use_case_agent_settings st ON st.use_case_id = u.id AND st.workspace_id = u.workspace_id
+LEFT JOIN use_case_agent_settings st ON st.use_case_id = u.id AND st.workspace_id = u.workspace_id AND ${raw(fromMainSql("st.step_thresholds"))}
 WHERE u.id = ${uc} AND u.workspace_id = ${ws}`),
-    toStatement(ucSql`SELECT ${RUN_COUNTS},
+    toStatement(ucSql`SELECT ${RUN_COUNTS}, count(r.id) FILTER (WHERE r.step IS NULL AND (r.run_ref IS NOT NULL OR r.release_ref IS NOT NULL))::int AS stepless,
   (SELECT count(*)::int FROM use_case_judgments j WHERE j.workspace_id = ${ws} AND j.use_case_id = ${uc} AND j.created_at > ${at} - interval '7 days') AS judged,
   (SELECT count(*)::int FROM use_case_judgments j WHERE j.workspace_id = ${ws} AND j.use_case_id = ${uc} AND j.created_at > ${at} - interval '7 days' AND j.passed) AS judged_passed
 FROM use_case_agent_runs r WHERE ${runsOf} AND r.occurred_at > ${at} - interval '7 days'`),
@@ -253,6 +254,7 @@ WHERE workspace_id = ${ws} AND use_case_id = ${uc} ORDER BY created_at DESC LIMI
     settings: h.commit_sha
       ? {
           commit: String(h.commit_sha),
+          templateVersion: text(h.settings_template),
           recipe: text(h.recipe),
           profile: (PROFILES as readonly unknown[]).includes(h.profile) ? (h.profile as Profile) : null,
           fallbackStep: stepOr(h.fallback_step, null),
@@ -267,6 +269,7 @@ WHERE workspace_id = ${ws} AND use_case_id = ${uc} ORDER BY created_at DESC LIMI
     hasRuns: rowDate(h.last_run_at) !== null,
     lastRunAt: rowDate(h.last_run_at),
     week: countsOf(week[0]),
+    steplessWeek: num(week[0]?.stepless),
     weeks: weeks.map((w) => {
       const auto = autoWeeks.find((a) => num(a.n) === num(w.n));
       return { outcomes: num(w.outcomes), clean: num(w.clean), autoJudged: num(auto?.judged), autoPassed: num(auto?.passed) } satisfies WeekFacts;
@@ -763,11 +766,17 @@ WHERE s.workspace_id = ${ws} AND s.use_case_id = ANY(${cast([...useCaseIds], "uu
 
 // ─── Le impostazioni di agent.yaml ───────────────────────────────────
 
-/** Scrive le impostazioni di `agent.yaml` di main (dalla CI o da una persona): l'ultimo invio vale. */
-export async function saveAgentSettings(executor: UcExecutor, target: ExerciseTarget, s: AgentSettings, source: "ci" | "cli"): Promise<Result<{ salvate: true }>> {
+/**
+ * Scrive le impostazioni di `agent.yaml` di main, dalla CI con il token OIDC verificato: con il segno «da main»
+ * (`stamp`, sotto `_da_main` di `step_thresholds`). Chi legge le impostazioni legge solo le righe con il segno: quelle di
+ * prima di questo rilascio restano nella tabella e non valgono (le soglie del catalogo, finché main non le rimanda).
+ * L'ultimo invio vale.
+ */
+export async function saveAgentSettings(executor: UcExecutor, target: ExerciseTarget, s: AgentSettings, stamp: FromMainStamp): Promise<Result<{ salvate: true }>> {
   if (!(await esercizioStoreReady(executor))) return refuse("non_disponibile");
   const judges = s.judges.map((j) => ({ key: j.key, question: j.question, threshold: j.threshold, critical: j.critical, wholeOutput: j.wholeOutput }));
-  const thresholds = Object.fromEntries(Object.entries(s.stepThresholds).map(([k, t]) => [k, { ...t }]));
+  const thresholds = { ...Object.fromEntries(Object.entries(s.stepThresholds).map(([k, t]) => [k, { ...t }])), [FROM_MAIN_KEY]: stamp };
+  const source = "ci";
   await executor.batch([
     toStatement(ucSql`INSERT INTO use_case_agent_settings (use_case_id, workspace_id, commit_sha, template_version, source, recipe, profile, fallback_step, target_step, limits,
   step_thresholds, alert_thresholds, judges, benefits, trace_base, updated_at)

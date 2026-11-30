@@ -23,6 +23,7 @@
 import { CI_KEY_LIMITS, CI_REPO_RE, CI_RUN_URL_RE } from "../../db/use-case-hub-ci-keys-ddl.ts";
 import { evalRunFingerprint, parseEvalRun, type EvalRunInput } from "../factory/benchmark-input.ts";
 import { CI_COMMIT_RE, CI_KEY_ERRORS, CI_MAIN_BRANCH, checkCiRun, sameCiRepo, type CiRunRef } from "./keys.ts";
+import type { FromMainStamp } from "./from-main.ts";
 
 // ─── Limiti ──────────────────────────────────────────────────────────
 
@@ -50,6 +51,16 @@ export const CI_ERRORS = Object.freeze({
   origine: Object.freeze({ status: 403, message: "L'API della CI non si usa da un browser: la chiama «unbundle ci» da GitHub Actions." }),
   json: Object.freeze({ status: 415, message: "Serve un corpo JSON." }),
   troppo_grande: Object.freeze({ status: 413, message: "La richiesta è troppo grande." }),
+  // (Impostazioni e prove G2 solo dalla CI di main) Senza il token OIDC di GitHub di un push su main, le impostazioni no.
+  solo_da_main: Object.freeze({
+    status: 403,
+    message: "Le impostazioni arrivano solo da un push su main: serve il token OIDC di GitHub Actions (il modello 1.9.0 lo manda da solo, con id-token: write).",
+  }),
+  oidc_non_disponibile: Object.freeze({ status: 503, message: "Non riesco a verificare il token di GitHub adesso: riprova tra qualche minuto." }),
+  altro_repository: Object.freeze({
+    status: 403,
+    message: "Questa chiave della CI è legata a un altro repository GitHub con lo stesso nome: se il repository è stato ricreato, crea una chiave nuova.",
+  }),
 });
 export type CiErrorCode = keyof typeof CI_ERRORS;
 
@@ -157,6 +168,12 @@ export interface CiRunSource {
   runUrl: string;
   /** `owner/nome` della chiave. */
   repo: string;
+  /**
+   * (Prove G2 solo dalla CI di main) Il segno «da main»: il token OIDC di GitHub verificato per questo invio (un push su
+   * main, sul commit dell'invio). Senza (la CI del modello 1.8.0, o un token che non vale) l'esecuzione si scrive lo stesso,
+   * «non verificata da main»: vale per «Qualità», non per il G2.
+   */
+  fromMain?: FromMainStamp | null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

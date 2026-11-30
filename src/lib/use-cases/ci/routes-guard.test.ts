@@ -113,11 +113,26 @@ test("le rotte della CI: ogni metodo passa dalle difese, la chiave nell'indirizz
   assert.match(evals, /export async function GET\(request: Request\): Promise<Response> \{\n {2}return ciMethodNotAllowed\(request, "POST"\);/);
   // La CI scrive senza persona, con la fonte `ci`.
   assert.match(evals, /actorUserId: null,/);
-  assert.match(evals, /source: \{ kind: "ci", keyId: principal\.keyId, runUrl: run\.url, repo: principal\.repo \}/);
+  assert.match(evals, /source: \{ kind: "ci", keyId: principal\.keyId, runUrl: run\.url, repo: principal\.repo, fromMain \}/);
+  // (Prove G2 solo da main) Il token OIDC di GitHub, dall'intestazione, verificato sul commit dell'invio e sul repository a
+  // cui è legata la chiave: il segno, con la chiave, solo se vale.
+  assert.match(evals, /const pinned = token && input\.commit \? await ciKeyRepositoryPin\(executor, principal, \{ withSettings: await esercizioStoreReady\(executor\) \}\) : null;/);
+  assert.match(evals, /verifyGithubOidc\(token, \{ repository: principal\.repo, repositoryId: pinned, refs: \[OIDC_MAIN_REF\], sha: input\.commit \}/);
+  assert.match(evals, /const fromMain = oidc\?\.ok \? fromMainStamp\(oidc\.claims, principal\.keyId, new Date\(\)\) : null;/);
+  // (Impostazioni solo da main) Senza un token che vale, 403 `solo_da_main` (`altro_repository` per un altro repository con
+  // lo stesso nome) prima di scrivere; il segno con le impostazioni.
+  const settings = read("src/app/api/ci/impostazioni/route.ts");
+  const verify = settings.indexOf("verifyGithubOidc(token, { repository: principal.repo, repositoryId: pinned,");
+  assert.ok(verify > 0 && verify < settings.indexOf("runCiWrite("), "il token prima della scrittura");
+  assert.match(settings, /const pinned = token \? await ciKeyRepositoryPin\(executor, principal, \{ withSettings: true \}\) : null;/);
+  assert.match(settings, /if \(oidc\.reason === "jwks_non_disponibile"\) return ciError\("oidc_non_disponibile", \{ "Retry-After": "60" \}\);/);
+  assert.match(settings, /return ciError\(oidc\.reason === "repository_id" \? "altro_repository" : "solo_da_main"\);/);
+  assert.match(settings, /const stamp = fromMainStamp\(oidc\.claims, principal\.keyId, new Date\(\)\);/);
+  assert.match(settings, /saveAgentSettings\(executor, target, parsed\.value, stamp\)/);
 });
 
 test("nei log delle rotte della CI solo codici dell'area ci: mai la console, mai il corpo o la chiave", () => {
-  for (const path of ["src/lib/use-cases/ci/route-kit.ts", "src/lib/use-cases/ci/api.ts", "src/app/api/ci/casi/route.ts", "src/app/api/ci/evals/route.ts"]) {
+  for (const path of ["src/lib/use-cases/ci/route-kit.ts", "src/lib/use-cases/ci/api.ts", "src/app/api/ci/casi/route.ts", "src/app/api/ci/evals/route.ts", "src/app/api/ci/impostazioni/route.ts"]) {
     const text = read(path);
     assert.ok(!/console\.(log|info|warn|error|debug)\(/.test(text), path);
     for (const call of text.match(/logSafeError\([^)]*\)/g) ?? []) assert.match(call, /^logSafeError\("ci", "[a-z ]+", error\)$/, `${path}: ${call}`);

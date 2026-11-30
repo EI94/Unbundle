@@ -2,6 +2,7 @@ import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import * as nodeModule from "node:module";
+import { installFakeGithubOidc, type FakeGithubOidc } from "./oidc-test-kit.ts";
 /** `module.registerHooks` di Node 24 (i tipi di @types/node del progetto non lo hanno ancora). */
 type ResolveResult = { url: string; shortCircuit?: boolean };
 const { registerHooks } = nodeModule as unknown as {
@@ -55,6 +56,9 @@ let ciCasi: { GET: Handler; POST: Handler };
 let ciEvals: { GET: Handler; POST: Handler };
 let cliEvals: { GET: Handler; POST: Handler };
 let cliRepository: { POST: Handler };
+let origins: typeof import("../../db/queries/use-case-eval-origins.ts");
+/** GitHub finto per il token OIDC (oidc-test-kit.ts): chiavi generate qui, nessuna rete. */
+let github: FakeGithubOidc | null = null;
 
 const suffix = randomBytes(3).toString("hex");
 const SUFFIX = suffix.toUpperCase();
@@ -208,6 +212,7 @@ before(async () => {
       return nextResolve(specifier, context);
     },
   });
+  github = installFakeGithubOidc();
   const areas = `${ids.ws},${ids.wsB},${ids.wsGone}`;
   process.env.UC_ENABLED = "true";
   process.env.UC_WORKSPACE_IDS = areas;
@@ -227,6 +232,7 @@ before(async () => {
   evals = await import("../../db/queries/use-case-evals.ts");
   line = await import("../../db/queries/use-case-factory-line.ts");
   dispatch = await import("../../db/queries/uc-notifications-dispatch.ts");
+  origins = await import("../../db/queries/use-case-eval-origins.ts");
   ciCasi = (await import("../../../app/api/ci/casi/route.ts")) as unknown as typeof ciCasi;
   ciEvals = (await import("../../../app/api/ci/evals/route.ts")) as unknown as typeof ciEvals;
   cliEvals = (await import("../../../app/api/cli/evals/route.ts")) as unknown as typeof cliEvals;
@@ -297,6 +303,7 @@ before(async () => {
 
 after(async () => {
   for (const level of ["log", "warn", "error", "info"] as const) console[level] = consoleBefore[level];
+  github?.restore();
   if (!enabled) return;
   await q(`DELETE FROM use_case_cli_logins WHERE client_label LIKE $1`, [`%${suffix}%`]);
   await q(`DELETE FROM connector_rate_limits WHERE bucket = ANY($1::text[])`, [issuedKeyIds.flatMap((id) => [`ci:r:${id}`, `ci:w:${id}`])]);
@@ -561,6 +568,87 @@ test("la riga dell'esecuzione: fonte ci, la chiave, il link, nessuna persona; la
   assert.deepEqual(person, { source: "cli", ci_key_id: null, ci_run_url: null });
 });
 
+test("(solo da main) le evals senza il token di GitHub: accettate, non verificate («Qualità» e la CLI lo dicono); con il token di un push su main il segno «da main», con la chiave legata al suo repository", opts, async () => {
+  await clearKeys();
+  const { key, keyId } = await issue();
+  const gh = github!;
+  const tokensSent: string[] = [];
+  const oidc = (o: { sha?: string; claims?: Row; signer?: "altra" } = {}) => {
+    const token = gh.token({ repository: REPO, sha: o.sha ?? SHA, claims: o.claims, signer: o.signer });
+    tokensSent.push(token);
+    return { headers: { "x-unbundle-oidc": token } };
+  };
+  const stampOf = async (id: unknown) => ((await q(`SELECT models FROM use_case_eval_runs WHERE id = $1`, [id]))[0].models as Row)._da_main as Row | undefined;
+  const latest = async () => (await evals.loadEvalOverview(exec, { workspaceId: ids.ws, useCaseId: ids.uc1 }))?.evals.latest;
+  const cliLatest = async () => ((await cliOverview("lead")).json.evals as Row).ultime as Row;
+
+  // Senza token (la CI del modello 1.8.0): accettate come prima, senza il segno; «dalla CI, non verificate da main».
+  const bare = await send(key, realBody(95));
+  assert.equal(bare.status, 200, bare.text);
+  assert.equal(await stampOf(bare.json.id), undefined);
+  assert.deepEqual([(await latest())?.source, (await latest())?.fromMain, (await cliLatest()).fonte, (await cliLatest()).daMain], ["ci", false, "ci", false]);
+  // Un token che non vale (un altro commit, un altro ramo, un evento diverso, un'altra chiave): accettate lo stesso, non verificate.
+  for (const [label, extra] of [
+    ["un altro commit", oidc({ sha: "c".repeat(40) })],
+    ["un altro ramo", oidc({ claims: { ref: "refs/heads/xx-0001/prova" } })],
+    ["una pull request", oidc({ claims: { event_name: "pull_request" } })],
+    ["un'altra chiave", oidc({ signer: "altra" })],
+  ] as const) {
+    const r = await send(key, realBody(95), undefined, extra);
+    assert.equal(r.status, 200, `${label}: ${r.text}`);
+    assert.equal(await stampOf(r.json.id), undefined, label);
+  }
+  // Il push su main: il segno, con il commit e l'esecuzione di GitHub (mai la persona). La risposta non cambia.
+  const verified = await send(key, realBody(95), undefined, oidc());
+  assert.equal(verified.status, 200, verified.text);
+  assert.deepEqual(Object.keys(verified.json).sort(), ["avviso", "id", "link", "raccomandazione"]);
+  const { at, ...stamp } = (await stampOf(verified.json.id)) ?? {};
+  assert.deepEqual(stamp, { commit: SHA, repository: REPO, repositoryId: "123456789", ref: "refs/heads/main", run: "71234567890", attempt: "1", keyId });
+  assert.match(String(at), /^\d{4}-\d{2}-\d{2}T/);
+  assert.ok(!JSON.stringify((await q(`SELECT models FROM use_case_eval_runs WHERE id = $1`, [verified.json.id]))[0]).includes("persona-della-ci"));
+  assert.deepEqual([(await latest())?.fromMain, (await cliLatest()).daMain], [true, true]);
+  // I modelli letti restano i ruoli con il loro modello: il segno non è un ruolo.
+  assert.deepEqual((await latest())?.models, { lettura: HAIKU });
+  // Le origini (la riga di «Qualità»): «dalla CI» con il segno, «dalla CI, non verificate da main» senza.
+  const map = await origins.loadEvalRunOrigins(exec, { workspaceId: ids.ws, useCaseId: ids.uc1 }, [String(bare.json.id), String(verified.json.id)]);
+  assert.deepEqual([map.get(String(bare.json.id))?.fromMain, map.get(String(verified.json.id))?.fromMain], [false, true]);
+  // Una persona dalla CLI non scrive il segno (le chiavi dei ruoli cominciano con una lettera).
+  const forged = await call(cliEvals.POST, "cli/evals", {
+    method: "POST",
+    key: tokens.lead!,
+    body: { ...ciBody({ ramo: "xx-0001/prova", commit: "a1b2c3d", modelli: { lettura: HAIKU, _da_main: { commit: SHA } } }), ci: undefined },
+    headers: { "idempotency-key": `cli-${suffix}-segno` },
+  });
+  assert.equal(forged.status, 400, forged.text);
+  // La chiave è legata al `repository_id` del suo primo token verificato: un altro repository con lo stesso nome (cancellato e
+  // ricreato da altri) manda evals accettate ma mai verificate.
+  const recreated = await send(key, realBody(95), undefined, oidc({ claims: { repository_id: "987654321" } }));
+  assert.equal(recreated.status, 200, recreated.text);
+  assert.equal(await stampOf(recreated.json.id), undefined);
+  // Il legame vale anche quando la chiave l'ha preso con le impostazioni (il segno con `keyId`), prima di ogni evals.
+  await clearKeys();
+  const second = await issue();
+  const settingsStamp = { commit: SHA, repository: REPO, repositoryId: "555000555", ref: "refs/heads/main", run: "71234567000", attempt: "1", keyId: second.keyId, at: new Date().toISOString() };
+  await q(`INSERT INTO use_case_agent_settings (use_case_id, workspace_id, commit_sha, source, step_thresholds) VALUES ($1, $2, $3, 'ci', $4::jsonb)`, [
+    ids.uc1,
+    ids.ws,
+    SHA,
+    JSON.stringify({ _da_main: settingsStamp }),
+  ]);
+  try {
+    const other = await send(second.key, realBody(95), undefined, oidc());
+    assert.equal(other.status, 200, other.text);
+    assert.equal(await stampOf(other.json.id), undefined, "legata a 555000555 dalle impostazioni");
+    const same = await send(second.key, realBody(95), undefined, oidc({ claims: { repository_id: "555000555" } }));
+    assert.equal((await stampOf(same.json.id))?.repositoryId, "555000555");
+  } finally {
+    await q(`DELETE FROM use_case_agent_settings WHERE use_case_id = $1`, [ids.uc1]);
+  }
+  // Mai il token nei log: solo il motivo.
+  assert.ok(tokensSent.every((t) => logged.every((line) => !line.includes(t))), "mai il token nei log");
+  afterQueue().splice(0);
+});
+
 test("gli avvisi delle evals di main dalla CI: a tutto il team che costruisce, chi viene da fuori compreso; mai al cliente; l'e-mail con l'ok ai sub-responsabili", opts, async () => {
   await clearKeys();
   const { key } = await issue();
@@ -579,7 +667,8 @@ test("gli avvisi delle evals di main dalla CI: a tutto il team che costruisce, c
   // Con i modelli veri, sotto soglia: tutto il team che costruisce (nessuno «ha lanciato»), mai il cliente né chi
   // gestisce il workspace senza costruire.
   assert.equal((await send(key, realBody(95))).status, 200);
-  const below = await send(key, realBody(60, { commit: SHA2 }));
+  // Verificate da main (il token di GitHub del push sul commit): l'e-mail lo dice.
+  const below = await send(key, realBody(60, { commit: SHA2 }), undefined, { headers: github!.header({ repository: REPO, sha: SHA2 }) });
   assert.deepEqual([below.status, below.json.avviso], [200, "sotto_soglia"], below.text);
   assert.deepEqual(await bell(), team);
   const queued = await queue();
@@ -603,8 +692,10 @@ test("gli avvisi delle evals di main dalla CI: a tutto il team che costruisce, c
   ]);
   await clearAlerts();
   sent.splice(0);
+  // Senza il token (la CI del modello 1.8.0): l'avviso parte lo stesso, ma l'e-mail non dice «di main».
   const again = await send(key, realBody(55, { commit: SHA2 }));
   assert.deepEqual([again.status, again.json.avviso], [200, "sotto_soglia"]);
+  for (const m of await queue()) assert.deepEqual(m.payload, { useCase: ids.uc1, alert: "sotto_soglia", qualityText: "55%" });
   await dispatch.dispatchDue({ caseId: ids.case1, executor: exec, env, mailer });
   assert.deepEqual(sent.map((m) => m.to).sort(), [EMAIL.dev, EMAIL.lead, EMAIL.outside].sort(), "con l'ok anche a chi costruisce da fuori");
   for (const m of sent) assert.ok(!m.text.includes("ub_ci_") && !m.text.includes(NAME.client), "mai una chiave o il cliente nell'e-mail");
@@ -631,9 +722,10 @@ test("il banco dalla CI: la raccomandazione della CLI, la riga con la fonte ci, 
     },
     run,
   );
-  // Il banco: la chiave d'idempotenza con il ruolo.
-  const r = await send(key, body, `gh-${run}-XX-0001-lettura`);
+  // Il banco: la chiave d'idempotenza con il ruolo; con il token di un push su main, il segno «da main» come le evals.
+  const r = await send(key, body, `gh-${run}-XX-0001-lettura`, { headers: github!.header({ repository: REPO, sha: SHA }) });
   assert.equal(r.status, 200, r.text);
+  assert.equal((((await q(`SELECT models FROM use_case_eval_runs WHERE id = $1`, [r.json.id]))[0].models as Row)._da_main as Row).commit, SHA);
   const advice = r.json.raccomandazione as Row;
   assert.deepEqual([advice.tipo, advice.modello, r.json.avviso], ["cambia", HAIKU, null]);
   assert.deepEqual((await q(`SELECT kind, role, source, ci_key_id, ci_run_url FROM use_case_eval_runs WHERE id = $1`, [r.json.id]))[0], {

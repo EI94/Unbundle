@@ -18,6 +18,7 @@ import { cast, jsonb, raw, toStatement, ucSql, type UcStatement } from "../../uc
 import type { JudgmentInput, OutcomeInput, RunSummary } from "../../use-cases/esercizio/inputs.ts";
 import { DEFAULT_JUDGE_SAMPLE, FIRST_STEP, READ_MARK_SECONDS, isStep, type Step, type StopReason } from "../../use-cases/esercizio/vocab.ts";
 import type { AgentKeyPrincipal } from "./use-case-agent-keys.ts";
+import { fromMainSql } from "../../use-cases/ci/from-main.ts";
 
 /** Il caso della chiave: lo use case e il suo dossier. */
 export interface AgentCase {
@@ -87,9 +88,10 @@ WHERE workspace_id = ${ws} AND use_case_id = ${uc} AND run_ref = ${cast(s.runRef
 
 // ─── L'esito della persona ───────────────────────────────────────────
 
-/** Le chiavi dei giudici che valutano tutta l'uscita, dalle impostazioni del caso (alias `st`). */
+/** Le chiavi dei giudici che valutano tutta l'uscita, dalle impostazioni del caso (alias `st`), solo quelle «da main». */
 const WHOLE_OUTPUT_JUDGES = (uc: ReturnType<typeof cast>) =>
-  ucSql`(SELECT x->>'key' FROM use_case_agent_settings st, jsonb_array_elements(st.judges) x WHERE st.use_case_id = ${uc} AND (x->>'wholeOutput')::boolean IS TRUE)`;
+  ucSql`(SELECT x->>'key' FROM use_case_agent_settings st, jsonb_array_elements(st.judges) x WHERE st.use_case_id = ${uc} AND ${raw(fromMainSql("st.step_thresholds"))}
+  AND (x->>'wholeOutput')::boolean IS TRUE)`;
 
 /** Il primo esito vale: `registered` se è il primo, `repeated` se c'era già, `unknown` se l'esecuzione non è arrivata. */
 export async function recordOutcome(executor: UcExecutor, principal: AgentKeyPrincipal, input: OutcomeInput): Promise<"registered" | "repeated" | "unknown"> {

@@ -682,15 +682,19 @@ test("(revisione) l'agente che non ha mai letto lo stato (modello 1.6.0): «Ferm
   afterQueue().splice(0);
 });
 
-test("(revisione) G2: solo le evals di main dalla CI con i modelli veri; quelle dalla CLI o con i modelli finti non aprono il gate", opts, async () => {
+test("(revisione) G2: solo le evals di main dalla CI verificate da main (il segno del token di GitHub), con i modelli veri; quelle dalla CLI, non verificate o con i modelli finti non aprono il gate", opts, async () => {
   const gates = await import("../../db/queries/use-case-esercizio-gates.ts");
   const t2 = { workspaceId: ids.ws, useCaseId: ids.uc2 };
   await q(`DELETE FROM use_case_eval_runs WHERE use_case_id = $1`, [ids.uc2]);
-  const evalRun = async (source: "cli" | "ci", fake: boolean, minutesAgo: number) => {
+  /** `stamp`: il segno «da main» che scrive /api/ci/evals con il token verificato; `stampCommit` un altro commit nel segno. */
+  const evalRun = async (source: "cli" | "ci", fake: boolean, minutesAgo: number, o: { stamp?: boolean; stampCommit?: string } = {}) => {
+    const commit = randomBytes(20).toString("hex");
+    const stamp = { commit: o.stampCommit ?? commit, repository: "Voltaen/esercizio", repositoryId: "123456789", ref: "refs/heads/main", run: "71234567890", attempt: "1", at: new Date().toISOString() };
+    const models = { lettura: "anthropic/claude-haiku-5-5", ...(o.stamp ? { _da_main: stamp } : {}) };
     const [run] = await q(
-      `INSERT INTO use_case_eval_runs (use_case_id, workspace_id, kind, level, branch, commit_sha, cases_total, source, fake_models, created_at)
-       VALUES ($1, $2, 'evals', 'pull_request', 'main', $3, 28, $4, $5, now() - make_interval(mins => $6)) RETURNING id`,
-      [ids.uc2, ids.ws, randomBytes(20).toString("hex"), source, fake, minutesAgo],
+      `INSERT INTO use_case_eval_runs (use_case_id, workspace_id, kind, level, branch, commit_sha, cases_total, source, fake_models, models, created_at)
+       VALUES ($1, $2, 'evals', 'pull_request', 'main', $3, 28, $4, $5, $6::jsonb, now() - make_interval(mins => $7)) RETURNING id`,
+      [ids.uc2, ids.ws, commit, source, fake, JSON.stringify(models), minutesAgo],
     );
     await q(
       `INSERT INTO use_case_eval_results (run_id, use_case_id, workspace_id, model, current, quality, passed, total, thresholds_met)
@@ -702,15 +706,24 @@ test("(revisione) G2: solo le evals di main dalla CI con i modelli veri; quelle 
   const approve = () =>
     gates.approveG2(exec, { ...t2, caseId: ids.case2, dossierStatus: "in_sviluppo", roles: ["ls_lead"], readOnly: false, actorUserId: ids.lead });
   try {
-    await evalRun("cli", false, 40);
+    await evalRun("cli", false, 60);
     assert.equal(await gates.g2Evals(exec, t2), null, "dalla CLI di una persona: no");
     const refused = await approve();
     assert.equal(refused.ok ? null : refused.code, "evals");
-    await evalRun("ci", true, 30);
-    assert.equal(await gates.g2Evals(exec, t2), null, "dalla CI con i modelli finti: no");
-    const ci = await evalRun("ci", false, 20);
+    assert.equal(refused.ok ? null : refused.message, gates.G2_REFUSALS.evals);
+    await evalRun("ci", true, 50, { stamp: true });
+    assert.equal(await gates.g2Evals(exec, t2), null, "dalla CI di main con i modelli finti: no");
+    await evalRun("ci", false, 40);
+    assert.equal(await gates.g2Evals(exec, t2), null, "dalla CI senza il token di main (un ramo che legge il segreto, o il modello 1.8.0): no");
+    await evalRun("cli", false, 35, { stamp: true });
+    assert.equal(await gates.g2Evals(exec, t2), null, "il segno su una riga della CLI non conta");
+    await evalRun("ci", false, 30, { stamp: true, stampCommit: "f".repeat(40) });
+    assert.equal(await gates.g2Evals(exec, t2), null, "un segno che nomina un altro commit: no");
+    assert.equal((await approve()).ok, false);
+    const ci = await evalRun("ci", false, 20, { stamp: true });
     await evalRun("cli", false, 10);
-    assert.equal((await gates.g2Evals(exec, t2))?.runId, ci, "l'ultima della CI con i modelli veri, anche con una della CLI dopo");
+    await evalRun("ci", false, 5);
+    assert.equal((await gates.g2Evals(exec, t2))?.runId, ci, "l'ultima della CI verificata con i modelli veri, anche con una della CLI e una non verificata dopo");
     const approved = await approve();
     assert.ok(approved.ok, approved.ok ? "" : approved.code);
     assert.equal((await q(`SELECT status FROM uc_cases WHERE id = $1`, [ids.case2]))[0].status, "backtest");

@@ -125,6 +125,12 @@ function ExerciseBody({ workspaceId, caseId, code, read, keys, filled, details, 
           {T.notReadYet} {details ? T.stopToday : T.stopTodayClient}
         </p>
       ) : null}
+      {/* (Revisione del modello 1.9.0) Sintesi senza gradino da un agente che lo manda sempre: a chi costruisce, non «in ombra». */}
+      {details && v.stepMissing > 0 ? (
+        <p role="status" data-slot="esercizio-senza-gradino" className="text-sm break-words text-muted-foreground">
+          {T.stepMissing(v.stepMissing)}
+        </p>
+      ) : null}
       {v.requestSnapshot && f.requestedStep ? <p className="text-sm text-muted-foreground">{requestMeasuresLine(v.requestSnapshot, f.requestedStep)}</p> : null}
       {f.hasRuns ? (
         <div className="space-y-1">

@@ -296,7 +296,9 @@ test("la lettura della CLI: ogni esecuzione dice fonte e ci; il link solo a chi 
   const fromCi = run({ source: "ci", ciRunUrl: RUN_URL });
   assert.deepEqual([runForCli(fromCi, { ciLinks: true }).fonte, runForCli(fromCi, { ciLinks: true }).ci], ["ci", RUN_URL]);
   assert.deepEqual([runForCli(fromCi).fonte, runForCli(fromCi).ci], ["ci", null], "senza il permesso, senza link");
-  assert.deepEqual(Object.keys(runForCli(fromCi)).slice(-2), ["fonte", "ci"]);
+  assert.deepEqual(Object.keys(runForCli(fromCi)).slice(-3), ["fonte", "ci", "daMain"]);
+  // (Prove G2 solo da main) `daMain`: dalla CI con il token di GitHub verificato; mai per la CLI.
+  assert.deepEqual([runForCli(fromCi).daMain, runForCli(run({ source: "ci", ciRunUrl: RUN_URL, fromMain: true })).daMain, runForCli(run({ source: "cli", fromMain: true })).daMain], [false, true, false]);
   const overview: EvalOverview = {
     evals: { latest: fromCi, trend: [] },
     benches: [{ role: "lettura", run: run({ kind: "banco", role: "lettura", source: "ci", ciRunUrl: RUN_URL }), analysis: analyzeBench(parsed.value.results, { role: "lettura", fakeModels: true }) }],

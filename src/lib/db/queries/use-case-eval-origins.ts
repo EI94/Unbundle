@@ -14,24 +14,29 @@
  */
 import type { UcExecutor } from "../uc-executor.ts";
 import { CI_RUN_URL_RE, type EvalRunSource } from "../use-case-hub-ci-keys-ddl.ts";
-import { cast, toStatement, ucSql } from "../../uc/sql/statement.ts";
+import { cast, raw, toStatement, ucSql } from "../../uc/sql/statement.ts";
 import { ciKeysStoreReady } from "./use-case-ci-keys.ts";
+import { fromMainSql } from "../../use-cases/ci/from-main.ts";
 
-/** Da dove è arrivata un'esecuzione: la fonte e, solo per la CI, l'esecuzione su GitHub (o null). */
+/**
+ * Da dove è arrivata un'esecuzione: la fonte e, solo per la CI, l'esecuzione su GitHub (o null) e (prove G2 solo da main)
+ * se il token di GitHub ha verificato che arriva da un push su main.
+ */
 export interface EvalRunOrigin {
   source: EvalRunSource;
   ciRunUrl: string | null;
+  fromMain: boolean;
 }
 
 /** «dalla CLI», senza link: le esecuzioni di prima della 8.2b e quelle di una persona. */
-export const CLI_ORIGIN: EvalRunOrigin = Object.freeze({ source: "cli", ciRunUrl: null });
+export const CLI_ORIGIN: EvalRunOrigin = Object.freeze({ source: "cli", ciRunUrl: null, fromMain: false });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** La fonte letta: `ci` con l'indirizzo che rispetta la regola (altrimenti senza link); tutto il resto `cli`. */
-export function evalRunOriginOf(source: unknown, ciRunUrl: unknown): EvalRunOrigin {
+/** La fonte letta: `ci` con l'indirizzo che rispetta la regola (altrimenti senza link) e il segno «da main»; tutto il resto `cli`. */
+export function evalRunOriginOf(source: unknown, ciRunUrl: unknown, fromMain: unknown = false): EvalRunOrigin {
   if (source !== "ci") return CLI_ORIGIN;
-  return { source: "ci", ciRunUrl: typeof ciRunUrl === "string" && CI_RUN_URL_RE.test(ciRunUrl) ? ciRunUrl : null };
+  return { source: "ci", ciRunUrl: typeof ciRunUrl === "string" && CI_RUN_URL_RE.test(ciRunUrl) ? ciRunUrl : null, fromMain: fromMain === true };
 }
 
 /**
@@ -47,9 +52,9 @@ export async function loadEvalRunOrigins(executor: UcExecutor, target: { workspa
     return out;
   }
   const [rows] = await executor.batch([
-    toStatement(ucSql`SELECT r.id, r.source, r.ci_run_url FROM use_case_eval_runs r
+    toStatement(ucSql`SELECT r.id, r.source, r.ci_run_url, ${raw(fromMainSql("r.models"))} AS from_main FROM use_case_eval_runs r
 WHERE r.workspace_id = ${cast(target.workspaceId, "uuid")} AND r.use_case_id = ${cast(target.useCaseId, "uuid")} AND r.id = ANY (${cast(ids, "uuid[]")})`),
   ]);
-  for (const row of rows) out.set(String(row.id).toLowerCase(), evalRunOriginOf(row.source, row.ci_run_url));
+  for (const row of rows) out.set(String(row.id).toLowerCase(), evalRunOriginOf(row.source, row.ci_run_url, row.from_main));
   return out;
 }

@@ -30,29 +30,33 @@ const NOT_RUNS = [
 ];
 
 test("«dalla CI» o «dalla CLI», le parole della specifica", () => {
-  assert.equal(evalSourceText("ci"), "dalla CI");
-  assert.equal(evalSourceText("cli"), "dalla CLI");
+  assert.equal(evalSourceText({ source: "ci", fromMain: true }), "dalla CI");
+  assert.equal(evalSourceText({ source: "ci", fromMain: false }), "dalla CI, non verificate da main", "(prove G2 solo da main) senza il token di GitHub");
+  assert.equal(evalSourceText({ source: "cli", fromMain: false }), "dalla CLI");
+  assert.equal(evalSourceText({ source: "cli", fromMain: true }), "dalla CLI");
   assert.equal(EVAL_TEXT.emptyCi, "Con la CI collegata, le evals di main arrivano da sole dopo ogni unione.");
 });
 
 test("il link all'esecuzione: solo per chi costruisce, solo un'esecuzione di GitHub (la regola della 0042, scritta di nuovo per il browser)", () => {
   assert.equal(CI_RUN_LINK_RE.source, CI_RUN_URL_RE.source);
   assert.equal(CI_RUN_LINK_RE.flags, CI_RUN_URL_RE.flags);
-  const ci: EvalRunOrigin = { source: "ci", ciRunUrl: RUN_URL };
+  const ci: EvalRunOrigin = { source: "ci", ciRunUrl: RUN_URL, fromMain: true };
   assert.equal(ciRunHref(ci, true), RUN_URL);
   assert.equal(ciRunHref(ci, false), null, "il cliente: «dalla CI» senza link");
-  assert.equal(ciRunHref({ source: "cli", ciRunUrl: RUN_URL }, true), null, "una persona non ha un'esecuzione su GitHub");
+  assert.equal(ciRunHref({ source: "cli", ciRunUrl: RUN_URL, fromMain: false }, true), null, "una persona non ha un'esecuzione su GitHub");
   assert.equal(ciRunHref(null, true), null);
-  for (const url of NOT_RUNS) assert.equal(ciRunHref({ source: "ci", ciRunUrl: url }, true), null, url);
+  for (const url of NOT_RUNS) assert.equal(ciRunHref({ source: "ci", ciRunUrl: url, fromMain: true }, true), null, url);
 });
 
 test("la fonte letta dal database: «ci» con l'indirizzo che rispetta la regola, tutto il resto «cli»", () => {
-  assert.deepEqual(evalRunOriginOf("ci", RUN_URL), { source: "ci", ciRunUrl: RUN_URL });
-  for (const url of [...NOT_RUNS, null, 42]) assert.deepEqual(evalRunOriginOf("ci", url), { source: "ci", ciRunUrl: null }, String(url));
+  assert.deepEqual(evalRunOriginOf("ci", RUN_URL), { source: "ci", ciRunUrl: RUN_URL, fromMain: false });
+  assert.deepEqual(evalRunOriginOf("ci", RUN_URL, true), { source: "ci", ciRunUrl: RUN_URL, fromMain: true }, "(prove G2 solo da main) con il segno");
+  assert.deepEqual(evalRunOriginOf("ci", RUN_URL, "true"), { source: "ci", ciRunUrl: RUN_URL, fromMain: false }, "solo il vero booleano");
+  for (const url of [...NOT_RUNS, null, 42]) assert.deepEqual(evalRunOriginOf("ci", url), { source: "ci", ciRunUrl: null, fromMain: false }, String(url));
   for (const source of ["cli", null, undefined, "CI", "github"]) assert.deepEqual(evalRunOriginOf(source, RUN_URL), CLI_ORIGIN, String(source));
   // Gli id dell'elenco letto sono in minuscolo; la pagina li chiede come li ha.
-  const map = new Map([["0f8fad5b-d9cb-469f-a165-70867728950e", { source: "ci" as const, ciRunUrl: RUN_URL }]]);
-  assert.deepEqual(originOf(map, "0F8FAD5B-D9CB-469F-A165-70867728950E"), { source: "ci", ciRunUrl: RUN_URL });
+  const map = new Map([["0f8fad5b-d9cb-469f-a165-70867728950e", { source: "ci" as const, ciRunUrl: RUN_URL, fromMain: true }]]);
+  assert.deepEqual(originOf(map, "0F8FAD5B-D9CB-469F-A165-70867728950E"), { source: "ci", ciRunUrl: RUN_URL, fromMain: true });
   assert.equal(originOf(null, "0f8fad5b-d9cb-469f-a165-70867728950e"), null);
 });
 
@@ -86,7 +90,7 @@ function recorder() {
 
 test("la lettura delle fonti: le evals che fanno lo stato e l'ultimo banco di ogni ruolo, del caso", async () => {
   const asked: string[][] = [];
-  const found = new Map([["e1", { source: "ci" as const, ciRunUrl: RUN_URL }]]);
+  const found = new Map([["e1", { source: "ci" as const, ciRunUrl: RUN_URL, fromMain: true }]]);
   const { log, lines } = recorder();
   const read = await readEvalOrigins(EXECUTOR, TARGET, overview("e1", ["b1", "b2"]), {
     load: async (_executor, target, ids) => {

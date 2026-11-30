@@ -55,6 +55,7 @@ import { NOBODY, notifyTask, tasksTablesReady } from "@/lib/db/queries/use-case-
 import { loadBuilderScope } from "@/lib/db/queries/use-case-builders";
 import { ciKeysStoreReady } from "@/lib/db/queries/use-case-ci-keys";
 import { checkCiRunSource, type CiRunSource } from "@/lib/use-cases/ci/api";
+import { FROM_MAIN_KEY, fromMainSql } from "@/lib/use-cases/ci/from-main";
 import { cast, jsonb, raw, ref, toStatement, ucSql, type SqlFragment, type UcStatement } from "@/lib/uc/sql/statement";
 import { rowDate } from "@/lib/uc/sql/readiness";
 import { fail, ok, type Result } from "@/lib/uc/types";
@@ -125,7 +126,8 @@ const VERDICT_RESULT_COLUMNS = raw("x.model, x.current, x.passed, x.total, x.thr
  * (8.2b) La fonte di un'esecuzione (`r`) e il suo link a GitHub: solo con la 0042 pronta. Senza, le stesse colonne con il
  * valore delle righe di prima: «dalla CLI», nessun link.
  */
-const sourceColumns = (ciReady: boolean) => (ciReady ? raw("r.source, r.ci_run_url") : raw("'cli'::text AS source, NULL::text AS ci_run_url"));
+const sourceColumns = (ciReady: boolean) =>
+  ciReady ? raw(`r.source, r.ci_run_url, ${fromMainSql("r.models")} AS from_main`) : raw("'cli'::text AS source, NULL::text AS ci_run_url, false AS from_main");
 
 const numberOrNull = (v: unknown): number | null => {
   if (v === null || v === undefined) return null;
@@ -209,11 +211,14 @@ function withoutAiSql(alias: "p" | "q" | "me"): SqlFragment {
   return ucSql`EXISTS (SELECT 1 FROM use_case_eval_results n WHERE n.run_id = ${ref(`${alias}.id`)} AND n.current AND n.model = ${cast(NO_AI_MODEL, "text")})`;
 }
 
-/** (8.2b) La fonte letta: `ci` con il suo link (se vale), altrimenti «dalla CLI» senza link. */
-function sourceOf(r: UcRow): Pick<EvalRunView, "source" | "ciRunUrl"> {
-  if (r.source !== "ci") return { source: "cli", ciRunUrl: null };
+/**
+ * (8.2b) La fonte letta: `ci` con il suo link (se vale), altrimenti «dalla CLI» senza link. (Prove G2 solo da main)
+ * `fromMain`: l'esecuzione della CI ha il segno «da main» (il token OIDC di GitHub verificato).
+ */
+function sourceOf(r: UcRow): Pick<EvalRunView, "source" | "ciRunUrl" | "fromMain"> {
+  if (r.source !== "ci") return { source: "cli", ciRunUrl: null, fromMain: false };
   const url = typeof r.ci_run_url === "string" && CI_RUN_URL_RE.test(r.ci_run_url) ? r.ci_run_url : null;
-  return { source: "ci", ciRunUrl: url };
+  return { source: "ci", ciRunUrl: url, fromMain: r.from_main === true };
 }
 
 /** Le righe esecuzione × risultato, raggruppate per esecuzione, nell'ordine in cui arrivano. */
@@ -285,9 +290,12 @@ export function evalsNoticeApplies(input: Pick<EvalRunInput, "fakeModels" | "inC
 function insertRunSql(target: FactoryTarget, id: string, input: EvalRunInput, guard: SqlFragment, ci: CiRunSource | null): UcStatement {
   const ciColumns = ci ? raw(", source, ci_key_id, ci_run_url") : raw("");
   const ciValues = ci ? ucSql`, 'ci', ${cast(ci.keyId, "uuid")}, ${cast(ci.runUrl, "text")}` : raw("");
+  // (Prove G2 solo da main) Il segno «da main» sta con i modelli, sotto la sua chiave riservata (un oggetto: chi legge i
+  // modelli tiene solo i ruoli con il loro modello in testo).
+  const models = ci?.fromMain ? { ...input.models, [FROM_MAIN_KEY]: ci.fromMain } : input.models;
   return toStatement(ucSql`INSERT INTO use_case_eval_runs (id, use_case_id, workspace_id, kind, role, level, branch, commit_sha, template_version, models, fake_models, in_construction, cases_total${ciColumns})
 SELECT ${cast(id, "uuid")}, u.id, u.workspace_id, ${cast(input.kind, "text")}, ${cast(input.role, "text")}, ${cast(input.level, "text")}, ${cast(input.branch, "text")},
-  ${cast(input.commit, "text")}, ${cast(input.templateVersion, "text")}, ${jsonb(input.models)}, ${cast(input.fakeModels, "boolean")}, ${cast(input.inConstruction, "boolean")},
+  ${cast(input.commit, "text")}, ${cast(input.templateVersion, "text")}, ${jsonb(models)}, ${cast(input.fakeModels, "boolean")}, ${cast(input.inConstruction, "boolean")},
   ${cast(input.casesTotal, "int")}${ciValues}
 FROM use_cases u WHERE u.id = ${cast(target.useCaseId, "uuid")} AND u.workspace_id = ${cast(target.workspaceId, "uuid")} AND ${guard}
 ON CONFLICT (id) DO NOTHING
@@ -513,7 +521,8 @@ export async function recordEvalRun(
             qualityText: formatQuality(point.quality),
             ...(alert.kind === "in_calo" ? { drop: alert.drop } : {}),
             // (8.2b) «Le ha mandate la CI di main, commit a1b2c3d.»: le 40 cifre del commit, l'e-mail ne mostra 7.
-            ...(ci && input.commit ? { fromCi: { commit: input.commit } } : {}),
+            // (Prove G2 solo da main) «di main» solo quando il token di GitHub l'ha verificato.
+            ...(ci?.fromMain && input.commit ? { fromCi: { commit: input.commit } } : {}),
           })
         : [];
     // In fila per use case; si scrive solo se le ultime evals confrontate sono ancora le ultime.
