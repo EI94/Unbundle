@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import * as nodeModule from "node:module";
 import { EXERCISE_REFUSALS, EXERCISE_TEXT } from "./text.ts";
+import { CI_ERRORS } from "../ci/api.ts";
+import { installFakeGithubOidc, type FakeGithubOidc } from "../ci/oidc-test-kit.ts";
 /** `module.registerHooks` di Node 24 (i tipi di @types/node del progetto non lo hanno ancora). */
 type ResolveResult = { url: string; shortCircuit?: boolean };
 const { registerHooks } = nodeModule as unknown as {
@@ -14,7 +16,8 @@ const { registerHooks } = nodeModule as unknown as {
 // - `GET /api/cli/esercizio`: tutto «Esercizio» a chi legge il progetto, il blocco di testo, lo stato della chiave (mai la
 //   chiave; la chiave e la prova mai ai ruoli del cliente); `POST`: le azioni con `Idempotency-Key`, i rifiuti con il loro
 //   stato, le impostazioni mai (solo dalla CI); chi rivede un giudizio non resta nel registro dell'idempotenza;
-// - `POST /api/ci/impostazioni`: la CI di main scrive le impostazioni del caso registrato;
+// - `POST /api/ci/impostazioni`: la CI di main scrive le impostazioni del caso registrato, solo con il token OIDC di un push
+//   su main (GitHub finto di oidc-test-kit.ts: le chiavi generate qui, nessuna rete); quelle di prima non si leggono;
 // - i giudici accesi con il tetto e l'ok del titolare, attivi finché la spesa del mese sta sotto il tetto; la revisione;
 // - l'Agent Factory («Da fare per te», la coda), la riga del brief, «Collega l'agente» a chi gestisce la chiave;
 // - le e-mail dell'allarme critico e del gradino chiesto con il finto mailer; l'MCP dell'agente (`report_run`, `esito`, `stato`).
@@ -47,6 +50,7 @@ let dispatch: typeof import("../../db/queries/uc-notifications-dispatch.ts");
 let ciKeys: typeof import("../../db/queries/use-case-ci-keys.ts");
 let auth: typeof import("../../db/queries/use-case-cli-auth.ts");
 const routes = {} as Record<"cli" | "ci" | "stato" | "mcp", { GET: Handler; POST: Handler }>;
+let github: FakeGithubOidc | null = null;
 
 const suffix = randomBytes(3).toString("hex");
 const SUFFIX = suffix.toUpperCase();
@@ -139,6 +143,7 @@ before(async () => {
       return nextResolve(specifier, context);
     },
   });
+  github = installFakeGithubOidc();
   process.env.UC_ENABLED = "true";
   process.env.UC_WORKSPACE_IDS = ids.ws;
   process.env.UC_LS_EMAIL_DOMAINS = "ls.test";
@@ -207,6 +212,7 @@ before(async () => {
 
 after(async () => {
   if (!enabled) return;
+  github?.restore();
   await q(`DELETE FROM use_case_cli_logins WHERE client_label LIKE $1`, [`%${suffix}%`]);
   await q(`DELETE FROM connector_rate_limits WHERE bucket = ANY($1::text[])`, [[...issuedKeyIds.flatMap((id) => [`agente:r:${id}`, `agente:w:${id}`]), ...ciKeyIds.flatMap((id) => [`ci:r:${id}`, `ci:w:${id}`])]]);
   await q(`DELETE FROM workspaces WHERE id = $1`, [ids.ws]);
@@ -279,7 +285,7 @@ test("POST /api/cli/esercizio: le azioni con Idempotency-Key, ripetute una volta
   afterQueue().splice(0);
 });
 
-test("POST /api/ci/impostazioni: la CI di main scrive le impostazioni del caso registrato; ripetuta una volta; un caso di fuori 404", opts, async () => {
+test("POST /api/ci/impostazioni: solo da un push su main (il token di GitHub), con il segno «da main»; quelle di prima non si leggono; ripetuta una volta; un caso di fuori 404", opts, async () => {
   await reset();
   const created = await ciKeys.createCiKey(exec, { workspaceId: ids.ws, repo: REPO, actor: { userId: ids.manager }, lsDomains: LS });
   assert.ok(created.ok, created.ok ? "" : created.code);
@@ -294,22 +300,111 @@ test("POST /api/ci/impostazioni: la CI di main scrive le impostazioni del caso r
     giudici: [{ chiave: "fonte_prezzo", domanda: "Il prezzo ha la sua fonte?", soglia: 0.95, critico: true, tuttaLUscita: false }],
     tracce: "https://tracce.example.test/progetto/",
   };
+  const gh = github!;
+  const oidc = (o: { claims?: Row; signer?: "altra"; kid?: string; sha?: string; repository?: string } = {}) =>
+    gh.header({ repository: o.repository ?? REPO, sha: o.sha ?? SHA, claims: o.claims, signer: o.signer, kid: o.kid });
+  let runs = 0;
+  const newRun = (code = CODE.uc1) => `gh-${71234567000 + ++runs}-${code}-impostazioni`;
+  const send = (headers: Record<string, string>, run = newRun(), b: Row = body) =>
+    call(routes.ci.POST, "ci/impostazioni", { method: "POST", key: created.value.key, body: b, headers: { "idempotency-key": run, ...headers } });
+  const count = async () => (await q(`SELECT count(*)::int AS n FROM use_case_agent_settings WHERE use_case_id = $1`, [ids.uc1]))[0].n;
+
+  // La chiave della CI è un segreto che ogni ramo legge: senza il token di un push su main del repository della chiave,
+  // sul commit del corpo, 403 «solo da main» e niente scritto (il motivo solo nel log).
+  const refusals: [string, Record<string, string>][] = [
+    ["senza token (la CI del modello 1.8.0, o un ramo)", {}],
+    ["un token vuoto", { "x-unbundle-oidc": " " }],
+    ["un altro ramo", oidc({ claims: { ref: "refs/heads/xx-0001/prova" } })],
+    ["una pull request", oidc({ claims: { event_name: "pull_request", ref: "refs/pull/7/merge" } })],
+    ["lanciato a mano su main", oidc({ claims: { event_name: "workflow_dispatch" } })],
+    ["un altro repository", oidc({ repository: `Voltaen/altro-${suffix}` })],
+    ["un altro commit", oidc({ sha: "b".repeat(40) })],
+    ["un'altra audience", oidc({ claims: { aud: "sigstore" } })],
+    ["scaduto", oidc({ claims: { iat: Math.floor(Date.now() / 1000) - 900, nbf: Math.floor(Date.now() / 1000) - 900, exp: Math.floor(Date.now() / 1000) - 600 } })],
+    ["un altro emittente", oidc({ claims: { iss: "https://token.actions.githubusercontent.com.esempio.test" } })],
+    ["firmato con una chiave che GitHub non ha", oidc({ signer: "altra" })],
+    ["un kid che GitHub non ha", oidc({ kid: "kid-sconosciuto" })],
+  ];
+  for (const [label, headers] of refusals) {
+    const r = await send(headers);
+    assert.deepEqual([r.status, codeOf(r)], [403, "solo_da_main"], `${label}: ${r.text}`);
+    assert.equal((r.json.errore as Row).messaggio, CI_ERRORS.solo_da_main.message, label);
+  }
+  assert.equal(await count(), 0, "niente scritto");
+
+  // Il push su main: le impostazioni con il segno (i fatti dell'esecuzione di GitHub, mai la persona).
   const run = `gh-71234567890-${CODE.uc1}-impostazioni`;
-  const sent = await call(routes.ci.POST, "ci/impostazioni", { method: "POST", key: created.value.key, body, headers: { "idempotency-key": run } });
+  const sent = await send(oidc(), run);
   assert.deepEqual([sent.status, sent.json], [200, { ricevute: true }], sent.text);
-  assert.deepEqual((await call(routes.ci.POST, "ci/impostazioni", { method: "POST", key: created.value.key, body, headers: { "idempotency-key": run } })).json, { ricevute: true, ripetuta: true });
-  const [saved] = await q(`SELECT source, recipe, step_thresholds, alert_thresholds, judges FROM use_case_agent_settings WHERE use_case_id = $1`, [ids.uc1]);
-  assert.deepEqual(saved, {
+  // Il job rilanciato (tentativo 2, un token nuovo): lo stesso invio, «ripetuta».
+  assert.deepEqual((await send(oidc({ claims: { run_attempt: "2" } }), run)).json, { ricevute: true, ripetuta: true });
+  // La stessa chiave d'idempotenza senza token: prima di tutto il token.
+  assert.equal((await send({}, run)).status, 403);
+  const [saved] = await q(`SELECT source, recipe, template_version, step_thresholds, alert_thresholds, judges FROM use_case_agent_settings WHERE use_case_id = $1`, [ids.uc1]);
+  const { _da_main: stamp, ...steps } = saved.step_thresholds as Row;
+  assert.deepEqual({ ...saved, step_thresholds: steps }, {
     source: "ci",
     recipe: "rispondi@2",
+    template_version: "1.9.0",
     step_thresholds: { "3_da_solo_con_soglia": { ratio: 0.96, weeks: 5 } },
     alert_thresholds: { errori: 0.08 },
     judges: [{ key: "fonte_prezzo", question: "Il prezzo ha la sua fonte?", threshold: 0.95, critical: true, wholeOutput: false }],
   });
-  const other = await call(routes.ci.POST, "ci/impostazioni", { method: "POST", key: created.value.key, body: { ...body, caso: CODE.uc2 }, headers: { "idempotency-key": `gh-71234567891-${CODE.uc2}-impostazioni` } });
+  const { at, ...facts } = stamp as Row;
+  assert.deepEqual(facts, { commit: SHA, repository: REPO, repositoryId: "123456789", ref: "refs/heads/main", run: "71234567890", attempt: "1" });
+  assert.ok(Math.abs(Date.parse(String(at)) - Date.now()) < 120_000, String(at));
+  assert.ok(!JSON.stringify(saved).includes("persona-della-ci"), "mai chi ha unito");
+  const read = await ex.loadExerciseFacts(exec, T1());
+  assert.deepEqual([read.settings?.templateVersion, read.settings?.recipe, read.settings?.stepThresholds, read.settings?.alertThresholds], [
+    "1.9.0",
+    "rispondi@2",
+    { "3_da_solo_con_soglia": { ratio: 0.96, weeks: 5 } },
+    { errori: 0.08 },
+  ]);
+
+  // (Revisione del modello 1.9.0) Con le impostazioni di main a 1.9.0, le sintesi degli ultimi 7 giorni senza gradino si
+  // dicono a chi costruisce (CLI e pagina), non al cliente.
+  await q(
+    `INSERT INTO use_case_agent_runs (workspace_id, use_case_id, outcome, duration_ms, occurred_at, step) SELECT $1, $2, 'fatto', 900, now() - make_interval(mins => g), CASE WHEN g <= 2 THEN NULL ELSE '0_ombra' END FROM generate_series(1, 5) g`,
+    [ids.ws, ids.uc1],
+  );
+  await q(`INSERT INTO use_case_agent_runs (workspace_id, use_case_id, outcome, duration_ms, occurred_at) VALUES ($1, $2, 'fatto', 900, now() - interval '8 days')`, [ids.ws, ids.uc1]);
+  assert.equal((await ex.loadExerciseFacts(exec, T1())).steplessWeek, 2, "solo gli ultimi 7 giorni");
+  assert.ok(String((await cliGet("lead")).json.testo).split("\n").includes(EXERCISE_TEXT.stepMissing(2)), "a chi costruisce");
+  assert.ok(!String((await cliGet("board")).json.testo).includes(EXERCISE_TEXT.stepMissing(2)), "al cliente no");
+
+  // Le impostazioni ricevute prima di questo rilascio (senza il segno): restano nella tabella, ma non si leggono; le soglie
+  // tornano quelle del catalogo finché main non le manda di nuovo (e senza la versione del modello niente riga del gradino).
+  await q(`UPDATE use_case_agent_settings SET step_thresholds = step_thresholds - '_da_main' WHERE use_case_id = $1`, [ids.uc1]);
+  assert.equal(await count(), 1, "la riga resta");
+  assert.equal((await ex.loadExerciseFacts(exec, T1())).settings, null, "non si legge");
+  assert.ok(!String((await cliGet("lead")).json.testo).includes(EXERCISE_TEXT.stepMissing(2)));
+  // Un segno scritto da un corpo non c'è: le chiavi delle soglie sono solo gradini.
+  const forged = await send(oidc(), newRun(), { ...body, gradini: { soglie: { _da_main: { senzaCorrezioni: 0.5 } } } });
+  assert.equal(forged.status, 400, forged.text);
+  // Main le rimanda: valgono di nuovo.
+  assert.equal((await send(oidc())).status, 200);
+  assert.equal((await ex.loadExerciseFacts(exec, T1())).settings?.templateVersion, "1.9.0");
+
+  const other = await send(oidc(), newRun(CODE.uc2), { ...body, caso: CODE.uc2 });
   assert.equal(other.status, 404, "un caso che non è del repository della chiave");
-  const extra = await call(routes.ci.POST, "ci/impostazioni", { method: "POST", key: created.value.key, body: { ...body, ramo: "main" }, headers: { "idempotency-key": `gh-71234567892-${CODE.uc1}-impostazioni` } });
+  const extra = await send(oidc(), newRun(), { ...body, ramo: "main" });
   assert.equal(extra.status, 400);
+
+  // GitHub non risponde: un token con una chiave mai vista non si verifica (503, riprova); con la chiave già letta sì.
+  gh.down(true);
+  gh.later(61_000);
+  try {
+    const rotated = await send(oidc({ kid: "github-ruotata-2" }));
+    assert.deepEqual([rotated.status, codeOf(rotated), rotated.headers.get("retry-after")], [503, "oidc_non_disponibile", "60"], rotated.text);
+    assert.equal((rotated.json.errore as Row).messaggio, CI_ERRORS.oidc_non_disponibile.message);
+    const known = await send(oidc());
+    assert.equal(known.status, 200, known.text);
+  } finally {
+    gh.down(false);
+    gh.later(-61_000);
+  }
+  afterQueue().splice(0);
 });
 
 test("i giudici: accesi con il tetto e l'ok del titolare; attivi finché la spesa del mese sta sotto il tetto; la revisione di chi costruisce", opts, async () => {

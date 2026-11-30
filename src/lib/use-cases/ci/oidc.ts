@@ -186,7 +186,8 @@ export function parseJwks(body: unknown): Map<string, KeyObject> {
  */
 export function cachedJwks(o: { fetch?: typeof fetch; now?: () => number; url?: string; timeoutMs?: number; ttlMs?: number; refetchMinMs?: number } = {}): JwksSource {
   const url = o.url ?? GITHUB_OIDC_JWKS_URL;
-  const now = o.now ?? Date.now;
+  // L'orologio letto a ogni chiamata (non la funzione di adesso): le prove con il database lo spostano avanti.
+  const now = o.now ?? (() => Date.now());
   const ttl = o.ttlMs ?? JWKS_TTL_MS;
   const refetchMin = o.refetchMinMs ?? JWKS_REFETCH_MIN_MS;
   let keys = new Map<string, KeyObject>();

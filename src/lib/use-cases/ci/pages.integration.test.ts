@@ -196,7 +196,7 @@ test("la riga della famiglia: lo stato per tutti, i pulsanti e «Da fare per te�
   assert.deepEqual(revoked.todos, [connect]);
 });
 
-test("«dalla CI» e «dalla CLI»: la fonte e l'esecuzione su GitHub, solo delle esecuzioni del caso", opts, async () => {
+test("«dalla CI» e «dalla CLI»: la fonte, l'esecuzione su GitHub e il segno «da main», solo delle esecuzioni del caso", opts, async () => {
   const run = (uc: string, extra: string, values: unknown[]) =>
     q(
       `INSERT INTO use_case_eval_runs (use_case_id, workspace_id, kind, level, branch, commit_sha, cases_total${extra ? `, ${extra}` : ""})
@@ -207,13 +207,20 @@ test("«dalla CI» e «dalla CLI»: la fonte e l'esecuzione su GitHub, solo dell
   const [cli] = await run(ids.uc1, "", []);
   const [ciNoLink] = await run(ids.uc1, "source", ["ci"]);
   const [otherCase] = await run(ids.uc2, "source, ci_run_url", ["ci", `https://github.com/${OTHER}/actions/runs/7`]);
-  const read = await origins.loadEvalRunOrigins(exec, { workspaceId: ids.ws, useCaseId: ids.uc1 }, [String(ci.id).toUpperCase(), String(cli.id), String(ciNoLink.id), String(otherCase.id), "non-un-id"]);
+  // (Prove G2 solo da main) Il segno che scrive /api/ci/evals con il token di GitHub verificato; su una riga della CLI non vale.
+  const stamped = JSON.stringify({ lettura: "anthropic/claude-haiku-5-5", _da_main: { commit: "a".repeat(40), repository: REPO, repositoryId: null, ref: "refs/heads/main", run: null, attempt: null, at: new Date().toISOString() } });
+  const [ciMain] = await run(ids.uc1, "source, ci_run_url, models", ["ci", RUN_URL, stamped]);
+  const [cliStamped] = await run(ids.uc1, "models", [stamped]);
+  const asked = [String(ci.id).toUpperCase(), String(cli.id), String(ciNoLink.id), String(otherCase.id), String(ciMain.id), String(cliStamped.id), "non-un-id"];
+  const read = await origins.loadEvalRunOrigins(exec, { workspaceId: ids.ws, useCaseId: ids.uc1 }, asked);
   assert.deepEqual(
     Object.fromEntries(read),
     {
-      [String(ci.id)]: { source: "ci", ciRunUrl: RUN_URL },
-      [String(cli.id)]: { source: "cli", ciRunUrl: null },
-      [String(ciNoLink.id)]: { source: "ci", ciRunUrl: null },
+      [String(ci.id)]: { source: "ci", ciRunUrl: RUN_URL, fromMain: false },
+      [String(cli.id)]: { source: "cli", ciRunUrl: null, fromMain: false },
+      [String(ciNoLink.id)]: { source: "ci", ciRunUrl: null, fromMain: false },
+      [String(ciMain.id)]: { source: "ci", ciRunUrl: RUN_URL, fromMain: true },
+      [String(cliStamped.id)]: { source: "cli", ciRunUrl: null, fromMain: false },
     },
     "l'esecuzione di un altro caso non c'è",
   );
