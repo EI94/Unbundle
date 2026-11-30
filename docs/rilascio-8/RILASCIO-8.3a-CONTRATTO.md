@@ -67,6 +67,11 @@ chiave dell'agente, `report_run` e G2. La 8.3a li porta (WP0), con i campi della
 | `esecuzione_sconosciuta` | 409 | «Questa esecuzione non è ancora arrivata a Unbundle: manda prima la sintesi.» |
 | `troppe_richieste` | 429 | «Troppe richieste: riprova tra poco.» |
 | `non_disponibile` | 503 | «Unbundle non riceve ancora l'esercizio: riprova tra qualche minuto.» |
+| `area_spenta` | 503 | «Unbundle non è attivo per questo workspace: riprova più tardi.», con `Retry-After: 300`: l'area spenta (o esclusa) per il workspace della chiave |
+
+Per il modello 1.9.0 (revisione del modello, decisione del titolare): 401 `chiave` (una chiave revocata, scaduta o sbagliata) e
+404 `non_trovato` fermano l'agente; 503 (`non_disponibile`, `area_spenta`), 429 e la rete che non risponde valgono «Unbundle
+non risponde» (§3.2: il gradino di riserva, al più il 2). Fino alla revisione l'area spenta rispondeva 404 `non_trovato`.
 
 Un caso chiuso o sospeso non è un errore: lo stato risponde «fermo» con il motivo, e le sintesi si ricevono ancora (l'agente
 può aver lavorato prima di leggerlo).
@@ -127,9 +132,11 @@ Il modello 1.N aggiunge (tutti facoltativi, una sintesi senza è quella di prima
   mese arriva al tetto. `campione`: la parte delle esecuzioni da giudicare (0,05 se non si dice altro).
 - `versione` cresce a ogni cambio: l'agente può dire nei log con quale stato ha agito.
 - **La riserva prudente (modello):** se lo stato non risponde per 10 minuti, l'agente usa `gradini.riserva` di `agent.yaml`,
-  mai più alto dell'ultimo letto; se l'ultimo letto era «fermo», resta fermo. 404 (un Unbundle di prima della 8.3a, o un caso
-  che non è della chiave) vale come «non risponde». L'URL dell'interruttore di oggi (`AGENT_FACTORY_INTERRUTTORE_URL`) resta:
-  vince il più prudente dei due.
+  al più il gradino 2 e mai più alto dell'ultimo letto; se l'ultimo letto era «fermo», resta fermo. «Non risponde»: la rete,
+  un 5xx, 503 `non_disponibile` o `area_spenta` (l'area spenta per il workspace della chiave, con `Retry-After: 300`), 429.
+  Invece 401 `chiave` (una chiave revocata, scaduta o sbagliata) e 404 `non_trovato` (un caso che non è quello della chiave)
+  **fermano** l'agente (modello 1.9.0, decisione del titolare). L'URL dell'interruttore di oggi
+  (`AGENT_FACTORY_INTERRUTTORE_URL`) resta: vince il più prudente dei due.
 - Unbundle segna l'ultima lettura (al massimo una scrittura al minuto) e dice in pagina quando l'agente non legge lo stato.
 - **Finché l'agente non ha mai letto lo stato** (il modello 1.6.0 non lo legge), «Ferma» e i gradini restano registrati ma
   l'agente non li vede: la pagina, le finestre, lo storico, la campanella e le e-mail lo dicono («registrato; l'agente non lo
