@@ -143,10 +143,14 @@ async function rows(assessmentId: string): Promise<Array<{ person: Person; kind:
 const pending = async (assessmentId: string) => (await rows(assessmentId)).filter((r) => r.status === "in_coda" || r.status === "errore");
 const people = (list: Array<{ person: Person }>) => [...new Set(list.map((r) => r.person))].sort();
 
-/** Un istante nella finestra di Roma, adesso o all'inizio della prossima: le righe di adesso sono già dovute. */
+/**
+ * Un istante nella finestra di Roma, tra un secondo o all'inizio della prossima: le righe di adesso sono già dovute. Il
+ * secondo in più serve perché `scheduled_at` è l'orologio del database (microsecondi), mentre `new Date()` tronca ai
+ * millisecondi: nello stesso millisecondo «adesso» cadeva prima della riga, che non era ancora dovuta (solo di giorno).
+ */
 function windowNow(): Date {
-  const now = new Date();
-  return calendar.inRomeSendWindow(now) ? now : new Date(calendar.nextRomeSendWindowStart(now).getTime() + 60_000);
+  const soon = new Date(Date.now() + 1000);
+  return calendar.inRomeSendWindow(soon) ? soon : new Date(calendar.nextRomeSendWindowStart(soon).getTime() + 60_000);
 }
 
 function fakeMailer(results: MailResult[] = []) {
