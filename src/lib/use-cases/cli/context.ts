@@ -124,7 +124,7 @@ export async function loadCliContext(executor: UcExecutor, c: CliCase, input: { 
         : input.layer === "pacchetto"
           ? composePackageLayer({ code: c.useCase.code, packages: view.packages })
           : input.layer === "domande"
-            ? composeQuestionsLayer({ code: c.useCase.code, openNeeds: extras.openNeeds, proposals: extras.proposals, namesToHide: names })
+            ? composeQuestionsLayer({ code: c.useCase.code, openNeeds: extras.openNeeds, proposals: extras.proposals, namesToHide: names, answered: extras.answered })
             : composeBrief(base);
   const project = view.open ?? view.approved;
   const scrive = !c.factory.readOnly && canWriteFactory(c.factory.roles);

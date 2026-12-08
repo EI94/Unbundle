@@ -20,6 +20,7 @@ import { SETUP_TOPICS, SETUP_TOPIC_LABELS, type ProjectNewTool, type ProjectStat
 import { contextBriefLine } from "../../context/work/agent-text.ts";
 import { currentDecisions } from "../factory/decisions.ts";
 import { givenNames, nameTokens, redact } from "../factory/package.ts";
+import { fileKindLabel, fileSizeLabel, shortFileRefs } from "../factory/answer-files.ts";
 
 /** Quanto può essere lungo il brief: 300 token, a circa 4 caratteri l'uno. */
 export const BRIEF_MAX_CHARS = 1200;
@@ -278,6 +279,11 @@ export function composeQuestionsLayer(input: {
   /** null: chi chiede non vede «Cosa serve», e nemmeno le proposte (come nella scheda). */
   proposals: { question: string; reason: string | null; createdAt: string }[] | null;
   namesToHide: readonly string[];
+  /**
+   * Le risposte già date, contate come le scrive il pacchetto, e quante con file: l'ultima riga, così il coding agent sa
+   * dove guardare. null (chi chiede non vede «Cosa serve») o assente: nessuna riga.
+   */
+  answered?: { total: number; withFiles: number } | null;
 }): string {
   const hide = hider(input.namesToHide);
   const lines = [`${input.code} · domande`];
@@ -298,7 +304,66 @@ export function composeQuestionsLayer(input: {
     for (const p of input.proposals) lines.push(`- ${day(p.createdAt)} · ${hide(oneLine(p.question))}${p.reason ? ` (perché: ${hide(oneLine(p.reason))})` : ""}`);
   }
   lines.push(`Per proporne un'altra: «unbundle ask ${input.code} "…"». Non parte da sola: la decide una persona.`);
+  const answeredLine = answeredQuestionsLine(input.code, input.answered);
+  if (answeredLine) lines.push(answeredLine);
   return lines.join("\n");
+}
+
+/**
+ * L'ultima riga dello strato «domande»: «Risposte già date: 6, nel pacchetto (2 con file: «unbundle file TJ-0028»).».
+ * null senza il conto (chi chiede non vede «Cosa serve»).
+ */
+export function answeredQuestionsLine(code: string, answered: { total: number; withFiles: number } | null | undefined): string | null {
+  if (!answered) return null;
+  if (answered.total === 0) return "Risposte già date: nessuna ancora.";
+  const files = answered.withFiles > 0 ? ` (${answered.withFiles} con file: «unbundle file ${code}»)` : "";
+  return `Risposte già date: ${answered.total}, nel pacchetto${files}.`;
+}
+
+/** Un file delle risposte per l'elenco di `unbundle file <ID>`: quello che la rotta legge. */
+export interface AnswerFileItem {
+  id: string;
+  fileName: string;
+  kind: string | null;
+  sizeBytes: number | null;
+  status: "pulito" | "in_revisione";
+  givenAt: string | null;
+  needTitle: string;
+}
+
+/**
+ * L'elenco di `unbundle file <ID>`: il testo da stampare e, per gli script, ogni file con il suo riferimento corto e il
+ * comando. La domanda e il nome passano dai nomi da coprire, come il pacchetto: il file scaricato tiene il suo nome, in
+ * `.cliente/`, fuori da git.
+ */
+export function composeAnswerFiles(input: { code: string; files: readonly AnswerFileItem[]; namesToHide: readonly string[] }): {
+  testo: string;
+  file: { id: string; ref: string; nome: string; tipo: string; byte: number | null; stato: "pulito" | "da_controllare"; domanda: string; data: string | null; comando: string }[];
+} {
+  const hide = hider(input.namesToHide);
+  const refs = shortFileRefs(input.files.map((f) => f.id));
+  const file = input.files.map((f) => {
+    const ref = refs.get(f.id.toLowerCase()) ?? f.id;
+    return {
+      id: f.id,
+      ref,
+      nome: cut(hide(oneLine(f.fileName)), 120),
+      tipo: fileKindLabel(f.kind, f.fileName),
+      byte: f.sizeBytes,
+      stato: f.status === "in_revisione" ? ("da_controllare" as const) : ("pulito" as const),
+      domanda: cut(hide(oneLine(f.needTitle)), 200),
+      data: f.givenAt ? f.givenAt.slice(0, 10) : null,
+      comando: `unbundle file ${input.code} ${ref}`,
+    };
+  });
+  if (!file.length) return { testo: `${input.code}: nessun file nelle risposte.`, file };
+  const lines = [`${input.code} · file delle risposte (${file.length})`];
+  for (const f of file) {
+    const facts = [f.tipo, fileSizeLabel(f.byte), f.stato === "da_controllare" ? "PDF da controllare" : null].filter(Boolean).join(", ");
+    lines.push(`- ${f.ref} · ${f.nome} (${facts}) · ${f.domanda}${f.data ? ` · ${day(f.data)}` : ""}`);
+  }
+  lines.push(`Per scaricarne uno: «unbundle file ${input.code} <file>». I file del cliente restano fuori dal repository.`);
+  return { testo: lines.join("\n"), file };
 }
 
 /** Lo strato «pacchetto»: le versioni, dalla più recente; i file li porta «unbundle start». */

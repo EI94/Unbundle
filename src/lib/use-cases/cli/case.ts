@@ -37,7 +37,7 @@ import { loadFactoryAccess } from "@/lib/use-cases/factory/access";
 import type { FactoryAccess } from "@/lib/use-cases/factory/builders";
 import { canReadFactory, canWriteFactory } from "@/lib/use-cases/factory/permissions";
 import { decideExistingTeamRequest } from "@/lib/use-cases/mcp/idempotency";
-import { abilitiesForUseCase } from "@/lib/use-cases/permissions";
+import { abilitiesForUseCase, type UseCaseViewer } from "@/lib/use-cases/permissions";
 import { isUseCaseHubWorkspace } from "@/lib/use-cases/rollout";
 import { isCaseOnly } from "@/lib/auth/case-only";
 import { cliError, cliJson, type OpenedCli } from "./route-kit";
@@ -55,6 +55,8 @@ export interface CliCase {
   target: FactoryTarget;
   /** Chi vede «Cosa serve» sulla scheda (`abilitiesForUseCase`): per le esigenze e il pacchetto. */
   canSeeNeeds: boolean;
+  /** Chi guarda, con il ruolo nel workspace riletto adesso: per le regole della scheda (i PDF in revisione dei file). */
+  viewer: UseCaseViewer;
   /**
    * (8.0d) La persona è «Solo questo use case» nel workspace: costruisce questo caso con il predicato (la porta l'ha già
    * controllato, `caseAccessPrecheck`). Della memoria del cliente riceve solo i fatti legati al caso (D7), mai «In breve»,
@@ -126,6 +128,7 @@ LIMIT 1`),
       target: { workspaceId: principal.workspaceId, useCaseId: String(row.id) },
       // (8.0d, D7) «Solo questo use case» riceve tutto quello che riguarda il suo caso, «Cosa serve» compreso: è del caso.
       canSeeNeeds: abilities.canSeeNeeds || caseOnly,
+      viewer,
       caseOnly,
     },
   };

@@ -27,6 +27,7 @@
 import { createHash } from "node:crypto";
 import type { PackageFile } from "../../db/use-case-hub-factory-ddl.ts";
 import { caseOnlyContestoMd, formatContestoMd, type AgentContext, type AgentFact } from "../../context/work/agent-text.ts";
+import { fileKindLabel, fileSizeLabel, type PackageAnswer } from "./answer-files.ts";
 
 /** Quello che serve al pacchetto, già letto con i permessi di chi lo genera (`queries/use-case-factory.ts`). */
 export interface PackageSource {
@@ -49,8 +50,12 @@ export interface PackageSource {
   benefits: ReadonlyArray<{ label: string; lever: string; eurYear: number | null; confidence: string | null }>;
   /** «Avvio 12.000 €, poi 600 € all'anno», o null se i costi non sono ancora stimati. */
   costText: string | null;
-  /** Le risposte del referente, con la domanda (il titolo dell'esigenza) e il loro stato. */
-  answers: ReadonlyArray<{ question: string; answer: string; on: string | null; status: string }>;
+  /**
+   * Le risposte del referente, con la domanda (il titolo dell'esigenza) e il loro stato. Il testo è null per una risposta
+   * fatta solo di file («risposta con file»); i file sono quelli che chi costruisce scarica con `unbundle file`
+   * (`answer-files.ts`).
+   */
+  answers: ReadonlyArray<PackageAnswer>;
   /** Le esigenze di «Cosa serve» ancora aperte, con il loro stato. */
   openNeeds: ReadonlyArray<{ title: string; status: string }>;
   /** I nomi che Unbundle conosce e che non devono uscire: persone del workspace, referenti. */
@@ -94,6 +99,7 @@ export const PACKAGE_LIMITS = Object.freeze({
   briefChars: 700,
   textChars: 2000,
   answerChars: 1200,
+  fileNameChars: 120,
   maxBenefits: 20,
   maxAnswers: 30,
   maxNeeds: 40,
@@ -302,6 +308,19 @@ function clean(text: string | null | undefined, max: number, tokens: readonly st
 /** Una riga di elenco su una riga sola (i ritorni a capo diventano spazi). */
 const oneLine = (text: string) => text.replace(/\s*\n\s*/g, " ");
 
+/** Il testo di una risposta fatta solo di file. */
+export const RISPOSTA_CON_FILE = "risposta con file";
+
+/**
+ * Un file di una risposta: «`nome` (Excel, 48 KB): `unbundle file TJ-0028 3f9a2c1d`». Il nome si copre e si taglia come
+ * gli altri testi; un apice inverso diventa un apice, così il nome resta nel suo codice.
+ */
+function fileLine(code: string, f: NonNullable<PackageAnswer["files"]>[number], tokens: readonly string[], given: ReadonlySet<string>): string {
+  const name = oneLine(clean(f.name, PACKAGE_LIMITS.fileNameChars, tokens, given) ?? "file").replace(/`/g, "'");
+  const facts = [fileKindLabel(f.kind, f.name), fileSizeLabel(f.sizeBytes)].filter(Boolean).join(", ");
+  return `\`${name}\` (${facts}): \`unbundle file ${code} ${f.ref}\``;
+}
+
 const EUR = new Intl.NumberFormat("it-IT", { maximumFractionDigits: 0, useGrouping: "always" });
 
 function dayLabel(day: string | null): string | null {
@@ -357,8 +376,16 @@ export function packageContent(source: PackageSource): PackageContent {
         ...answers.map((a, i) => {
           const q = oneLine(clean(a.question, 200, t, g) ?? "Domanda");
           const when = dayLabel(a.on);
-          return `${i + 1}. **${q}** (${[when, a.status].filter(Boolean).join(", ")}) ${oneLine(clean(a.answer, L.answerChars, t, g) ?? "")}`.trimEnd();
+          const marker = `${i + 1}. `;
+          const said = a.answer === null ? RISPOSTA_CON_FILE : oneLine(clean(a.answer, L.answerChars, t, g) ?? "");
+          const head = `${marker}**${q}** (${[when, a.status].filter(Boolean).join(", ")}) ${said}`.trimEnd();
+          // I file sotto la risposta, rientrati come il suo numero: nome (coperto come gli altri testi), tipo, dimensione, comando.
+          const indent = " ".repeat(marker.length);
+          return [head, ...(a.files ?? []).map((f) => `${indent}- ${fileLine(source.code, f, t, g)}`)].join("\n");
         }),
+        ...(answers.some((a) => a.files?.length)
+          ? ["", `I file si scaricano con i comandi qui sopra (\`unbundle file ${source.code}\` li elenca tutti): restano fuori dal repository, in \`.cliente/\`.`]
+          : []),
       ]
     : ["## Le risposte del referente", "Nessuna risposta ancora."];
 
