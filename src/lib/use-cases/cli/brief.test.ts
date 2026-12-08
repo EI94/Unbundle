@@ -4,9 +4,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  answeredQuestionsLine,
   BRIEF_MAX_CHARS,
   BRIEF_MAX_TOKENS,
   cliKnowsContextLayer,
+  composeAnswerFiles,
   composeBrief,
   composeDecisionsLayer,
   composeProjectLayer,
@@ -271,4 +273,48 @@ test("(9b) chi conosce `--contesto`: la CLI del modello dalla 1.6.0 (il suo user
   for (const agent of [null, undefined, "", "unbundle-cli/1.5.0", "unbundle-cli/1.5.9", "unbundle-cli/0.9.9", "unbundle-cli/1.6", "unbundle-cli/1.6.0.1", "Unbundle-CLI/1.6.0", "claude-code/2.0.0", "node", "x unbundle-cli/1.6.0"]) {
     assert.equal(cliKnowsContextLayer(agent), false, String(agent));
   }
+});
+
+// ─── Le risposte già date e i loro file (unbundle file) ───
+
+test("lo strato domande finisce con le risposte già date e quante con file, con il comando", () => {
+  const layer = composeQuestionsLayer({ code: "TJ-0028", openNeeds: [], proposals: [], namesToHide: [], answered: { total: 6, withFiles: 2 } });
+  assert.equal(layer.split("\n").at(-1), "Risposte già date: 6, nel pacchetto (2 con file: «unbundle file TJ-0028»).");
+  assert.equal(answeredQuestionsLine("TJ-0028", { total: 3, withFiles: 0 }), "Risposte già date: 3, nel pacchetto.");
+  assert.equal(answeredQuestionsLine("TJ-0028", { total: 0, withFiles: 0 }), "Risposte già date: nessuna ancora.");
+  // Chi non vede «Cosa serve» non riceve il conto.
+  assert.equal(composeQuestionsLayer({ code: "TJ-0028", openNeeds: null, proposals: null, namesToHide: [], answered: null }).includes("Risposte già date"), false);
+});
+
+test("l'elenco di unbundle file: riferimento corto, tipo, dimensione, comando; nomi coperti; i PDF da controllare detti", () => {
+  const list = composeAnswerFiles({
+    code: "TJ-0035",
+    namesToHide: ["Olga Cliente"],
+    files: [
+      { id: "3f9a2c1d-1111-4000-8000-000000000001", fileName: "Turni di Olga.xlsx", kind: "xlsx", sizeBytes: 48_211, status: "pulito", givenAt: "2026-11-06T09:00:00.000Z", needTitle: "Il roster dei turni" },
+      { id: "0badc0de-0000-4000-8000-000000000003", fileName: "scansione.pdf", kind: "pdf", sizeBytes: 2_516_582, status: "in_revisione", givenAt: null, needTitle: "Il contratto di Olga" },
+    ],
+  });
+  assert.equal(
+    list.testo,
+    [
+      "TJ-0035 · file delle risposte (2)",
+      "- 3f9a2c1d · Turni di una persona.xlsx (Excel, 47 KB) · Il roster dei turni · 06/11/2026",
+      "- 0badc0de · scansione.pdf (PDF, 2,4 MB, PDF da controllare) · Il contratto di una persona",
+      "Per scaricarne uno: «unbundle file TJ-0035 <file>». I file del cliente restano fuori dal repository.",
+    ].join("\n"),
+  );
+  assert.deepEqual(list.file[0], {
+    id: "3f9a2c1d-1111-4000-8000-000000000001",
+    ref: "3f9a2c1d",
+    nome: "Turni di una persona.xlsx",
+    tipo: "Excel",
+    byte: 48_211,
+    stato: "pulito",
+    domanda: "Il roster dei turni",
+    data: "2026-11-06",
+    comando: "unbundle file TJ-0035 3f9a2c1d",
+  });
+  assert.equal(list.file[1].stato, "da_controllare");
+  assert.equal(composeAnswerFiles({ code: "TJ-0035", files: [], namesToHide: [] }).testo, "TJ-0035: nessun file nelle risposte.");
 });

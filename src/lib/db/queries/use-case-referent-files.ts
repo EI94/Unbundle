@@ -625,29 +625,102 @@ WHERE id = ${id} AND scan_status = 'in_revisione' AND deleted_at IS NULL RETURNI
 // ─── Download per i revisori ─────────────────────────────────────────
 
 /**
- * Il download di un file per un revisore (§2.3): un file pulito della scheda (del team, o del
- * referente dopo l'invio), oppure un PDF in revisione per un revisore che modifica «Cosa serve» e non l'ha
- * caricato. Ogni rifiuto, un contributore compreso, è lo stesso «File non trovato.».
+ * I file di «Cosa serve» che chi guarda scarica (§2.3), sulla riga `f`: non cancellati, con l'oggetto nell'archivio, del
+ * team o del referente dopo l'invio; puliti, oppure PDF in revisione per chi li controlla (`teamReviewer`: un revisore che
+ * modifica «Cosa serve») e non li ha dati lui (né caricati dalla scheda, né mandati come referente). Lo stesso predicato
+ * per il sito, per la CLI e per il pacchetto (con `teamReviewer` falso: solo i file puliti).
  */
-export async function openReviewerFileDownload(
-  i: { workspaceId: string; useCaseId: string; fileId: string; viewer: UseCaseViewer; userId: string },
+export function needFileDownloadableSql(i: NeedFileReader): SqlFragment {
+  return ucSql`f.deleted_at IS NULL AND f.blob_path IS NOT NULL
+  AND (f.source = 'revisore' OR f.submitted_at IS NOT NULL)
+  AND (f.scan_status = 'pulito'
+       OR (f.scan_status = 'in_revisione' AND ${cast(i.teamReviewer && i.userId !== null, "boolean")} AND f.uploaded_by_user_id IS DISTINCT FROM ${cast(i.userId, "uuid")}
+           AND (f.request_id IS NULL OR (SELECT ${requestReferentUserSql("fr")} FROM use_case_referent_requests fr WHERE fr.id = f.request_id AND fr.workspace_id = f.workspace_id) IS DISTINCT FROM ${cast(i.userId, "uuid")})))`;
+}
+
+/** Chi scarica: la persona e se controlla i PDF in revisione (un revisore che modifica «Cosa serve»). */
+export interface NeedFileReader {
+  userId: string | null;
+  teamReviewer: boolean;
+}
+
+/** Un file di «Cosa serve» che si scarica, con l'informazione a cui risponde. */
+export interface NeedFileView {
+  id: string;
+  needId: string;
+  requestId: string | null;
+  source: "referente" | "revisore";
+  fileName: string;
+  kind: string | null;
+  sizeBytes: number | null;
+  status: "pulito" | "in_revisione";
+  /** L'invio del referente o il caricamento del team (ISO). */
+  givenAt: string | null;
+  needTitle: string;
+  needType: string;
+  needStatus: string;
+}
+
+/** I file che si scaricano: al massimo 200, dal più vecchio. */
+export const NEED_FILES_MAX = 200;
+
+/**
+ * La lettura dei file di uno use case che `reader` scarica (`needFileDownloadableSql`), con l'informazione di ognuno. Va in un
+ * batch con le altre letture del pacchetto; `needFileViews` legge le righe.
+ */
+export function needFilesSql(target: { workspaceId: string; useCaseId: string }, reader: NeedFileReader): UcStatement {
+  return toStatement(ucSql`SELECT f.id, f.need_id, f.request_id, f.source, f.file_name, f.kind, f.size_bytes, f.scan_status,
+  coalesce(f.submitted_at, f.created_at) AS given_at, n.title AS need_title, n.type AS need_type, n.status AS need_status
+FROM use_case_need_files f JOIN use_case_needs n ON n.id = f.need_id AND n.workspace_id = f.workspace_id
+WHERE f.workspace_id = ${cast(target.workspaceId, "uuid")} AND f.use_case_id = ${cast(target.useCaseId, "uuid")} AND ${needFileDownloadableSql(reader)}
+ORDER BY coalesce(f.submitted_at, f.created_at), f.id LIMIT ${cast(NEED_FILES_MAX, "int")}`);
+}
+
+/** Le righe di `needFilesSql`. */
+export function needFileViews(rows: readonly UcRow[]): NeedFileView[] {
+  return rows.map((r) => ({
+    id: String(r.id).toLowerCase(),
+    needId: String(r.need_id).toLowerCase(),
+    requestId: rowString(r.request_id)?.toLowerCase() ?? null,
+    source: rowString(r.source) === "revisore" ? "revisore" : "referente",
+    fileName: rowString(r.file_name) ?? "file",
+    kind: rowString(r.kind),
+    sizeBytes: rowNumber(r.size_bytes),
+    status: rowString(r.scan_status) === "in_revisione" ? "in_revisione" : "pulito",
+    givenAt: rowDate(r.given_at)?.toISOString() ?? null,
+    needTitle: rowString(r.need_title) ?? "",
+    needType: rowString(r.need_type) ?? "",
+    needStatus: rowString(r.need_status) ?? "",
+  }));
+}
+
+/** I file di uno use case che `reader` scarica (per `unbundle file <ID>` senza file). */
+export async function listNeedFiles(executor: UcExecutor, target: { workspaceId: string; useCaseId: string }, reader: NeedFileReader): Promise<NeedFileView[]> {
+  if (!isUuid(target.workspaceId) || !isUuid(target.useCaseId)) return [];
+  const [rows] = await executor.batch([needFilesSql(target, reader)]);
+  return needFileViews(rows);
+}
+
+type FileDownload = { body: ReadableStream<Uint8Array>; size: number | null; mime: string; fileName: string };
+
+/**
+ * Il download di un file dello use case per `reader` (`needFileDownloadableSql`), mai di un altro workspace o di un'altra
+ * scheda. Ogni rifiuto è lo stesso «File non trovato.». Chi può chiederlo lo decide chi chiama: il sito
+ * (`openReviewerFileDownload`) e la CLI di chi costruisce (`/api/cli/file`).
+ */
+export async function openNeedFileDownload(
+  i: { workspaceId: string; useCaseId: string; fileId: string; reader: NeedFileReader },
   env: Env,
-): Promise<Result<{ body: ReadableStream<Uint8Array>; size: number | null; mime: string; fileName: string }>> {
-  const notFound = failCode<{ body: ReadableStream<Uint8Array>; size: number | null; mime: string; fileName: string }>("file_non_trovato");
-  const abilities = abilitiesForUseCase(i.viewer);
-  if (!abilities.canSeeNeeds || !isUuid(i.workspaceId) || !isUuid(i.useCaseId) || !isUuid(i.fileId) || !isUuid(i.userId)) return notFound;
-  // I PDF da controllare li apre chi li controlla: un revisore che modifica «Cosa serve» e non li ha caricati.
-  const teamReviewer = abilities.canEditNeeds;
-  const executor = await getAppUcExecutor();
-  const [[row]] = await executor.batch([
+  executor?: UcExecutor,
+): Promise<Result<FileDownload>> {
+  const notFound = failCode<FileDownload>("file_non_trovato");
+  if (!isUuid(i.workspaceId) || !isUuid(i.useCaseId) || !isUuid(i.fileId) || (i.reader.userId !== null && !isUuid(i.reader.userId))) return notFound;
+  const run = executor ?? (await getAppUcExecutor());
+  const [[row]] = await run.batch([
     toStatement(ucSql`SELECT f.id, f.blob_path, f.mime, f.file_name, f.size_bytes
 FROM use_case_need_files f
 WHERE f.id = ${cast(i.fileId, "uuid")} AND f.workspace_id = ${cast(i.workspaceId, "uuid")} AND f.use_case_id = ${cast(i.useCaseId, "uuid")}
-  AND f.deleted_at IS NULL AND f.blob_path IS NOT NULL
-  AND (f.source = 'revisore' OR f.submitted_at IS NOT NULL)
-  AND (f.scan_status = 'pulito'
-       OR (f.scan_status = 'in_revisione' AND ${cast(teamReviewer, "boolean")} AND f.uploaded_by_user_id IS DISTINCT FROM ${cast(i.userId, "uuid")}
-           AND (f.request_id IS NULL OR (SELECT ${requestReferentUserSql("fr")} FROM use_case_referent_requests fr WHERE fr.id = f.request_id AND fr.workspace_id = f.workspace_id) IS DISTINCT FROM ${cast(i.userId, "uuid")})))`),
+  AND ${needFileDownloadableSql(i.reader)}`),
   ]);
   const path = rowString(row?.blob_path);
   if (!row || !path || !isReferentBlobPath(path, i.workspaceId, i.useCaseId)) return notFound;
@@ -656,6 +729,21 @@ WHERE f.id = ${cast(i.fileId, "uuid")} AND f.workspace_id = ${cast(i.workspaceId
   const object = await store.stream(path);
   if (!object) return notFound;
   return ok({ body: object.stream, size: object.size ?? rowNumber(row.size_bytes), mime: servedMime(rowString(row.mime)), fileName: rowString(row.file_name) ?? "file" });
+}
+
+/**
+ * Il download di un file per un revisore (§2.3): un file pulito della scheda (del team, o del
+ * referente dopo l'invio), oppure un PDF in revisione per un revisore che modifica «Cosa serve» e non l'ha
+ * caricato. Ogni rifiuto, un contributore compreso, è lo stesso «File non trovato.».
+ */
+export async function openReviewerFileDownload(
+  i: { workspaceId: string; useCaseId: string; fileId: string; viewer: UseCaseViewer; userId: string },
+  env: Env,
+): Promise<Result<FileDownload>> {
+  const abilities = abilitiesForUseCase(i.viewer);
+  if (!abilities.canSeeNeeds || !isUuid(i.userId)) return failCode<FileDownload>("file_non_trovato");
+  // I PDF da controllare li apre chi li controlla: un revisore che modifica «Cosa serve» e non li ha caricati.
+  return openNeedFileDownload({ workspaceId: i.workspaceId, useCaseId: i.useCaseId, fileId: i.fileId, reader: { userId: i.userId, teamReviewer: abilities.canEditNeeds } }, env);
 }
 
 // ─── Oggetti dell'archivio ───────────────────────────────────────────

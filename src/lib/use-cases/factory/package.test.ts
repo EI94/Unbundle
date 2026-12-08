@@ -288,3 +288,43 @@ test("(9b) packageContextDelta: con un pacchetto le righe che cambierebbero, sen
   assert.equal(delta(null, { files }), 0);
   assert.equal(delta(null, null), 0);
 });
+
+// ─── Le risposte con file (unbundle file) ───
+
+test("una risposta solo file entra con il suo file e il comando; il nome di una persona nel nome del file è coperto", () => {
+  const files = packageFiles(
+    source({
+      code: "TJ-0028",
+      answers: [
+        { question: "Come si calcola il prezzo", answer: "Dal profilo prezzi del portale, rivisto di poco.", on: "2026-11-06", status: "in verifica" },
+        {
+          question: "Il roster dei turni",
+          answer: null,
+          on: "2026-11-18",
+          status: "da verificare",
+          files: [
+            { ref: "3f9a2c1d", name: "Roster_Mario_Rossi_nov.xlsx", kind: "xlsx", sizeBytes: 48_211 },
+            { ref: "0badc0de", name: "Nota `con` apici.pdf", kind: "pdf", sizeBytes: null },
+          ],
+        },
+      ],
+    }),
+    { version: 2, day: "2026-12-08" },
+  );
+  const text = files["PACCHETTO.md"];
+  // La risposta col solo testo resta com'era.
+  assert.match(text, /\n1\. \*\*Come si calcola il prezzo\*\* \(06\/11\/2026, in verifica\) Dal profilo prezzi del portale, rivisto di poco\.\n2\. /);
+  assert.match(text, /\n2\. \*\*Il roster dei turni\*\* \(18\/11\/2026, da verificare\) risposta con file\n {3}- `Roster_una persona_una persona_nov\.xlsx` \(Excel, 47 KB\): `unbundle file TJ-0028 3f9a2c1d`\n {3}- `Nota 'con' apici\.pdf` \(PDF\): `unbundle file TJ-0028 0badc0de`\n/);
+  assert.match(text, /\nI file si scaricano con i comandi qui sopra \(`unbundle file TJ-0028` li elenca tutti\): restano fuori dal repository, in `\.cliente\/`\.\n/);
+  assert.doesNotMatch(text, /Mario|Rossi/);
+});
+
+test("senza file il pacchetto e la sua impronta sono quelli di prima: una versione nuova nasce solo con i file", () => {
+  const before = packageContent(source());
+  // Le stesse risposte con un elenco di file vuoto: niente cambia.
+  const same = packageContent(source({ answers: source().answers.map((a) => ({ ...a, files: [] })) }));
+  assert.equal(packageHash(same), packageHash(before));
+  assert.doesNotMatch(before.body, /unbundle file|risposta con file/);
+  const withFile = packageContent(source({ answers: [...source().answers, { question: "Il roster", answer: null, on: null, status: "da verificare", files: [{ ref: "3f9a2c1d", name: "roster.xlsx", kind: "xlsx", sizeBytes: 900 }] }] }));
+  assert.notEqual(packageHash(withFile), packageHash(before));
+});

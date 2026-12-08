@@ -56,6 +56,8 @@ import { caseOnlyUseCaseFragment, caseRecipientsSql, hasCaseOnlyBuilder, loadBui
 import { ucLsDomains } from "@/lib/db/queries/uc-access";
 import { EXTERNAL_BUILDER_ROLE, FACTORY_BUILDER_ROLES, LS_BUILDER_ROLES } from "@/lib/use-cases/factory/builders";
 import { isTemplateRepo } from "@/lib/use-cases/factory/line";
+import { needFileDownloadableSql, needFilesSql, needFileViews } from "@/lib/db/queries/use-case-referent-files";
+import { answeredSummary, answersWithFiles, type PackageAnswer } from "@/lib/use-cases/factory/answer-files";
 
 // ─── Chi agisce ──────────────────────────────────────────────────────
 
@@ -427,11 +429,57 @@ async function packageContextFor(executor: UcExecutor, target: FactoryTarget): P
   return { context, unavailable: context === null };
 }
 
+/** Chi legge le risposte per il pacchetto: solo i file puliti, mai un PDF in revisione (lo apre solo un altro revisore). */
+const PACKAGE_FILE_READER = Object.freeze({ userId: null, teamReviewer: false });
+
 /**
- * Il resto del pacchetto, dal database: le risposte inviate del referente (la domanda è il titolo dell'esigenza),
- * le esigenze ancora aperte di «Cosa serve», e i nomi da coprire (persone del workspace e della sua
- * organizzazione, contatti, chi ha chiesto le informazioni al referente, chi ha proposto da Slack o dal connettore).
- * (9b) E il contesto del cliente per `CONTESTO.md` (`packageContextFor`).
+ * Le risposte inviate del referente (e del team) con i loro file (`answer-files.ts`): la domanda è il titolo
+ * dell'esigenza. Una risposta entra se ha un testo o un file da scaricare sulla stessa informazione; un'informazione con
+ * solo file del team entra come «risposta con file». Due letture per il batch di chi chiama, e chi le legge.
+ */
+function answerReads(target: FactoryTarget): { statements: [UcStatement, UcStatement]; read: (answers: UcRow[], files: UcRow[]) => PackageAnswer[] } {
+  const ws = cast(target.workspaceId, "uuid");
+  const uc = cast(target.useCaseId, "uuid");
+  const answersSql = toStatement(ucSql`SELECT a.need_id, a.request_id, n.title, a.body, a.submitted_at, n.type, n.status
+FROM use_case_need_answers a JOIN use_case_needs n ON n.id = a.need_id AND n.workspace_id = a.workspace_id
+WHERE a.workspace_id = ${ws} AND a.use_case_id = ${uc} AND a.status = 'inviata' AND a.removed_at IS NULL AND NOT a.dont_know
+  AND (a.body IS NOT NULL OR EXISTS (SELECT 1 FROM use_case_need_files f
+    WHERE f.workspace_id = a.workspace_id AND f.use_case_id = a.use_case_id AND f.need_id = a.need_id AND ${needFileDownloadableSql(PACKAGE_FILE_READER)}))
+ORDER BY a.submitted_at NULLS LAST, a.id LIMIT 30`);
+  const filesSql = needFilesSql(target, PACKAGE_FILE_READER);
+  const label = (type: unknown, status: unknown) => needStatusView(String(type) as NeedType, String(status) as NeedStatus).label.toLowerCase();
+  return {
+    statements: [answersSql, filesSql],
+    read: (answers, files) =>
+      answersWithFiles(
+        answers.map((r) => ({
+          needId: String(r.need_id).toLowerCase(),
+          requestId: r.request_id === null || r.request_id === undefined ? null : String(r.request_id).toLowerCase(),
+          question: String(r.title),
+          answer: r.body === null || r.body === undefined ? null : String(r.body),
+          at: r.submitted_at ? new Date(String(r.submitted_at)).toISOString() : null,
+          status: label(r.type, r.status),
+        })),
+        needFileViews(files).map((f) => ({
+          id: f.id,
+          needId: f.needId,
+          requestId: f.requestId,
+          question: f.needTitle,
+          status: label(f.needType, f.needStatus),
+          name: f.fileName,
+          kind: f.kind,
+          sizeBytes: f.sizeBytes,
+          at: f.givenAt,
+        })),
+      ),
+  };
+}
+
+/**
+ * Il resto del pacchetto, dal database: le risposte inviate del referente con i loro file (`answerReads`), le esigenze
+ * ancora aperte di «Cosa serve», e i nomi da coprire (persone del workspace e della sua organizzazione, contatti, chi ha
+ * chiesto le informazioni al referente, chi ha proposto da Slack o dal connettore). (9b) E il contesto del cliente per
+ * `CONTESTO.md` (`packageContextFor`).
  *
  * Risposte ed esigenze solo con `canSeeNeeds` di chi genera il pacchetto (chi vede «Cosa serve» sulla scheda,
  * `abilitiesForUseCase`): senza, il pacchetto dice che le porta chi le può leggere, come la scheda.
@@ -439,17 +487,14 @@ async function packageContextFor(executor: UcExecutor, target: FactoryTarget): P
 export async function packageSourceFor(executor: UcExecutor, target: FactoryTarget, card: PackageCard, opts: { canSeeNeeds: boolean }): Promise<PackageSource> {
   const ws = cast(target.workspaceId, "uuid");
   const uc = cast(target.useCaseId, "uuid");
-  // Senza «Cosa serve» le due letture non si fanno: al loro posto due righe vuote, così l'ordine resta.
+  // Senza «Cosa serve» le letture non si fanno: al loro posto righe vuote, così l'ordine resta.
   const nothing = toStatement(ucSql`SELECT NULL AS none WHERE false`);
-  const answersSql = toStatement(ucSql`SELECT n.title, a.body, a.submitted_at, n.type, n.status
-FROM use_case_need_answers a JOIN use_case_needs n ON n.id = a.need_id AND n.workspace_id = a.workspace_id
-WHERE a.workspace_id = ${ws} AND a.use_case_id = ${uc} AND a.status = 'inviata' AND a.removed_at IS NULL AND a.body IS NOT NULL AND NOT a.dont_know
-ORDER BY a.submitted_at NULLS LAST, a.id LIMIT 30`);
+  const answered = answerReads(target);
   const needsSql = toStatement(ucSql`SELECT n.title, n.type, n.status FROM use_case_needs n JOIN use_case_need_links l ON l.need_id = n.id
 WHERE l.use_case_id = ${uc} AND n.workspace_id = ${ws} AND n.archived_at IS NULL
 ORDER BY n.type, n.sort_order, n.created_at, n.id LIMIT 80`);
-  const [[answers, needs, names], context] = await Promise.all([
-    executor.batch(opts.canSeeNeeds ? [answersSql, needsSql, namesToHideSql(target)] : [nothing, nothing, namesToHideSql(target)]),
+  const [[answers, files, needs, names], context] = await Promise.all([
+    executor.batch(opts.canSeeNeeds ? [...answered.statements, needsSql, namesToHideSql(target)] : [nothing, nothing, nothing, namesToHideSql(target)]),
     packageContextFor(executor, target),
   ]);
   const label = (type: unknown, status: unknown) => needStatusView(String(type) as NeedType, String(status) as NeedStatus).label.toLowerCase();
@@ -457,7 +502,7 @@ ORDER BY n.type, n.sort_order, n.created_at, n.id LIMIT 80`);
     ...card,
     context: context.context,
     contextUnavailable: context.unavailable,
-    answers: answers.map((r) => ({ question: String(r.title), answer: String(r.body), on: r.submitted_at ? new Date(String(r.submitted_at)).toISOString().slice(0, 10) : null, status: label(r.type, r.status) })),
+    answers: answered.read(answers, files),
     openNeeds: needs
       .filter((r) => !isNeedDone(String(r.type) as NeedType, String(r.status) as NeedStatus))
       .slice(0, 40)
@@ -1013,22 +1058,28 @@ export interface CliCaseExtras {
   /** Le domande proposte dai coding agent da decidere; null se chi chiede non vede «Cosa serve» (come nella scheda). */
   proposals: { id: string; question: string; reason: string | null; createdAt: string }[] | null;
   repos: { repo: string; folder: string; profile: string | null; vercelProject: string | null }[];
+  /** Le risposte già date, come le scrive il pacchetto, e quante con file; null se chi chiede non vede «Cosa serve». */
+  answered: { total: number; withFiles: number } | null;
 }
 
 /** Quello che il contesto della CLI aggiunge al progetto: esigenze aperte, domande proposte, repository. */
 export async function cliCaseExtras(executor: UcExecutor, target: FactoryTarget, opts: { canSeeNeeds: boolean }): Promise<CliCaseExtras> {
   const ws = cast(target.workspaceId, "uuid");
   const uc = cast(target.useCaseId, "uuid");
-  const [needs, proposals, repos] = await executor.batch([
+  const nothing = toStatement(ucSql`SELECT NULL AS none WHERE false`);
+  const answered = answerReads(target);
+  const [needs, proposals, repos, answers, files] = await executor.batch([
     opts.canSeeNeeds
       ? toStatement(ucSql`SELECT n.title, n.type, n.status FROM use_case_needs n JOIN use_case_need_links l ON l.need_id = n.id
 WHERE l.use_case_id = ${uc} AND n.workspace_id = ${ws} AND n.archived_at IS NULL ORDER BY n.type, n.sort_order, n.created_at, n.id LIMIT 80`)
-      : toStatement(ucSql`SELECT NULL AS none WHERE false`),
+      : nothing,
     opts.canSeeNeeds
       ? toStatement(ucSql`SELECT id, question, reason, created_at FROM use_case_agent_questions WHERE use_case_id = ${uc} AND workspace_id = ${ws} AND status = 'proposta'
 ORDER BY created_at DESC LIMIT ${cast(AGENT_QUESTIONS_OPEN_MAX, "int")}`)
-      : toStatement(ucSql`SELECT NULL AS none WHERE false`),
+      : nothing,
     toStatement(ucSql`SELECT repo, folder, profile, vercel_project FROM use_case_repos WHERE use_case_id = ${uc} AND workspace_id = ${ws} ORDER BY created_at`),
+    // Le risposte già date, contate come le scrive il pacchetto (lo strato `domande`).
+    ...(opts.canSeeNeeds ? answered.statements : [nothing, nothing]),
   ]);
   const label = (type: unknown, status: unknown) => needStatusView(String(type) as NeedType, String(status) as NeedStatus).label.toLowerCase();
   return {
@@ -1037,6 +1088,7 @@ ORDER BY created_at DESC LIMIT ${cast(AGENT_QUESTIONS_OPEN_MAX, "int")}`)
       : null,
     proposals: opts.canSeeNeeds ? proposals.map((r) => ({ id: String(r.id), question: String(r.question), reason: text(r.reason), createdAt: iso(r.created_at) ?? "" })) : null,
     repos: repos.map((r) => ({ repo: String(r.repo), folder: String(r.folder), profile: text(r.profile), vercelProject: text(r.vercel_project) })),
+    answered: opts.canSeeNeeds ? answeredSummary(answered.read(answers, files)) : null,
   };
 }
 
