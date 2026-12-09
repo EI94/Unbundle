@@ -215,6 +215,11 @@ test("il brief e il pacchetto: quanti fatti senza pacchetto; CONTESTO.md senza �
   // La CLI 1.5.0 non conosce `--contesto`: il suo brief non lo nomina.
   const old = await call("context?caso=XX-0012", { token: tokens.lead, headers: { "user-agent": "unbundle-cli/1.5.0" } });
   assert.doesNotMatch(String(old.json.testo), /\nContesto:|--contesto/);
+  // (Avvio automatico) Il ramo con la CLI vecchia: la riga per l'agente subito dopo il titolo; la CLI aggiornata e l'MCP no.
+  assert.match(String(old.json.testo), /^XX-0012 · [^\n]+\nCLI del ramo: 1\.5\.0, il modello di oggi è la \d+\.\d+\.\d+\. Prima di lavorare porta main nel ramo: `git fetch origin && git merge origin\/main`/);
+  const current = await call("context?caso=XX-0012", { token: tokens.lead, headers: { "user-agent": "unbundle-cli/99.0.0" } });
+  assert.doesNotMatch(String(current.json.testo), /CLI del ramo/);
+  assert.doesNotMatch(String((await call("context?caso=XX-0012&strato=domande", { token: tokens.lead, headers: { "user-agent": "unbundle-cli/1.5.0" } })).json.testo), /CLI del ramo/, "solo nel brief");
   const target = { workspaceId: ids.ws, useCaseId: ids.useCase };
   const lead = { kind: "persona" as const, userId: ids.lead, roles: ["ls_lead" as const] };
   const card = { code: "XX-0012", title: "Preventivi dal portale", kindLabel: null, origin: null, targetQuarter: null, texts: { oggi: null, comeCambia: "Le quotazioni partono dal portale.", persone: null, limiti: null, dati: null }, benefits: [], costText: null };

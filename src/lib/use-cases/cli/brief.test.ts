@@ -8,6 +8,7 @@ import {
   BRIEF_MAX_CHARS,
   BRIEF_MAX_TOKENS,
   cliKnowsContextLayer,
+  cliUpdateLine,
   composeAnswerFiles,
   composeBrief,
   composeDecisionsLayer,
@@ -15,6 +16,7 @@ import {
   composeQuestionsLayer,
   CONTEXT_LAYERS,
   estimateTokens,
+  modelCliVersion,
   nextStep,
   SETUP_GUIDE,
   type BriefInput,
@@ -273,6 +275,36 @@ test("(9b) chi conosce `--contesto`: la CLI del modello dalla 1.6.0 (il suo user
   for (const agent of [null, undefined, "", "unbundle-cli/1.5.0", "unbundle-cli/1.5.9", "unbundle-cli/0.9.9", "unbundle-cli/1.6", "unbundle-cli/1.6.0.1", "Unbundle-CLI/1.6.0", "claude-code/2.0.0", "node", "x unbundle-cli/1.6.0"]) {
     assert.equal(cliKnowsContextLayer(agent), false, String(agent));
   }
+});
+
+test("(avvio automatico) la versione della CLI del modello dal suo user-agent; gli altri client no", () => {
+  assert.equal(modelCliVersion("unbundle-cli/1.4.1"), "1.4.1");
+  assert.equal(modelCliVersion(" unbundle-cli/1.10.1 (darwin)"), "1.10.1");
+  for (const agent of [null, undefined, "", "unbundle-cli/1.6", "unbundle-cli/1.6.0.1", "Unbundle-CLI/1.6.0", "claude-code/2.0.0", "x unbundle-cli/1.6.0"]) {
+    assert.equal(modelCliVersion(agent), null, String(agent));
+  }
+});
+
+test("(avvio automatico) il ramo con la CLI vecchia: prima della 1.11.0 lo porta l'agente, dalla 1.11.0 l'avvio; mai per la CLI aggiornata o un altro client", () => {
+  const old = cliUpdateLine("unbundle-cli/1.4.1", "1.11.0");
+  assert.equal(
+    old,
+    "CLI del ramo: 1.4.1, il modello di oggi è la 1.11.0. Prima di lavorare porta main nel ramo: `git fetch origin && git merge origin/main` (con conflitti o modifiche non salvate, chiedi). Dalla 1.11.0 lo fa da sé l'avvio della sessione, che scarica anche i file del referente.",
+  );
+  assert.match(cliUpdateLine("unbundle-cli/1.10.1", "1.11.0") ?? "", /^CLI del ramo: 1\.10\.1, il modello di oggi è la 1\.11\.0\. Prima di lavorare porta main/);
+  assert.equal(
+    cliUpdateLine("unbundle-cli/1.11.0", "1.11.1"),
+    "CLI del ramo: 1.11.0, il modello di oggi è la 1.11.1: l'avvio della sessione porta main nel ramo da sé; se main è ancora indietro, il repository è in coda per «unbundle aggiorna».",
+  );
+  for (const agent of ["unbundle-cli/1.11.0", "unbundle-cli/1.12.0", "unbundle-cli/2.0.0", null, "claude-code/2.0.0"]) {
+    assert.equal(cliUpdateLine(agent, "1.11.0"), null, String(agent));
+  }
+  // Nel brief: subito dopo il titolo, e non cede quando il brief è lungo (cedono le decisioni).
+  const many = Array.from({ length: 100 }, (_, i) => decision(i, { choice: "x".repeat(400), topic: "y".repeat(80) }));
+  const text = composeBrief(input({ title: "t".repeat(500), cliUpdate: old, decisions: many }));
+  assert.equal(text.split("\n")[1], old);
+  assert.ok(text.length <= BRIEF_MAX_CHARS);
+  assert.doesNotMatch(composeBrief(input()), /CLI del ramo/);
 });
 
 // ─── Le risposte già date e i loro file (unbundle file) ───

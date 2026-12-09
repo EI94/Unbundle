@@ -48,6 +48,41 @@ export function cliKnowsContextLayer(userAgent: string | null | undefined): bool
   for (let i = 0; i < 3; i++) if (version[i] !== CONTEXT_LAYER_CLI_VERSION[i]) return version[i] > CONTEXT_LAYER_CLI_VERSION[i];
   return true;
 }
+/**
+ * (Avvio automatico) La versione della CLI del modello dal suo user-agent («unbundle-cli/1.4.1» → «1.4.1»); null per un
+ * altro client (l'MCP del caso, uno script) o una versione che non si legge.
+ */
+export function modelCliVersion(userAgent: string | null | undefined): string | null {
+  const match = /^unbundle-cli\/(\d{1,4})\.(\d{1,4})\.(\d{1,4})(?![\d.])/.exec(String(userAgent ?? "").trim());
+  return match ? match.slice(1, 4).map(Number).join(".") : null;
+}
+
+/** (Avvio automatico) La prima versione del modello il cui avvio di sessione porta main nel ramo da sé. */
+export const SELF_SYNC_CLI_VERSION = "1.11.0";
+
+/** Negativo se la versione `a` («1.4.1») viene prima di `b`, zero se sono uguali. */
+function compareCliVersions(a: string, b: string): number {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+  return 0;
+}
+
+/**
+ * (Avvio automatico) La riga del brief per un ramo con la CLI più vecchia del modello di oggi (`latest`): la legge il
+ * coding agent all'avvio della sessione, che così porta main nel ramo senza che chi costruisce faccia nulla. Prima della
+ * 1.11.0 l'avvio non lo sa fare: lo fa l'agente, una volta. Dalla 1.11.0 lo fa l'avvio; se la riga c'è ancora, main è
+ * indietro anche lui (il repository è nella coda di «unbundle aggiorna»). Null per un altro client o una CLI aggiornata.
+ */
+export function cliUpdateLine(userAgent: string | null | undefined, latest: string): string | null {
+  const from = modelCliVersion(userAgent);
+  if (!from || compareCliVersions(from, latest) >= 0) return null;
+  if (compareCliVersions(from, SELF_SYNC_CLI_VERSION) < 0) {
+    return `CLI del ramo: ${from}, il modello di oggi è la ${latest}. Prima di lavorare porta main nel ramo: \`git fetch origin && git merge origin/main\` (con conflitti o modifiche non salvate, chiedi). Dalla ${SELF_SYNC_CLI_VERSION} lo fa da sé l'avvio della sessione, che scarica anche i file del referente.`;
+  }
+  return `CLI del ramo: ${from}, il modello di oggi è la ${latest}: l'avvio della sessione porta main nel ramo da sé; se main è ancora indietro, il repository è in coda per «unbundle aggiorna».`;
+}
+
 export const BRIEF_MAX_TOKENS = 300;
 /** Le decisioni nel brief: le ultime valide. */
 export const BRIEF_DECISIONS = 5;
@@ -109,6 +144,8 @@ export interface BriefInput {
    * lo strato nella riga «Strati». Assente o falso: il brief di prima della 9b.
    */
   contextLayer?: boolean;
+  /** (Avvio automatico) La riga per un ramo con la CLI vecchia (`cliUpdateLine`): subito dopo il titolo; null senza. */
+  cliUpdate?: string | null;
   namesToHide: readonly string[];
   /** Le novità da questa data (ISO), se chiesta. */
   since?: string | null;
@@ -154,6 +191,8 @@ export function composeBrief(input: BriefInput): string {
   const lines: string[] = [];
   // Solo il testo libero passa dai nomi da nascondere; codici, repository e cartelle restano come sono.
   lines.push(cut(`${input.code} · ${hide(oneLine(input.title))}`, 110));
+  // (Avvio automatico) Subito dopo il titolo, perché l'agente la legga prima di tutto; non comincia con «- » e non cede.
+  if (input.cliUpdate) lines.push(cut(input.cliUpdate, 320));
   const status = CASE_STATUS_LABEL[input.dossierStatus] ?? input.dossierStatus;
   if (project) {
     const projectText =

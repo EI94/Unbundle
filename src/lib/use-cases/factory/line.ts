@@ -39,8 +39,10 @@ import type { Step } from "../esercizio/vocab.ts";
  * repository; la 1.10.1 corregge una prova della CI. Sul main del modello dal 09/12/2026 (PR #12 e #13); Unbundle serve
  * `GET /api/cli/file` dall'08/12. Da una 1.9.x non servono passi in Unbundle: «unbundle aggiorna» porta la CLI, il blocco
  * di `.cliente/` negli hook e la regola R6 di `doctor`.
+ * (Avvio automatico) La 1.11.0: l'avvio della sessione porta main nel ramo da sé (pulito e senza conflitti) e scarica i
+ * file nuovi del referente in `.cliente/`. Ai rami con una CLI più vecchia il brief dice di portare main (`cliUpdateLine`).
  */
-export const AGENT_FACTORY_TEMPLATE_VERSION = "1.10.1";
+export const AGENT_FACTORY_TEMPLATE_VERSION = "1.11.0";
 
 /** (8.0c) Il repository modello dell'Agent Factory: non è mai il repository di un cliente, per nessuno. */
 export const AGENT_FACTORY_TEMPLATE_REPO = "Voltaen/agent-factory-modello";

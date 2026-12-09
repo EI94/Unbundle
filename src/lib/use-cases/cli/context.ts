@@ -15,13 +15,14 @@ import { formatAgentContext } from "@/lib/context/work/agent-text";
 import { loadAgentContext } from "@/lib/db/queries/context-work";
 import { cliCaseExtras, namesToHide, readFactory } from "@/lib/db/queries/use-case-factory";
 import { listTasks, tasksStoreReady } from "@/lib/db/queries/use-case-tasks";
+import { AGENT_FACTORY_TEMPLATE_VERSION } from "@/lib/use-cases/factory/line";
 import { tasksBriefLine } from "@/lib/use-cases/factory/tasks";
 import { exerciseBriefFacts } from "@/lib/db/queries/use-case-esercizio";
 import { exerciseBriefLine } from "@/lib/use-cases/esercizio/text";
 import type { UcExecutor } from "@/lib/db/uc-executor";
 import { packageContextDelta, redactAgentContext } from "@/lib/use-cases/factory/package";
 import { canWriteFactory } from "@/lib/use-cases/factory/permissions";
-import { cliKnowsContextLayer, composeBrief, composeDecisionsLayer, composePackageLayer, composeProjectLayer, composeQuestionsLayer, nextStep, type ContextLayer } from "./brief";
+import { cliKnowsContextLayer, cliUpdateLine, composeBrief, composeDecisionsLayer, composePackageLayer, composeProjectLayer, composeQuestionsLayer, nextStep, type ContextLayer } from "./brief";
 import { CLI_NOT_A_BUILDER, caseOnlyContextOf, type CliCase } from "./case";
 import { notBuilderMessage } from "./case-errors";
 
@@ -112,6 +113,8 @@ export async function loadCliContext(executor: UcExecutor, c: CliCase, input: { 
     exerciseLine: exercise ? exerciseBriefLine(exercise) : null,
     contextDelta,
     contextLayer: knowsContext,
+    // (Avvio automatico) Solo nel brief, che l'avvio della sessione legge: il ramo con la CLI vecchia porta main.
+    cliUpdate: input.layer === null ? cliUpdateLine(input.userAgent, AGENT_FACTORY_TEMPLATE_VERSION) : null,
     namesToHide: names,
     since: input.since ? input.since.toISOString() : null,
   };
