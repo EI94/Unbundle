@@ -35,8 +35,12 @@ import type { Step } from "../esercizio/vocab.ts";
  * GitHub): sul main del modello dal 30/11/2026 (PR #11). Unbundle la propone dal rilascio «solo da main» (1/12), che la
  * verifica. Prima di aggiornare un repository: le righe di CODEOWNERS e la protezione di main della PR #11; per un agente
  * già al lavoro, il gradino di partenza con `use-case-admin esercizio-gradino` prima dell'unione.
+ * (CLI file) La 1.10.0 porta `unbundle file`: i file delle risposte del referente in `casi/<id>/.cliente/`, fuori dal
+ * repository; la 1.10.1 corregge una prova della CI. Sul main del modello dal 09/12/2026 (PR #12 e #13); Unbundle serve
+ * `GET /api/cli/file` dall'08/12. Da una 1.9.x non servono passi in Unbundle: «unbundle aggiorna» porta la CLI, il blocco
+ * di `.cliente/` negli hook e la regola R6 di `doctor`.
  */
-export const AGENT_FACTORY_TEMPLATE_VERSION = "1.9.0";
+export const AGENT_FACTORY_TEMPLATE_VERSION = "1.10.1";
 
 /** (8.0c) Il repository modello dell'Agent Factory: non è mai il repository di un cliente, per nessuno. */
 export const AGENT_FACTORY_TEMPLATE_REPO = "Voltaen/agent-factory-modello";
