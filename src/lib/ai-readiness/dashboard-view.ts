@@ -50,6 +50,8 @@ export const READINESS_ANCHORS = Object.freeze({
   areas: "aree-aziendali",
   byArea: "per-area",
   byTeam: "per-team",
+  /** (RB-1) Le domande a scelta aggiunte, nei Risultati. */
+  choices: "domande-a-scelta",
 });
 
 /** Le ancore di prima (`#respondents`, `#intelligence`) e quelle nuove, con la scheda che le contiene. */
@@ -67,6 +69,7 @@ export const READINESS_ANCHOR_TAB: Readonly<Record<string, ReadinessTab>> = Obje
   [READINESS_ANCHORS.areas]: "impostazioni",
   [READINESS_ANCHORS.byArea]: "risultati",
   [READINESS_ANCHORS.byTeam]: "risultati",
+  [READINESS_ANCHORS.choices]: "risultati",
 });
 
 /** Le schede di chi guarda: «Raccolta» a chi gestisce, o se ci sono use case proposti; «Insight» a chi valuta, o se ci sono. */

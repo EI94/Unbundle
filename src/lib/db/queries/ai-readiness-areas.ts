@@ -11,10 +11,13 @@ import {
   regroupingReveals,
   type AreaPerson,
   type AreaPlan,
+  type ChoiceScope,
   type MovePerson,
   type ReadinessArea,
   type ReadinessAreasConfig,
 } from "@/lib/ai-readiness/areas";
+import { choiceScopesOf, chosenValues } from "@/lib/ai-readiness/choice";
+import { CHOICE_QUESTIONS_KEY, templateOverridesFromScoringConfig, templateOverridesStorage, type AiReadinessTemplateOverrides } from "@/lib/ai-readiness/template-scope";
 import { openStartMenu, type OpenStartMenu } from "@/lib/public/survey";
 
 /**
@@ -59,7 +62,7 @@ export async function readAreas(assessmentId: string): Promise<AreasSnapshot | n
   return { workspaceId: String(row.workspace_id), status: String(row.status), raw: row.raw ?? null, config: areasConfigOf(row.scoring_config) };
 }
 
-export type RegroupResult = { ok: true; moved: number } | { ok: false; reason: "changed" } | { ok: false; reason: "reveals"; people: number };
+export type RegroupResult = { ok: true; moved: number } | { ok: false; reason: "changed" } | { ok: false; reason: "reveals"; people: number; question?: string };
 
 /**
  * (Decisione del titolare: si blocca quando rivela) La scrittura unica di tutto ciò che può cambiare come si
@@ -69,12 +72,16 @@ export type RegroupResult = { ok: true; moved: number } | { ok: false; reason: "
  * una transazione che tiene ferme la rilevazione e le sue risposte, l'istruzione scrive solo se lo stato è ancora
  * quello (la sua impronta): una risposta o un cambio arrivati nel frattempo fanno riprovare. Nessuna strada la salta:
  * l'elenco e le persone si scrivono solo da qui.
+ *
+ * (RB-2, P6) Anche le domande (`overrides`, quando cambiano le aree di una domanda), solo se sono ancora quelle lette: i
+ * conteggi di ogni domanda a scelta aggiunta sono un gruppo del controllo, con le sue aree prima e dopo.
  */
 async function regroup(i: {
   assessmentId: string;
   state: MoveState;
   areas?: { before: AreasSnapshot; after: ReadinessAreasConfig } | null;
   move?: { fromKey: string; toName: string } | { respondentId: string; unit: string | null } | null;
+  overrides?: { before: SavedQuestions; after: AiReadinessTemplateOverrides } | null;
 }): Promise<RegroupResult> {
   const move = i.move ?? null;
   const single = move && "respondentId" in move ? move : null;
@@ -83,21 +90,34 @@ async function regroup(i: {
   const moving = new Set(spellings);
   const unitAfter = (person: MovePerson) =>
     single ? (person.id === single.respondentId ? single.unit : person.unit) : group && person.unit !== null && moving.has(person.unit) ? group.toName : person.unit;
-  const check = regroupingReveals({ people: i.state.people, unitAfter, before: i.state.config, after: i.areas?.after ?? i.state.config, threshold: i.state.threshold });
-  if (!check.ok) return { ok: false, reason: "reveals", people: check.people };
+  const questions = { before: i.state.questions, after: i.overrides ? choiceScopesOf(i.overrides.after) : i.state.questions };
+  const check = regroupingReveals({ people: i.state.people, unitAfter, before: i.state.config, after: i.areas?.after ?? i.state.config, threshold: i.state.threshold, questions });
+  if (!check.ok) return { ok: false, reason: "reveals", people: check.people, ...(check.question ? { question: check.question } : {}) };
   if (!UUID.test(i.assessmentId) || (single && !UUID.test(single.respondentId))) return { ok: false, reason: "changed" };
   await ensureDbSchema();
   const NIL = "00000000-0000-0000-0000-000000000000";
   const before = JSON.stringify(i.areas?.before.raw ?? null);
   const after = JSON.stringify(i.areas ? areasConfigValue(i.areas.after) : null);
+  // (RB-1) Le domande si scrivono come le salva l'editor: `templateOverrides` e, a parte, `choiceQuestions`.
+  const storage = i.overrides ? templateOverridesStorage({ ...i.overrides.after, choices: i.overrides.after.choices ?? [] }) : {};
+  const overridesBefore = JSON.stringify(i.overrides?.before.templateOverrides ?? null);
+  const choicesBefore = JSON.stringify(i.overrides?.before.choiceQuestions ?? null);
+  const overridesAfter = JSON.stringify(storage.templateOverrides ?? null);
+  const choicesAfter = JSON.stringify(storage[CHOICE_QUESTIONS_KEY] ?? []);
+  const withAreas = sql`CASE WHEN ${Boolean(i.areas)} THEN jsonb_set(coalesce(t.scoring_config, '{}'::jsonb), '{areas}', ${after}::jsonb, true) ELSE coalesce(t.scoring_config, '{}'::jsonb) END`;
   const statement = db.execute(sql`WITH guard AS (
   SELECT a.id FROM ai_readiness_assessments a
   WHERE a.id = ${i.assessmentId}::uuid AND ${moveFingerprint(i.assessmentId)} = ${i.state.fingerprint}
     AND (${!i.areas} OR coalesce(a.scoring_config -> 'areas', 'null'::jsonb) = ${before}::jsonb)
+    AND (${!i.overrides} OR (coalesce(a.scoring_config -> 'templateOverrides', 'null'::jsonb) = ${overridesBefore}::jsonb
+      AND coalesce(a.scoring_config -> 'choiceQuestions', 'null'::jsonb) = ${choicesBefore}::jsonb))
 ), cfg AS (
   UPDATE ai_readiness_assessments t
-  SET scoring_config = jsonb_set(coalesce(t.scoring_config, '{}'::jsonb), '{areas}', ${after}::jsonb, true), updated_at = (now() AT TIME ZONE 'UTC')
-  FROM guard WHERE t.id = guard.id AND ${Boolean(i.areas)}
+  SET scoring_config = CASE WHEN ${Boolean(i.overrides)}
+        THEN jsonb_set(jsonb_set(${withAreas}, '{templateOverrides}', ${overridesAfter}::jsonb, true), '{choiceQuestions}', ${choicesAfter}::jsonb, true)
+        ELSE ${withAreas} END,
+      updated_at = (now() AT TIME ZONE 'UTC')
+  FROM guard WHERE t.id = guard.id AND (${Boolean(i.areas)} OR ${Boolean(i.overrides)})
   RETURNING t.id
 ), moved AS (
   UPDATE ai_readiness_respondents r
@@ -143,42 +163,77 @@ export async function applyAreaPlan(i: { assessmentId: string; before: AreasSnap
 }
 
 /**
- * L'impronta dello stato su cui si decide «Cambia area»: chi c'è, con quale area, chi ha inviato le risposte, la soglia e
- * le aree della rilevazione. La stessa espressione si legge prima della decisione e si ricontrolla nella scrittura.
+ * (RB-2, P6) Le domande della rilevazione quando cambiano le aree di una domanda aggiunta: i conteggi di una domanda a
+ * scelta non devono cambiare solo per poche persone (che cosa hanno scelto). Passa dal controllo unico e dalla scrittura
+ * unica (`regroup`), solo se le domande salvate sono ancora quelle lette (`before`, il valore com'era) e lo stato è
+ * quello del controllo. `ok: false`: è cambiato qualcosa, o i conteggi rivelerebbero una scelta; niente scritto.
+ */
+export async function writeQuestionOverrides(i: { assessmentId: string; before: SavedQuestions; after: AiReadinessTemplateOverrides }): Promise<RegroupResult> {
+  const state = await readMoveState(i.assessmentId);
+  if (!state) return { ok: false, reason: "changed" };
+  return regroup({ assessmentId: i.assessmentId, state, overrides: { before: i.before, after: i.after } });
+}
+
+/** (RB-1) Le domande come sono salvate, i due valori com'erano (JSON): `templateOverrides` e `choiceQuestions`. */
+export interface SavedQuestions {
+  templateOverrides: unknown;
+  choiceQuestions: unknown;
+}
+
+/**
+ * L'impronta dello stato su cui si decide «Cambia area»: chi c'è, con quale area, chi ha inviato le risposte, la soglia,
+ * le aree della rilevazione e (P6) le sue domande (quali sono a scelta, con le loro aree). La stessa espressione si legge
+ * prima della decisione e si ricontrolla nella scrittura. Le risposte inviate non cambiano più: bastano chi le ha inviate.
  */
 function moveFingerprint(assessmentId: string) {
   return sql`(SELECT md5(
     coalesce((SELECT string_agg(r.id::text || '|' || coalesce(r.organization_unit, '') || '|' ||
         (EXISTS (SELECT 1 FROM ai_readiness_responses x WHERE x.respondent_id = r.id AND x.status = 'submitted'))::text, ',' ORDER BY r.id)
       FROM ai_readiness_respondents r WHERE r.assessment_id = ${assessmentId}::uuid AND r.invite_status <> ${ERASED}), '')
-    || '#' || a.aggregation_threshold::text || '#' || coalesce(a.scoring_config -> 'areas', 'null'::jsonb)::text)
+    || '#' || a.aggregation_threshold::text || '#' || coalesce(a.scoring_config -> 'areas', 'null'::jsonb)::text
+    || '#' || coalesce(a.scoring_config -> 'templateOverrides', 'null'::jsonb)::text
+    || '#' || coalesce(a.scoring_config -> 'choiceQuestions', 'null'::jsonb)::text)
   FROM ai_readiness_assessments a WHERE a.id = ${assessmentId}::uuid)`;
 }
 
 export interface MoveState {
+  /** (P6) Per chi ha inviato le risposte, anche le domande a scelta aggiunte a cui ha risposto (`choices`). */
   people: MovePerson[];
   threshold: number;
   config: ReadinessAreasConfig;
+  /** (P6) Le domande a scelta aggiunte, con le loro aree. */
+  questions: ChoiceScope[];
   fingerprint: string;
 }
 
-/** Le persone (con chi ha inviato le risposte), la soglia e le aree di adesso, lette insieme, e la loro impronta. */
+/** Le persone (con chi ha inviato le risposte), la soglia, le aree e le domande a scelta di adesso, lette insieme, e la loro impronta. */
 export async function readMoveState(assessmentId: string): Promise<MoveState | null> {
   if (!UUID.test(assessmentId)) return null;
   await ensureDbSchema();
+  // (P6) Delle risposte inviate solo le scelte delle domande aggiunte (`custom-…`): la domanda e il valore, mai i testi.
   const { rows } = await db.execute(sql`SELECT a.aggregation_threshold AS threshold, a.scoring_config,
   (SELECT coalesce(json_agg(json_build_object('id', r.id, 'unit', r.organization_unit, 'answered',
-      EXISTS (SELECT 1 FROM ai_readiness_responses x WHERE x.respondent_id = r.id AND x.status = 'submitted')) ORDER BY r.id), '[]'::json)
+      EXISTS (SELECT 1 FROM ai_readiness_responses x WHERE x.respondent_id = r.id AND x.status = 'submitted'),
+      'custom', (SELECT coalesce(json_agg(json_build_object('q', e ->> 'questionId', 'v', e -> 'value')), '[]'::json)
+        FROM ai_readiness_responses x, jsonb_array_elements(CASE WHEN jsonb_typeof(x.answers) = 'array' THEN x.answers ELSE '[]'::jsonb END) e
+        WHERE x.respondent_id = r.id AND x.status = 'submitted' AND e ->> 'questionId' LIKE 'custom-%')) ORDER BY r.id), '[]'::json)
     FROM ai_readiness_respondents r WHERE r.assessment_id = a.id AND r.invite_status <> ${ERASED}) AS people,
   ${moveFingerprint(assessmentId)} AS fingerprint
 FROM ai_readiness_assessments a WHERE a.id = ${assessmentId}::uuid`);
   const row = rows[0] as Record<string, unknown> | undefined;
   if (!row) return null;
   const people = (Array.isArray(row.people) ? row.people : []) as Array<Record<string, unknown>>;
+  const scopes = choiceScopesOf(templateOverridesFromScoringConfig(row.scoring_config as Record<string, unknown> | null));
   return {
-    people: people.map((p) => ({ id: String(p.id), unit: typeof p.unit === "string" ? p.unit : null, answered: p.answered === true })),
+    people: people.map((p) => {
+      const answered = p.answered === true;
+      const custom = (Array.isArray(p.custom) ? p.custom : []) as Array<Record<string, unknown>>;
+      const choices = answered ? scopes.filter((s) => chosenValues(s.question, custom.find((c) => c.q === s.id)?.v).length > 0).map((s) => s.id) : [];
+      return { id: String(p.id), unit: typeof p.unit === "string" ? p.unit : null, answered, ...(choices.length ? { choices } : {}) };
+    }),
     threshold: Number(row.threshold),
     config: areasConfigOf(row.scoring_config),
+    questions: scopes.map(({ id, areaIds }) => ({ id, areaIds: [...areaIds] })),
     fingerprint: String(row.fingerprint),
   };
 }
@@ -203,11 +258,13 @@ export async function moveRespondentArea(i: {
   assessmentId: string;
   respondentId: string;
   unit: string | null;
-}): Promise<{ ok: true } | { ok: false; reason: "missing" | "reveals" | "changed" }> {
+}): Promise<{ ok: true } | { ok: false; reason: "missing" | "reveals" | "changed"; question?: string }> {
   const state = await readMoveState(i.assessmentId);
   if (!state || !state.people.some((p) => p.id === i.respondentId)) return { ok: false, reason: "missing" };
   const written = await regroup({ assessmentId: i.assessmentId, state, move: { respondentId: i.respondentId, unit: i.unit } });
-  return written.ok ? { ok: true } : { ok: false, reason: written.reason };
+  if (written.ok) return { ok: true };
+  // (P6) Quando a rivelare sarebbero i conteggi di una domanda a scelta, la domanda: il motivo lo dice.
+  return written.reason === "reveals" && written.question ? { ok: false, reason: "reveals", question: written.question } : { ok: false, reason: written.reason };
 }
 
 /** D4: le altre rilevazioni dello stesso workspace che hanno un elenco, da cui copiare. */

@@ -37,7 +37,7 @@ export interface CollectionManagerView {
    * Ogni persona; `area.choice` è la scelta di partenza di «Cambia area» (RF-5); `area.blocked`, per chi ha già risposto,
    * le aree in cui spostarla ora renderebbe riconoscibile il suo punteggio (decisione del titolare).
    */
-  people: ReadonlyArray<{ id: string; title: string; fact: string; status: { label: string; tone: SemaforoColor }; area: { choice: string; blocked?: readonly string[] } }>;
+  people: ReadonlyArray<{ id: string; title: string; fact: string; status: { label: string; tone: SemaforoColor }; area: { choice: string; blocked?: readonly string[]; why?: "choice" | "both" } }>;
   /** (Aree predefinite) Le aree dell'elenco, se accese: l'invito e «Cambia area» le scelgono da qui. */
   areas: readonly ReadinessArea[] | null;
   /** Dove si apre uno use case del workspace, senza l'id. */

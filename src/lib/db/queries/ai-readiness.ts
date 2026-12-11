@@ -35,6 +35,7 @@ import type {
 } from "@/lib/ai-readiness/types";
 import { aggregateScores } from "@/lib/ai-readiness/scoring";
 import { areasConfigOf } from "@/lib/ai-readiness/areas";
+import { START_AREA_KEY, choiceResults, filterTemplateForArea, respondentAreaId } from "@/lib/ai-readiness/choice";
 import { withSavedAccents } from "@/lib/ai-readiness/copy";
 import {
   applyTemplateOverrides,
@@ -42,6 +43,7 @@ import {
   filterTemplateForRespondent,
   includedPillarsFromScoringConfig,
   templateOverridesFromScoringConfig,
+  templateOverridesStorage,
   type AiReadinessTemplateOverrides,
   type AiReadinessQuestionScope,
 } from "@/lib/ai-readiness/template-scope";
@@ -79,12 +81,15 @@ function templateDefinitionForAssessment(
   );
 }
 
-/** Salva gli override domande dell'assessment (merge su scoringConfig). */
+/**
+ * Salva gli override domande dell'assessment (merge su scoringConfig). (RB-1) Le domande a scelta nella loro chiave,
+ * `choiceQuestions` (`templateOverridesStorage`): il codice di prima non le legge come scale.
+ */
 export async function setAssessmentTemplateOverrides(
   assessmentId: string,
   overrides: AiReadinessTemplateOverrides
 ) {
-  return mergeAssessmentScoringConfig(assessmentId, { templateOverrides: overrides });
+  return mergeAssessmentScoringConfig(assessmentId, templateOverridesStorage(overrides));
 }
 
 export async function ensureAiReadinessSystemTemplate() {
@@ -382,16 +387,35 @@ export async function getRespondentByInviteTokenHash(tokenHash: string) {
     .where(eq(aiReadinessRespondents.inviteTokenHash, tokenHash))
     .limit(1);
   if (!row) return null;
+  // (RB-2, P5) Con le aree accese, le domande per alcune aree solo a chi sta in una di quelle aree: l'area di quando ha
+  // cominciato (la prima risposta salvata), o quella di adesso se non ha ancora cominciato.
+  const areas = areasConfigOf(row.assessment.scoringConfig);
   return {
     ...row,
     // Ogni respondent vede solo le sezioni del proprio binario:
     // "everyone" = survey organizzazione, "internal" = scheda referenti.
-    templateDefinition: filterTemplateForRespondent(
-      templateDefinitionForAssessment(row.assessment, row.template),
-      row.respondent.surveyTrack,
-      row.respondent.questionScope
+    templateDefinition: filterTemplateForArea(
+      filterTemplateForRespondent(
+        templateDefinitionForAssessment(row.assessment, row.template),
+        row.respondent.surveyTrack,
+        row.respondent.questionScope
+      ),
+      respondentAreaId({ questionScope: row.respondent.questionScope, unit: row.respondent.organizationUnit, areas }),
+      areas
     ),
   };
+}
+
+/**
+ * (RB-2, P5) L'area con cui una persona comincia: alla prima risposta salvata (o all'invio, se non ne ha salvate), con le
+ * aree accese, si scrive in `question_scope.areaAtStart` (l'id dell'area, o null: nessuna area). Una volta sola: un
+ * cambio d'area dopo non cambia le sue domande, e le risposte già date restano. Nessuna colonna nuova.
+ */
+export async function snapshotRespondentStartArea(respondentId: string, areaId: string | null) {
+  await ensureDbSchema();
+  await db.execute(sql`UPDATE ai_readiness_respondents
+SET question_scope = jsonb_set(CASE WHEN jsonb_typeof(question_scope) = 'object' THEN question_scope ELSE '{}'::jsonb END, ${`{${START_AREA_KEY}}`}::text[], ${JSON.stringify(areaId)}::jsonb, true)
+WHERE id = ${respondentId}::uuid AND (question_scope -> ${START_AREA_KEY}::text) IS NULL`);
 }
 
 export async function markRespondentOpened(respondent: AiReadinessRespondent) {
@@ -655,23 +679,32 @@ export async function getAiReadinessDashboard(
     listRespondentsByAssessment(assessmentId),
     listResponsesByAssessment(assessmentId),
   ]);
-  return aggregateScores({
+  const areas = areasConfigOf(bundle.assessment.scoringConfig);
+  const submitted = responses.filter((response) => response.status === "submitted");
+  const dashboard = aggregateScores({
     template: bundle.templateDefinition,
     respondents: respondents.map((respondent) => ({
       organizationUnit: respondent.organizationUnit,
       pseudonymousId: respondent.pseudonymousId,
       inviteStatus: respondent.inviteStatus,
     })),
-    responses: responses
-      .filter((response) => response.status === "submitted")
-      .map((response) => ({
-        pseudonymousId: response.pseudonymousId,
-        derivedScores: response.derivedScores as AiReadinessDerivedScores,
-      })),
+    responses: submitted.map((response) => ({
+      pseudonymousId: response.pseudonymousId,
+      derivedScores: response.derivedScores as AiReadinessDerivedScores,
+    })),
     aggregationThreshold: bundle.assessment.aggregationThreshold,
     // (Aree predefinite) La lettura per area segue l'elenco della rilevazione, se acceso; si legge a ogni richiesta.
-    areas: areasConfigOf(bundle.assessment.scoringConfig),
+    areas,
   });
+  // (RB-1, P3) Le domande a scelta aggiunte: chi ha risposto, con l'area di adesso; i conteggi per opzione dalla soglia.
+  const unitOf = new Map(respondents.map((respondent) => [respondent.id, respondent.organizationUnit]));
+  const choices = choiceResults({
+    questions: bundle.templateDefinition.questions,
+    people: submitted.map((response) => ({ unit: unitOf.get(response.respondentId) ?? null, answers: response.answers })),
+    areas,
+    threshold: bundle.assessment.aggregationThreshold,
+  });
+  return choices.length ? { ...dashboard, choices } : dashboard;
 }
 
 export async function recomputeAiReadinessScores(assessmentId: string) {

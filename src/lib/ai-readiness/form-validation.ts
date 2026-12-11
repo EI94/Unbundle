@@ -1,5 +1,16 @@
 import type { AiReadinessDraftPayload } from "./draft";
-import type { AiReadinessTemplateDefinition } from "./types";
+import type { AiReadinessQuestion, AiReadinessTemplateDefinition } from "./types";
+import { isAddedChoice, readChoiceAnswer, type ChoiceAnswerError } from "./choice.ts";
+import { SURVEY_TEXT, fillSurvey } from "../public/survey.ts";
+
+/** (RB-1) L'errore di una domanda a scelta aggiunta, con le parole del questionario. */
+export function choiceAnswerMessage(question: Pick<AiReadinessQuestion, "answerType" | "maxChoices">, error: ChoiceAnswerError | "missing"): string {
+  const F = SURVEY_TEXT.form;
+  if (error === "tooMany") return fillSurvey(F.tooMany, { N: question.maxChoices ?? 1 });
+  if (error === "otherMissing") return F.otherMissing;
+  if (error === "invalid") return F.invalid;
+  return question.answerType === "multi_choice" ? F.chooseMany : F.choose;
+}
 
 export function validateSurveyPayload(params: {
   template: AiReadinessTemplateDefinition;
@@ -19,6 +30,14 @@ export function validateSurveyPayload(params: {
     }
   }
   for (const question of params.template.questions) {
+    // (RB-1) Una domanda a scelta aggiunta: le scelte della domanda, al più il massimo, «Altro» con il suo testo; se
+    // obbligatoria, almeno una scelta.
+    if (isAddedChoice(question)) {
+      const read = readChoiceAnswer(question, params.payload.answers[question.id], params.payload.other?.[question.id], true);
+      if (!read.ok) errors[`question__${question.id}`] = choiceAnswerMessage(question, read.error);
+      else if (!read.answer && question.required) errors[`question__${question.id}`] = choiceAnswerMessage(question, "missing");
+      continue;
+    }
     if (!question.required) continue;
     if (params.payload.answers[question.id] == null && question.answerType === "text") {
       // (RB-3) Una domanda libera obbligatoria: si scrive, non si seleziona.

@@ -1,11 +1,12 @@
 "use client";
 
-import { useActionState, useId, useState } from "react";
-import { ChevronRight, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { startTransition, useActionState, useId, useState } from "react";
+import { ChevronRight, Pencil, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import {
   customizeAssessmentQuestionAction,
   type AiReadinessActionState,
 } from "@/lib/actions/ai-readiness";
+import { CHOICE_OPTIONS_MAX, CHOICE_OPTION_MAX, CHOICE_OTHER, isAddedChoice, isChoiceType } from "@/lib/ai-readiness/choice";
 import { READINESS_TEXT } from "@/lib/ai-readiness/dashboard-text";
 import type { AiReadinessQuestion } from "@/lib/ai-readiness/types";
 import { CONFIRM_TEXT } from "@/lib/confirm-text";
@@ -22,7 +23,9 @@ import { downloadFile } from "./assessment-actions";
 const INITIAL: AiReadinessActionState = { ok: true };
 const ASK = CONFIRM_TEXT.aiReadiness;
 const Q = READINESS_TEXT.questions;
+const CH = Q.choices;
 const FIELD = "h-11 text-base sm:h-9 sm:text-sm";
+const SELECT = "h-11 w-full rounded-lg border border-input bg-background px-2 text-base sm:h-9 sm:text-sm";
 
 type SectionView = {
   id: string;
@@ -30,6 +33,12 @@ type SectionView = {
   area: string;
   description?: string;
 };
+
+/** (RB-2) Le aree della rilevazione: accese o spente, e l'elenco. */
+export type QuestionAreasView = { active: boolean; list: ReadonlyArray<{ id: string; name: string }> } | null;
+
+/** (RB-1, P1) Che cosa resta fermo in una domanda a scelta con risposte: il tipo, le scelte che non si tolgono. */
+export type ChoiceLockView = { typeLocked: boolean; locked: readonly string[]; below: boolean };
 
 /** «Scarica ▾» della pagina «Domande»: i cinque file di oggi, in un menu (audit «Fuori» AD-14). */
 export function QuestionDownloads({ assessmentId }: { assessmentId: string }) {
@@ -51,7 +60,24 @@ export function QuestionDownloads({ assessmentId }: { assessmentId: string }) {
 }
 
 function kindOf(question: AiReadinessQuestion): string {
-  return question.answerType === "scale" ? Q.scale : question.answerType === "single_choice" ? Q.choice : Q.text;
+  if (question.answerType === "scale") return Q.scale;
+  if (question.answerType === "single_choice") return Q.choice;
+  if (question.answerType === "multi_choice") return CH.multi;
+  return Q.text;
+}
+
+/** (RB-2) «solo per Sales, Finance» con le aree accese; null se la vedono tutti. */
+function areasMark(question: AiReadinessQuestion, areas: QuestionAreasView): string | null {
+  if (!areas?.active || !question.areaIds?.length) return null;
+  const names = areas.list.filter((area) => question.areaIds?.includes(area.id)).map((area) => area.name);
+  return names.length ? CH.areas.only(names.join(", ")) : CH.areas.nobody;
+}
+
+/** (RB-2, P5) Con le aree spente il limite resta salvato ma non vale: lo si dice, con i nomi che l'elenco ha ancora. */
+function areasOffNote(question: AiReadinessQuestion, areas: QuestionAreasView): string | null {
+  if (areas?.active || !question.areaIds?.length) return null;
+  const names = (areas?.list ?? []).filter((area) => question.areaIds?.includes(area.id)).map((area) => area.name);
+  return CH.areas.off(names.length ? names.join(", ") : null);
 }
 
 /**
@@ -59,6 +85,10 @@ function kindOf(question: AiReadinessQuestion): string {
  * domanda, con il tipo e i segni («obbligatoria», «aggiunta», «modificata»); aperta, la riga mostra i livelli e
  * «Modifica» e «Rimuovi». Rimuovere chiede prima nella finestra dell'app e si annulla con «Ripristina» dalle domande
  * rimosse. Ogni campo ha la sua etichetta. Le azioni sono quelle di oggi.
+ *
+ * (RB-1, RB-2) Si aggiungono anche domande a scelta singola o multipla (fuori dal punteggio) e, con le aree predefinite,
+ * una domanda aggiunta può valere solo per alcune aree. Il modulo resta aperto finché il salvataggio non riesce: un errore
+ * si legge accanto al campo, e quello che si è scritto resta.
  */
 export function QuestionEditor({
   workspaceId,
@@ -68,6 +98,8 @@ export function QuestionEditor({
   removedQuestions,
   editedIds,
   hasResponses,
+  areas = null,
+  locks = {},
 }: {
   workspaceId: string;
   assessmentId: string;
@@ -76,15 +108,31 @@ export function QuestionEditor({
   removedQuestions: AiReadinessQuestion[];
   editedIds: string[];
   hasResponses: boolean;
+  /** (RB-2) Le aree della rilevazione, per «Solo per alcune aree»; null senza elenco. */
+  areas?: QuestionAreasView;
+  /** (RB-1, P1) Le domande a scelta aggiunte con risposte: che cosa resta fermo. */
+  locks?: Readonly<Record<string, ChoiceLockView>>;
 }) {
   const action = customizeAssessmentQuestionAction.bind(null, workspaceId, assessmentId);
-  const [state, formAction, pending] = useActionState(action, INITIAL);
-  // «Rimuovi» chiede prima, nella finestra dell'app; la conferma rimanda il modulo di quella domanda.
-  const removal = useSubmitConfirmation();
   const [openId, setOpenId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [addingSection, setAddingSection] = useState<string | null>(null);
+  // Gli errori accanto ai campi valgono per il modulo che li ha mandati (la domanda o la sezione).
+  const [errorsOf, setErrorsOf] = useState<string | null>(null);
+  // Il modulo si chiude solo quando il salvataggio riesce.
+  const [state, formAction, pending] = useActionState(async (previous: AiReadinessActionState, formData: FormData) => {
+    const result = await action(previous, formData);
+    setErrorsOf(String(formData.get("questionId") ?? formData.get("sectionId") ?? ""));
+    if (result.ok) {
+      setEditingId(null);
+      setAddingSection(null);
+    }
+    return result;
+  }, INITIAL);
+  // «Rimuovi» chiede prima, nella finestra dell'app; la conferma rimanda il modulo di quella domanda.
+  const removal = useSubmitConfirmation();
   const edited = new Set(editedIds);
+  const errorsFor = (key: string) => (state.ok || errorsOf !== key ? undefined : state.fieldErrors);
   // Il numero di ogni domanda, nell'ordine delle sezioni.
   const numbers = new Map(sections.flatMap((section) => questions.filter((q) => q.sectionId === section.id)).map((q, index) => [q.id, index + 1]));
 
@@ -108,14 +156,30 @@ export function QuestionEditor({
             <ul className="divide-y overflow-hidden rounded-xl border bg-card">
               {sectionQuestions.map((question) => {
                 const open = openId === question.id;
-                const marks = [question.required ? Q.required : null, question.id.startsWith("custom-") ? Q.added : null, edited.has(question.id) ? Q.edited : null].filter(Boolean);
+                const marks = [
+                  question.required ? Q.required : null,
+                  question.id.startsWith("custom-") ? Q.added : null,
+                  edited.has(question.id) ? Q.edited : null,
+                  isAddedChoice(question) ? CH.unscored : null,
+                  areasMark(question, areas),
+                ].filter(Boolean);
                 if (editingId === question.id) {
                   return (
                     <li key={question.id} className="p-4">
-                      <QuestionForm op="edit" question={question} formAction={formAction} pending={pending} onDone={() => setEditingId(null)} />
+                      <QuestionForm
+                        op="edit"
+                        question={question}
+                        formAction={formAction}
+                        pending={pending}
+                        onCancel={() => setEditingId(null)}
+                        areas={question.id.startsWith("custom-") ? areas : null}
+                        lock={locks[question.id]}
+                        errors={errorsFor(question.id)}
+                      />
                     </li>
                   );
                 }
+                const offNote = question.id.startsWith("custom-") ? areasOffNote(question, areas) : null;
                 return (
                   <li key={question.id} data-testid="question-row">
                     <button
@@ -144,13 +208,16 @@ export function QuestionEditor({
                         </ol>
                       ) : null}
                       {question.answerType === "scale" && question.allowUnsure ? <p className="text-xs text-muted-foreground">{Q.unsure}</p> : null}
-                      {question.answerType === "single_choice" && question.options?.length ? (
+                      {isChoiceType(question.answerType) && question.options?.length ? (
                         <ul className="list-inside list-disc text-muted-foreground">
                           {question.options.map((option) => (
                             <li key={option.value}>{option.label}</li>
                           ))}
+                          {question.allowOther ? <li>{CH.otherLabel}</li> : null}
                         </ul>
                       ) : null}
+                      {question.maxChoices ? <p className="text-xs text-muted-foreground">{CH.maxShort(question.maxChoices)}</p> : null}
+                      {offNote ? <p className="text-xs text-muted-foreground">{offNote}</p> : null}
                       <div className="flex flex-wrap gap-2">
                         <Button type="button" variant="outline" className="min-h-11 sm:min-h-8" onClick={() => setEditingId(question.id)}>
                           <Pencil aria-hidden data-icon="inline-start" />
@@ -177,7 +244,7 @@ export function QuestionEditor({
             </ul>
             {addingSection === section.id ? (
               <div className="rounded-xl border border-dashed p-4">
-                <QuestionForm op="add" sectionId={section.id} formAction={formAction} pending={pending} onDone={() => setAddingSection(null)} />
+                <QuestionForm op="add" sectionId={section.id} formAction={formAction} pending={pending} onCancel={() => setAddingSection(null)} areas={areas} errors={errorsFor(section.id)} />
               </div>
             ) : (
               <Button type="button" variant="ghost" className="min-h-11 sm:min-h-8" onClick={() => setAddingSection(section.id)} data-testid={`add-question-${section.id}`}>
@@ -223,33 +290,164 @@ export function QuestionEditor({
   );
 }
 
-/** Il modulo di una domanda: modificarne una («edit») o aggiungerne una a una sezione («add»). Ogni campo ha la sua etichetta. */
+type QuestionType = "scale" | "text" | "single_choice" | "multi_choice";
+
+/** Un errore accanto al suo campo. */
+function FieldError({ id, text }: { id: string; text?: string }) {
+  return text ? (
+    <p id={id} role="alert" className="text-xs text-destructive">
+      {text}
+    </p>
+  ) : null;
+}
+
+/**
+ * (RB-1, P1) Le opzioni di una domanda a scelta: una riga per opzione, con il suo id nascosto (rinominarla tiene le sue
+ * risposte), «Togli» e «Aggiungi un'opzione». Le opzioni che hanno già risposte non si tolgono: il pulsante resta
+ * spento, con il motivo nell'etichetta.
+ */
+function OptionsField({ idBase, initial, locked, error }: { idBase: string; initial: ReadonlyArray<{ id: string; label: string }>; locked: readonly string[]; error?: string }) {
+  const [rows, setRows] = useState(() => (initial.length ? initial.map((row, i) => ({ key: `r${i}`, ...row })) : [{ key: "r0", id: "", label: "" }, { key: "r1", id: "", label: "" }]));
+  const [next, setNext] = useState(rows.length);
+  const errorId = `${idBase}-opzioni-errore`;
+  return (
+    <fieldset className="grid gap-2" aria-describedby={[`${idBase}-opzioni-aiuto`, error ? errorId : null].filter(Boolean).join(" ")}>
+      <legend className="mb-1 text-sm font-medium">{CH.options}</legend>
+      <p id={`${idBase}-opzioni-aiuto`} className="text-xs text-muted-foreground">
+        {CH.optionsHint}
+      </p>
+      {rows.map((row, index) => {
+        const kept = locked.includes(row.id);
+        return (
+          <div key={row.key} className="flex items-center gap-2">
+            <input type="hidden" name="optionId" value={row.id} />
+            <Label htmlFor={`${idBase}-opzione-${row.key}`} className="sr-only">
+              {CH.option(index + 1)}
+            </Label>
+            <Input
+              id={`${idBase}-opzione-${row.key}`}
+              name="optionLabel"
+              value={row.label}
+              maxLength={CHOICE_OPTION_MAX}
+              placeholder={CH.option(index + 1)}
+              onChange={(event) => setRows((current) => current.map((r) => (r.key === row.key ? { ...r, label: event.target.value } : r)))}
+              aria-invalid={error ? true : undefined}
+              className={cn(FIELD, "min-w-0 flex-1")}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-11 shrink-0 sm:size-8"
+              disabled={kept}
+              aria-label={kept ? CH.keptOption(index + 1) : CH.removeOption(index + 1)}
+              onClick={() => setRows((current) => current.filter((r) => r.key !== row.key))}
+            >
+              <X aria-hidden />
+            </Button>
+          </div>
+        );
+      })}
+      <div>
+        <Button
+          type="button"
+          variant="ghost"
+          className="min-h-11 sm:min-h-8"
+          disabled={rows.length >= CHOICE_OPTIONS_MAX}
+          onClick={() => {
+            setRows((current) => [...current, { key: `r${next}`, id: "", label: "" }]);
+            setNext((n) => n + 1);
+          }}
+        >
+          <Plus aria-hidden data-icon="inline-start" />
+          {CH.addOption}
+        </Button>
+      </div>
+      <FieldError id={errorId} text={error} />
+    </fieldset>
+  );
+}
+
+/**
+ * (RB-2, P5) «Solo per alcune aree», solo con le aree accese: le aree dell'elenco da spuntare; nessuna spunta, la vedono
+ * tutti. Spente, il campo non c'è e i limiti salvati restano (lo si dice). `areasShown` dice al server che il campo c'era.
+ */
+function AreasField({ idBase, question, areas, error }: { idBase: string; question?: AiReadinessQuestion; areas: QuestionAreasView; error?: string }) {
+  if (!areas) return null;
+  const offNote = question ? areasOffNote(question, areas) : null;
+  if (!areas.active) return offNote ? <p className="text-xs text-muted-foreground">{offNote}</p> : null;
+  const saved = question?.areaIds ?? [];
+  const gone = saved.length > 0 && !areas.list.some((area) => saved.includes(area.id));
+  const errorId = `${idBase}-aree-errore`;
+  return (
+    <fieldset className="grid gap-1" aria-describedby={[`${idBase}-aree-aiuto`, error ? errorId : null].filter(Boolean).join(" ")}>
+      <input type="hidden" name="areasShown" value="1" />
+      <legend className="mb-1 text-sm font-medium">{CH.areas.legend}</legend>
+      <p id={`${idBase}-aree-aiuto`} className="text-xs text-muted-foreground">
+        {gone ? CH.areas.gone : CH.areas.hint}
+      </p>
+      <div className="grid gap-x-4 sm:grid-cols-2">
+        {areas.list.map((area) => (
+          <label key={area.id} className="flex min-h-11 items-center gap-2 text-sm sm:min-h-9">
+            <input type="checkbox" name="areaIds" value={area.id} defaultChecked={saved.includes(area.id)} className="size-4 shrink-0" />
+            <span className="min-w-0 break-words">{area.name}</span>
+          </label>
+        ))}
+      </div>
+      <FieldError id={errorId} text={error} />
+    </fieldset>
+  );
+}
+
+/**
+ * Il modulo di una domanda: modificarne una («edit») o aggiungerne una a una sezione («add»). Ogni campo ha la sua
+ * etichetta. (RB-1) Per le domande a scelta: il tipo (singola o multipla; con risposte resta), le opzioni, «Altro» e il
+ * massimo; «Risposta obbligatoria» anche all'aggiunta. (RB-2) Per le domande aggiunte: le aree.
+ */
 function QuestionForm({
   op,
   question,
   sectionId,
   formAction,
   pending,
-  onDone,
+  onCancel,
+  areas,
+  lock,
+  errors,
 }: {
   op: "edit" | "add";
   question?: AiReadinessQuestion;
   sectionId?: string;
   formAction: (formData: FormData) => void;
   pending: boolean;
-  onDone: () => void;
+  onCancel: () => void;
+  areas: QuestionAreasView;
+  lock?: ChoiceLockView;
+  errors?: Record<string, string>;
 }) {
   const id = useId();
-  const [type, setType] = useState<"scale" | "text">(question?.answerType === "text" ? "text" : "scale");
+  const [type, setType] = useState<QuestionType>(question?.answerType ?? "scale");
+  const addedChoice = op === "edit" ? Boolean(question && isAddedChoice(question)) : isChoiceType(type);
   const showLevels = op === "edit" ? question?.answerType === "scale" : type === "scale";
+  const locked = lock?.locked ?? [];
+  const otherLocked = Boolean(question?.allowOther) && locked.includes(CHOICE_OTHER);
   return (
-    <form action={formAction} onSubmit={onDone} className="space-y-3">
+    <form
+      onSubmit={(event) => {
+        // Il salvataggio parte a mano: React non svuota il modulo, e un errore lascia quello che si è scritto.
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        startTransition(() => formAction(data));
+      }}
+      className="space-y-3"
+    >
       <input type="hidden" name="op" value={op} />
       {question ? <input type="hidden" name="questionId" value={question.id} /> : null}
       {sectionId ? <input type="hidden" name="sectionId" value={sectionId} /> : null}
       <div className="grid gap-1.5">
         <Label htmlFor={`${id}-testo`}>{Q.label}</Label>
         <Textarea id={`${id}-testo`} name="label" defaultValue={question?.label ?? ""} placeholder={op === "add" ? Q.newPlaceholder : undefined} required rows={2} className="text-base sm:text-sm" />
+        <FieldError id={`${id}-testo-errore`} text={errors?.label} />
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor={`${id}-aiuto`}>{Q.help}</Label>
@@ -258,17 +456,81 @@ function QuestionForm({
       {op === "add" ? (
         <div className="grid gap-1.5">
           <Label htmlFor={`${id}-tipo`}>{Q.type}</Label>
-          <select
-            id={`${id}-tipo`}
-            name="answerType"
-            value={type}
-            onChange={(event) => setType(event.target.value === "text" ? "text" : "scale")}
-            className="h-11 w-full rounded-lg border border-input bg-background px-2 text-base sm:h-9 sm:text-sm"
-          >
+          <select id={`${id}-tipo`} name="answerType" value={type} onChange={(event) => setType(event.target.value as QuestionType)} className={SELECT}>
             <option value="scale">{Q.typeScale}</option>
             <option value="text">{Q.typeText}</option>
+            <option value="single_choice">{CH.typeSingle}</option>
+            <option value="multi_choice">{CH.typeMulti}</option>
           </select>
         </div>
+      ) : addedChoice ? (
+        <div className="grid gap-1.5">
+          <Label htmlFor={`${id}-tipo`}>{Q.type}</Label>
+          {/* Con risposte il tipo resta: il menu è spento e il valore viaggia nascosto. */}
+          {lock?.typeLocked ? <input type="hidden" name="answerType" value={type} /> : null}
+          <select
+            id={`${id}-tipo`}
+            name={lock?.typeLocked ? undefined : "answerType"}
+            value={type}
+            disabled={lock?.typeLocked}
+            onChange={(event) => setType(event.target.value as QuestionType)}
+            aria-describedby={lock?.typeLocked ? `${id}-blocco` : undefined}
+            className={SELECT}
+          >
+            <option value="single_choice">{CH.typeSingle}</option>
+            <option value="multi_choice">{CH.typeMulti}</option>
+          </select>
+          {lock?.typeLocked ? (
+            <p id={`${id}-blocco`} className="text-xs text-muted-foreground">
+              {lock.below ? CH.lockedBelow : CH.locked}
+            </p>
+          ) : null}
+          <FieldError id={`${id}-tipo-errore`} text={errors?.answerType} />
+        </div>
+      ) : null}
+      {addedChoice ? (
+        <>
+          <OptionsField idBase={id} initial={(question?.options ?? []).map((option) => ({ id: option.value, label: option.label }))} locked={locked} error={errors?.options} />
+          <div className="grid gap-1">
+            {otherLocked ? <input type="hidden" name="allowOther" value="on" /> : null}
+            <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-9">
+              <input
+                type="checkbox"
+                name={otherLocked ? undefined : "allowOther"}
+                defaultChecked={question?.allowOther}
+                disabled={otherLocked}
+                aria-describedby={`${id}-altro-aiuto`}
+                className="size-4"
+              />
+              {CH.other}
+            </label>
+            <p id={`${id}-altro-aiuto`} className="text-xs text-muted-foreground">
+              {CH.otherHint}
+            </p>
+            <FieldError id={`${id}-altro-errore`} text={errors?.allowOther} />
+          </div>
+          {type === "multi_choice" ? (
+            <div className="grid gap-1.5">
+              <Label htmlFor={`${id}-massimo`}>{CH.max}</Label>
+              <Input
+                id={`${id}-massimo`}
+                name="maxChoices"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={CHOICE_OPTIONS_MAX + 1}
+                defaultValue={question?.maxChoices ?? ""}
+                aria-describedby={`${id}-massimo-aiuto`}
+                aria-invalid={errors?.maxChoices ? true : undefined}
+                className={cn(FIELD, "w-32")}
+              />
+              <p id={`${id}-massimo-aiuto`} className="text-xs text-muted-foreground">
+                {CH.maxHint}
+              </p>
+              <FieldError id={`${id}-massimo-errore`} text={errors?.maxChoices} />
+            </div>
+          ) : null}
+        </>
       ) : null}
       {showLevels ? (
         <fieldset className="grid gap-2">
@@ -282,19 +544,21 @@ function QuestionForm({
             </div>
           ))}
           <p className="text-xs text-muted-foreground">{Q.unsure}</p>
+          <FieldError id={`${id}-livelli-errore`} text={errors?.level1} />
         </fieldset>
       ) : null}
-      {op === "edit" ? (
+      {op === "edit" || addedChoice ? (
         <label className="flex min-h-11 items-center gap-2 text-sm sm:min-h-9">
           <input type="checkbox" name="required" defaultChecked={question?.required} className="size-4" />
           {Q.requiredField}
         </label>
       ) : null}
+      {op === "add" || question?.id.startsWith("custom-") ? <AreasField idBase={id} question={question} areas={areas} error={errors?.areaIds} /> : null}
       <div className="flex gap-2">
         <Button type="submit" variant="outline" className="min-h-11 sm:min-h-8" disabled={pending}>
           {op === "add" ? Q.addSubmit : Q.save}
         </Button>
-        <Button type="button" variant="ghost" className="min-h-11 sm:min-h-8" onClick={onDone}>
+        <Button type="button" variant="ghost" className="min-h-11 sm:min-h-8" onClick={onCancel}>
           {Q.cancel}
         </Button>
       </div>

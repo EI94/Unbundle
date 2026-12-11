@@ -1,4 +1,5 @@
 import type { AiReadinessTemplateDefinition } from "./types";
+import { addedChoiceQuestion, isChoiceType, storedAreaIds } from "./choice.ts";
 
 export type AiReadinessQuestionScope = {
   sectionIds?: string[];
@@ -138,6 +139,9 @@ export function filterTemplateForRespondent(
 // modificata (testo/descrizione/obbligatorieta) o aggiunta (scala 0–5 o testo
 // libero, cosi lo scoring resta sempre 0–5). Salvata in
 // scoringConfig.templateOverrides.
+// (RB-1) Si aggiungono anche domande a scelta singola o multipla, fuori da ogni
+// punteggio; (RB-2) ogni domanda aggiunta può valere solo per alcune aree
+// (`areaIds`). Le regole stanno in `choice.ts`.
 // ────────────────────────────────────────────────────────────────────────────
 
 export type AiReadinessQuestionEdit = {
@@ -153,23 +157,42 @@ export type AiReadinessCustomQuestion = {
   sectionId: string;
   label: string;
   description?: string;
-  answerType: "scale" | "text";
+  answerType: "scale" | "text" | "single_choice" | "multi_choice";
   required?: boolean;
   scaleAnchors?: { min: string; max: string };
   levels?: Array<{ value: number; label: string }>;
+  /** (RB-1) Le opzioni di una domanda a scelta, ognuna con il suo id fisso. */
+  options?: Array<{ id: string; label: string }>;
+  /** (RB-1) «Altro (specificare)». */
+  allowOther?: boolean;
+  /** (RB-1) Scelta multipla: al massimo N scelte. */
+  maxChoices?: number;
+  /** (RB-2) Le aree dell'elenco (id) che la vedono, con le aree accese; assente: tutti. */
+  areaIds?: string[];
 };
 
 export type AiReadinessTemplateOverrides = {
   removed?: string[];
   edited?: Record<string, AiReadinessQuestionEdit>;
   added?: AiReadinessCustomQuestion[];
+  /**
+   * (RB-1) Le domande a scelta aggiunte. Si salvano a parte, in `scoringConfig.choiceQuestions` (`CHOICE_QUESTIONS_KEY`,
+   * `templateOverridesStorage`): il codice di prima legge ogni domanda di `added` come una scala, e tornando indietro le
+   * scelte sarebbero diventate scale con il punteggio; quella chiave non la legge e, quando salva le domande, non la tocca.
+   */
+  choices?: AiReadinessCustomQuestion[];
 };
+
+/** (RB-1) La chiave di `scoringConfig` con le domande a scelta aggiunte. */
+export const CHOICE_QUESTIONS_KEY = "choiceQuestions";
 
 export function templateOverridesFromScoringConfig(
   scoringConfig: Record<string, unknown> | null | undefined
 ): AiReadinessTemplateOverrides {
   const raw = scoringConfig?.templateOverrides;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const storedChoices = scoringConfig?.[CHOICE_QUESTIONS_KEY];
+  const choices = Array.isArray(storedChoices) ? (storedChoices as AiReadinessCustomQuestion[]) : [];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return choices.length ? { choices } : {};
   const overrides = raw as AiReadinessTemplateOverrides;
   return {
     removed: Array.isArray(overrides.removed)
@@ -180,6 +203,20 @@ export function templateOverridesFromScoringConfig(
         ? overrides.edited
         : {},
     added: Array.isArray(overrides.added) ? overrides.added : [],
+    choices,
+  };
+}
+
+/**
+ * (RB-1) Come si salvano le domande: `templateOverrides` com'era (rimosse, modificate, aggiunte scale e libere) e le
+ * domande a scelta in `choiceQuestions`, a parte. Una scelta finita fra le aggiunte passa nella sua chiave. Senza
+ * `choices` la chiave delle scelte non si scrive (resta quella salvata).
+ */
+export function templateOverridesStorage(overrides: AiReadinessTemplateOverrides): Record<string, unknown> {
+  const all = [...(overrides.added ?? []), ...(overrides.choices ?? [])];
+  return {
+    templateOverrides: { removed: overrides.removed ?? [], edited: overrides.edited ?? {}, added: all.filter((q) => !isChoiceType(q?.answerType)) },
+    ...(overrides.choices ? { [CHOICE_QUESTIONS_KEY]: all.filter((q) => isChoiceType(q?.answerType)) } : {}),
   };
 }
 
@@ -226,12 +263,35 @@ export function applyTemplateOverrides(
       };
     });
 
-  for (const custom of overrides.added ?? []) {
+  // (RB-1) Le aggiunte e poi le domande a scelta (salvate a parte, `choices`).
+  for (const custom of [...(overrides.added ?? []), ...(overrides.choices ?? [])]) {
+    if (!custom || typeof custom !== "object") continue;
     const section = sectionById.get(custom.sectionId);
     if (!section) continue; // sezione fuori dai pilastri inclusi: ignora
     if (removed.has(custom.id)) continue;
     if (!custom.label?.trim()) continue;
+    // (RB-1) Scelta singola o multipla: fuori da ogni punteggio, le opzioni con il loro id come valore; salvata male
+    // (meno di due opzioni) si salta, come una domanda senza testo.
+    if (isChoiceType(custom.answerType)) {
+      const choice = addedChoiceQuestion(custom);
+      if (!choice) continue;
+      questions.push({
+        id: custom.id,
+        pillarId: section.pillarId,
+        sectionId: section.id,
+        label: custom.label.trim(),
+        description: custom.description?.trim() || undefined,
+        // (P2, RB-3) «Obbligatoria» come per le altre aggiunte: vale come la segna chi gestisce.
+        required: custom.required === true,
+        unscored: true,
+        ...choice,
+      });
+      continue;
+    }
+    // (RB-2) Le aree a cui è limitata, anche per le scale e le risposte libere.
+    const areaIds = storedAreaIds(custom.areaIds);
     questions.push({
+      ...(areaIds.length ? { areaIds } : {}),
       id: custom.id,
       pillarId: section.pillarId,
       sectionId: section.id,

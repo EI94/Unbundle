@@ -12,7 +12,7 @@ import {
   listUseCaseSubmissionsByAssessment,
 } from "@/lib/db/queries/ai-readiness";
 import { listAreaPeople, listAreaSources, readMoveState } from "@/lib/db/queries/ai-readiness-areas";
-import { areaThresholdWarning, areasActive, areasConfigOf, blockedMoveChoices, summarizeAreas } from "@/lib/ai-readiness/areas";
+import { areaThresholdWarning, areasActive, areasConfigOf, blockedMoves, summarizeAreas, type BlockedWhy } from "@/lib/ai-readiness/areas";
 import { readinessPillarText } from "@/lib/programma/text";
 import { questionScopeFromUnknown } from "@/lib/ai-readiness/template-scope";
 import { findUncoveredInternalPillarIds } from "@/lib/ai-readiness/survey-track";
@@ -205,6 +205,8 @@ export default async function AiReadinessPage({
             ? T.results.outsideAreas(dashboard.areaSummary.transversal, dashboard.areaSummary.unmatched)
             : null
         }
+        // (RB-1, P3) Le domande a scelta aggiunte: i conteggi per opzione solo dalla soglia (li prepara il calcolo).
+        choices={dashboard?.choices ?? []}
         teams={(dashboard?.units ?? [])
           .filter((unit) => activeAreas !== null || unit.respondentCount > 0)
           // Sotto la soglia un team non ha punteggi: il calcolo non li fa, e la pagina non li passa comunque.
@@ -226,8 +228,9 @@ export default async function AiReadinessPage({
     const hub = isUseCaseHubWorkspace(workspaceId);
     // (Decisione del titolare) Per chi ha già risposto, le aree in cui spostarlo ora renderebbe riconoscibile il suo
     // punteggio: nel menu di «Cambia area» restano spente, con il motivo. Solo a chi gestisce; il server ricontrolla.
+    // (P6) Anche i conteggi delle domande a scelta limitate ad alcune aree: il motivo dice quale dei due.
     const moves = manages && activeAreas ? await readMoveState(assessment.id) : null;
-    const blocked = moves ? blockedMoveChoices(moves.people, moves.config, moves.threshold) : new Map<string, string[]>();
+    const blocked = moves ? blockedMoves(moves.people, moves.config, moves.threshold, moves.questions ?? []) : new Map<string, { choices: string[]; why: BlockedWhy }>();
     body = (
       <CollectionTab
         workspaceId={workspaceId}
@@ -245,7 +248,7 @@ export default async function AiReadinessPage({
                 people: respondents.map((r) => {
                   const row = personRowView(r, areasConfig);
                   const off = blocked.get(r.id);
-                  return { id: r.id, ...row, area: off ? { ...row.area, blocked: off } : row.area };
+                  return { id: r.id, ...row, area: off ? { ...row.area, blocked: off.choices, ...(off.why === "score" ? {} : { why: off.why }) } : row.area };
                 }),
                 areas: activeAreas,
                 useCaseBase: hub ? `/dashboard/${workspaceId}/use-cases/` : `/dashboard/${workspaceId}/portfolio/review/`,

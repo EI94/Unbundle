@@ -17,25 +17,59 @@ export type QuestionDocPayload = {
   trackSubtitle: string;
   generatedAt: Date;
   definition: AiReadinessTemplateDefinition;
+  /** (RB-2) Le aree della rilevazione: accese, le domande per alcune aree lo dicono. */
+  areas?: ReadinessAreasConfig | null;
 };
 
 import { INK, ACCENT, GRAY, LIGHT, HAIR, esc, PdfBuilder, PAGE_W, PAGE_H, MARGIN, CONTENT_W } from "../documents/pdf.ts";
 import { writeStyledXlsx, type StyledCell as Cell } from "../spreadsheet/write-styled.ts";
 import { READINESS_TEXT } from "./dashboard-text.ts";
+import type { ReadinessAreasConfig } from "./areas.ts";
+import { isAddedChoice, isChoiceType, isScoredQuestion, questionAreasLabel } from "./choice.ts";
+import type { AiReadinessQuestion } from "./types";
+
+const CH = READINESS_TEXT.questions.choices;
 
 function typeLabel(t: string) {
   return t === "scale"
     ? "Scala 1-5"
     : t === "single_choice"
       ? "Scelta singola"
-      : "Risposta aperta";
+      : t === "multi_choice"
+        ? CH.multi
+        : "Risposta aperta";
+}
+
+/** (RB-1, RB-2) Il tipo con i suoi segni: fuori dal punteggio, al massimo N scelte, solo per alcune aree. */
+function typeMeta(question: AiReadinessQuestion, areas: ReadinessAreasConfig | null | undefined) {
+  return [
+    typeLabel(question.answerType),
+    isAddedChoice(question) ? CH.unscored : null,
+    question.maxChoices ? CH.maxShort(question.maxChoices) : null,
+    questionAreasLabel(question.areaIds, areas),
+  ]
+    .filter(Boolean)
+    .join("  ·  ");
+}
+
+/** (RB-1) Le opzioni di una domanda a scelta, con «Altro (specificare)» in fondo. */
+function optionLabels(question: AiReadinessQuestion): string[] {
+  if (!isChoiceType(question.answerType)) return [];
+  return [...(question.options ?? []).map((o) => o.label), ...(question.allowOther ? [CH.otherLabel] : [])];
+}
+
+/** «12 domande a punteggio + 2 a scelta + 3 aperte». */
+function questionCounts(questions: readonly AiReadinessQuestion[], words: { scored: string; choice: string; open: string }) {
+  const scored = questions.filter(isScoredQuestion).length;
+  const choice = questions.filter(isAddedChoice).length;
+  const open = questions.filter((q) => q.answerType === "text").length;
+  return { scored, choice, open, text: `${scored} ${words.scored}${choice ? ` + ${choice} ${words.choice}` : ""}${open ? ` + ${open} ${words.open}` : ""}` };
 }
 
 export function buildQuestionDocPdf(payload: QuestionDocPayload) {
   const doc = new PdfBuilder();
   const def = payload.definition;
-  const scored = def.questions.filter((q) => q.answerType !== "text").length;
-  const open = def.questions.length - scored;
+  const counts = questionCounts(def.questions, { scored: "domande a punteggio", choice: CH.counted, open: "aperte" });
   const dateLabel = payload.generatedAt.toLocaleDateString("it-IT", {
     day: "numeric",
     month: "long",
@@ -50,7 +84,7 @@ export function buildQuestionDocPdf(payload: QuestionDocPayload) {
     `BT /F2 8.5 Tf ${[0.62, 0.75, 0.72].join(" ")} rg ${MARGIN} ${PAGE_H - 40} Td (${esc(`${payload.displayName.toUpperCase()}  ·  ${READINESS_TEXT.pageTitle.toUpperCase()}`)}) Tj ET`,
     `BT /F2 21 Tf 1 1 1 rg ${MARGIN} ${PAGE_H - 66} Td (${esc(payload.trackTitle)}) Tj ET`,
     `BT /F1 9.5 Tf ${[0.78, 0.82, 0.86].join(" ")} rg ${MARGIN} ${PAGE_H - 84} Td (${esc(payload.trackSubtitle)}) Tj ET`,
-    `BT /F1 8 Tf ${[0.62, 0.67, 0.73].join(" ")} rg ${MARGIN} ${PAGE_H - 102} Td (${esc(`${payload.assessmentName}   ·   ${scored} domande a punteggio${open ? ` + ${open} aperte` : ""}   ·   ${payload.anonymous ? "Raccolta anonima" : "Raccolta nominativa"}   ·   ${dateLabel}`)}) Tj ET`
+    `BT /F1 8 Tf ${[0.62, 0.67, 0.73].join(" ")} rg ${MARGIN} ${PAGE_H - 102} Td (${esc(`${payload.assessmentName}   ·   ${counts.text}   ·   ${payload.anonymous ? "Raccolta anonima" : "Raccolta nominativa"}   ·   ${dateLabel}`)}) Tj ET`
   );
   doc.y = PAGE_H - headH - 22;
 
@@ -81,7 +115,7 @@ export function buildQuestionDocPdf(payload: QuestionDocPayload) {
     for (const question of questions) {
       n += 1;
       const levels = question.answerType === "scale" ? question.levels ?? [] : [];
-      const options = question.answerType === "single_choice" ? question.options ?? [] : [];
+      const options = optionLabels(question);
       const blockEstimate =
         26 +
         (question.description ? 22 : 0) +
@@ -103,7 +137,7 @@ export function buildQuestionDocPdf(payload: QuestionDocPayload) {
         x: MARGIN + 24,
         after: 0.5,
       });
-      const meta = typeLabel(question.answerType);
+      const meta = typeMeta(question, payload.areas);
       if (question.description) {
         doc.text(question.description, {
           size: 8.3,
@@ -146,7 +180,7 @@ export function buildQuestionDocPdf(payload: QuestionDocPayload) {
       }
       for (const option of options) {
         doc.ensure(13);
-        doc.text(`•  ${option.label}`, { size: 8.5, x: MARGIN + 30, after: 2.2 });
+        doc.text(`•  ${option}`, { size: 8.5, x: MARGIN + 30, after: 2.2 });
       }
       if (question.answerType === "text") {
         doc.text("Spazio per una risposta libera.", {
@@ -326,7 +360,7 @@ export function buildQuestionDocXlsx(payload: QuestionDocPayload) {
   const def = payload.definition;
 
   // ── Copertina ──
-  const scored = def.questions.filter((q) => q.answerType !== "text").length;
+  const counts = questionCounts(def.questions, { scored: "a punteggio", choice: CH.counted, open: "aperte" });
   const coverRows: Cell[][] = [
     [],
     [
@@ -341,7 +375,7 @@ export function buildQuestionDocXlsx(payload: QuestionDocPayload) {
     [bodyCell("Organizzazione", { bold: true }), bodyCell(payload.displayName)],
     [
       bodyCell("Domande", { bold: true }),
-      bodyCell(`${scored} a punteggio + ${def.questions.length - scored} aperte`),
+      bodyCell(`${counts.scored} a punteggio + ${counts.choice ? `${counts.choice} a scelta + ` : ""}${counts.open} aperte`),
     ],
     [
       bodyCell("Raccolta", { bold: true }),
@@ -373,7 +407,7 @@ export function buildQuestionDocXlsx(payload: QuestionDocPayload) {
     "Livello 3",
     "Livello 4",
     "Livello 5",
-    "Opzioni (scelta singola)",
+    "Opzioni (scelta singola o multipla)",
   ];
   const rows: Cell[][] = [header.map(headerCell)];
   const merges: Array<{ s: { r: number; c: number }; e: { r: number; c: number } }> = [];
@@ -397,11 +431,11 @@ export function buildQuestionDocXlsx(payload: QuestionDocPayload) {
         bodyCell(section.title, { gray: true, band }),
         bodyCell(question.label, { bold: true, band }),
         bodyCell(question.description ?? "", { gray: true, band }),
-        bodyCell(typeLabel(question.answerType), { band, center: true }),
+        bodyCell(typeMeta(question, payload.areas), { band, center: true }),
         bodyCell(question.required ? "Si" : "No", { band, center: true }),
         ...levels.map((label) => bodyCell(label, { band })),
         bodyCell(
-          (question.options ?? []).map((o) => `• ${o.label}`).join("\n"),
+          optionLabels(question).map((label) => `• ${label}`).join("\n"),
           { band }
         ),
       ]);

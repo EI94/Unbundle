@@ -2,9 +2,12 @@ import { appendSheet, jsonToSheet, newWorkbook, writeXlsx } from "../spreadsheet
 import { esc } from "../documents/pdf.ts";
 import { READINESS_TEXT } from "./dashboard-text.ts";
 import { areaLabel, areasActive, placeArea, type ReadinessAreasConfig } from "./areas.ts";
+import { CHOICE_OTHER, chosenValues, isAddedChoice } from "./choice.ts";
 import type {
   AiReadinessAnswer,
+  AiReadinessChoiceResult,
   AiReadinessDashboard,
+  AiReadinessQuestion,
   AiReadinessTemplateDefinition,
 } from "./types";
 
@@ -111,8 +114,69 @@ function unitScore(unit: AiReadinessDashboard["units"][number]) {
   return unit.aggregationThresholdMet ? displayScore(unit.overallScore) : F.insufficient;
 }
 
-function answerValue(answer: AiReadinessAnswer) {
+function answerValue(answer: AiReadinessAnswer, question?: AiReadinessQuestion) {
+  // (RB-1) Una domanda a scelta aggiunta: i testi delle opzioni, non i loro id; «Altro» con il testo scritto, che segue la
+  // regola delle risposte libere: sta solo in questo foglio, che c'è solo quando la privacy lo permette.
+  if (question && isAddedChoice(question)) {
+    return chosenValues(question, answer.value)
+      .map((value) =>
+        value === CHOICE_OTHER
+          ? typeof answer.other === "string" && answer.other
+            ? F.otherAnswer(answer.other)
+            : F.other
+          : (question.options?.find((option) => option.value === value)?.label ?? value),
+      )
+      .join(", ");
+  }
   return Array.isArray(answer.value) ? answer.value.join(", ") : answer.value ?? "";
+}
+
+/** (RB-1, P7) «Solo per Sales, Finance» di una domanda a scelta limitata; null se la vedono tutti. */
+function choiceOnly(choice: AiReadinessChoiceResult): string | null {
+  if (!choice.limited) return null;
+  return choice.areas.length ? choice.areas.join(", ") : READINESS_TEXT.questions.choices.areas.nobody;
+}
+
+/**
+ * (RB-1, P7) Il foglio «Domande a scelta»: per ogni domanda, dalla soglia, una riga per opzione (e «Altro») con il
+ * conteggio e la percentuale sulle persone che hanno risposto; sotto la soglia una riga sola, «sotto soglia». Mai i
+ * testi di «Altro».
+ */
+function choiceRows(payload: AiReadinessExportPayload): Array<Record<string, string | number>> {
+  const { columns: C } = F.excel;
+  const threshold = payload.assessment.aggregationThreshold;
+  return (payload.dashboard.choices ?? []).flatMap((choice): Array<Record<string, string | number>> => {
+    const base = { [C.question]: choice.label, [C.onlyFor]: choiceOnly(choice) ?? "", [C.questionAnswers]: choice.answered };
+    if (!choice.visible || !choice.options) return [{ ...base, [C.option]: READINESS_TEXT.results.choiceBelow(threshold), [C.count]: "", [C.percent]: "" }];
+    return [
+      ...choice.options.map((option) => ({ ...base, [C.option]: option.label, [C.count]: option.count, [C.percent]: option.percent })),
+      ...(choice.other ? [{ ...base, [C.option]: F.other, [C.count]: choice.other.count, [C.percent]: choice.other.percent }] : []),
+    ];
+  });
+}
+
+/** (RB-1, P7) Le righe del PDF per le domande a scelta, con la stessa soglia. */
+function choicePdfLines(payload: AiReadinessExportPayload): string[] {
+  const choices = payload.dashboard.choices ?? [];
+  if (!choices.length) return [];
+  const T = F.pdf;
+  const A = READINESS_TEXT.questions.choices.areas;
+  const threshold = payload.assessment.aggregationThreshold;
+  // «solo per Vendite, Finanza», come nei risultati.
+  const only = (choice: AiReadinessChoiceResult) => (choice.limited ? (choice.areas.length ? A.only(choice.areas.join(", ")) : A.nobody) : null);
+  return [
+    "",
+    T.choices,
+    ...choices.flatMap((choice) =>
+      choice.visible && choice.options
+        ? [
+            T.choiceHead(choice.label, choice.answered, only(choice)),
+            ...choice.options.map((option) => T.choiceOption(option.label, option.count, option.percent)),
+            ...(choice.other ? [T.choiceOption(F.other, choice.other.count, choice.other.percent)] : []),
+          ]
+        : [T.choiceBelow(choice.label, choice.answered, threshold, only(choice))],
+    ),
+  ];
 }
 
 function privacyValue(config: Record<string, unknown> | null, key: string) {
@@ -179,7 +243,7 @@ export function buildAiReadinessExcelBuffer(payload: AiReadinessExportPayload) {
         [C.area]: question?.pillarId ?? answer.pillarId,
         [C.section]: question?.sectionId ?? answer.sectionId,
         [C.question]: question?.label ?? answer.questionId,
-        [C.answer]: answerValue(answer),
+        [C.answer]: answerValue(answer, question),
         [C.submittedAt]: response.submittedAt?.toISOString() ?? "",
       };
     });
@@ -251,6 +315,9 @@ export function buildAiReadinessExcelBuffer(payload: AiReadinessExportPayload) {
   appendSheet(workbook, jsonToSheet(pillarRows), S.areas);
   appendSheet(workbook, jsonToSheet(sectionRows), S.sections);
   appendSheet(workbook, jsonToSheet(aggregatedRows), S.teams);
+  // (RB-1, P7) Solo quando la rilevazione ha domande a scelta aggiunte: gli altri file restano quelli di prima.
+  const choices = choiceRows(payload);
+  if (choices.length) appendSheet(workbook, jsonToSheet(choices), S.choices);
   if (payload.includeRawResponses) {
     appendSheet(workbook, jsonToSheet(rawRows), S.raw);
   }
@@ -311,6 +378,7 @@ export function buildAiReadinessPdfBuffer(payload: AiReadinessExportPayload) {
       }`
     ),
     ...outsideAreaCounts(payload).map((row) => T.outside(row.label, row.answers)),
+    ...choicePdfLines(payload),
     "",
     T.useCases,
     ...(payload.useCases.length
@@ -325,27 +393,37 @@ export function buildAiReadinessPdfBuffer(payload: AiReadinessExportPayload) {
       : [T.noInsights]),
   ].flatMap((line) => splitPdfLines(line));
 
-  const content = [
-    "BT",
-    "/F1 11 Tf",
-    "50 790 Td",
-    "14 TL",
-    ...lines.slice(0, 52).flatMap((line, index) => [
-      index === 0 ? "/F1 16 Tf" : index === 1 ? "/F1 11 Tf" : "",
-      `(${esc(line)}) Tj`,
-      "T*",
-    ]),
-    "ET",
-  ]
-    .filter(Boolean)
-    .join("\n");
-
+  // (RB-1, P7) 52 righe per pagina, in più pagine: prima le righe oltre la 52ª si perdevano (con le domande a scelta il
+  // report può essere più lungo di una pagina).
+  const PER_PAGE = 52;
+  const pages: string[][] = [];
+  for (let at = 0; at < Math.max(1, lines.length); at += PER_PAGE) pages.push(lines.slice(at, at + PER_PAGE));
+  const contents = pages.map((pageLines, page) =>
+    [
+      "BT",
+      "/F1 11 Tf",
+      "50 790 Td",
+      "14 TL",
+      ...pageLines.flatMap((line, index) => [
+        page === 0 && index === 0 ? "/F1 16 Tf" : page === 0 && index === 1 ? "/F1 11 Tf" : "",
+        `(${esc(line)}) Tj`,
+        "T*",
+      ]),
+      "ET",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  );
+  // 1 il catalogo, 2 le pagine, 3 il font, poi per ogni pagina la pagina e il suo contenuto.
+  const pageObject = (page: number) => 4 + page * 2;
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    `<< /Type /Pages /Kids [${pages.map((_, page) => `${pageObject(page)} 0 R`).join(" ")}] /Count ${pages.length} >>`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
-    `<< /Length ${Buffer.byteLength(content, "latin1")} >>\nstream\n${content}\nendstream`,
+    ...contents.flatMap((content, page) => [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${pageObject(page) + 1} 0 R >>`,
+      `<< /Length ${Buffer.byteLength(content, "latin1")} >>\nstream\n${content}\nendstream`,
+    ]),
   ];
   let pdf = "%PDF-1.4\n";
   const offsets = [0];

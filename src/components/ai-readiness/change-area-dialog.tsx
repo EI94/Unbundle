@@ -23,6 +23,7 @@ export function ChangeAreaField({
   fieldId,
   areas,
   blocked,
+  why,
   value,
   error,
   onChange,
@@ -31,6 +32,8 @@ export function ChangeAreaField({
   areas: readonly ReadinessArea[] | null;
   /** Le scelte (`area:<id>`, `trasversale`) che ora renderebbero riconoscibile il punteggio della persona. */
   blocked: readonly string[];
+  /** (P6) Perché: senza, il punteggio di un'area; `choice` i conteggi di una domanda a scelta; `both` tutti e due. */
+  why?: "choice" | "both";
   value: string;
   error: string | null;
   onChange: (value: string) => void;
@@ -67,7 +70,7 @@ export function ChangeAreaField({
       )}
       {showReason ? (
         <p id={reasonId} className="text-xs text-muted-foreground" data-testid="change-area-reason">
-          {AREA_ERRORS.reveals}
+          {why === "choice" ? AREA_ERRORS.revealsChoice : why === "both" ? AREA_ERRORS.revealsBoth : AREA_ERRORS.reveals}
         </p>
       ) : null}
       {error ? (
@@ -93,7 +96,7 @@ export function ChangeAreaDialog({
 }: {
   workspaceId: string;
   assessmentId: string;
-  person: { id: string; title: string; area: { choice: string; blocked?: readonly string[] } };
+  person: { id: string; title: string; area: { choice: string; blocked?: readonly string[]; why?: "choice" | "both" } };
   /** Le aree predefinite, se accese; null: si scrive. */
   areas: readonly ReadinessArea[] | null;
   onClose: () => void;
@@ -124,7 +127,7 @@ export function ChangeAreaDialog({
         });
       }}
     >
-      <ChangeAreaField fieldId={fieldId} areas={areas} blocked={person.area.blocked ?? []} value={value} error={error} onChange={setValue} />
+      <ChangeAreaField fieldId={fieldId} areas={areas} blocked={person.area.blocked ?? []} why={person.area.why} value={value} error={error} onChange={setValue} />
     </ConfirmDialog>
   );
 }

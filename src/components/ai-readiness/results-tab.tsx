@@ -2,6 +2,7 @@ import Link from "next/link";
 import { UserPlus } from "lucide-react";
 import { READINESS_TEXT, formatScore } from "@/lib/ai-readiness/dashboard-text";
 import { READINESS_ANCHORS } from "@/lib/ai-readiness/dashboard-view";
+import type { AiReadinessChoiceResult } from "@/lib/ai-readiness/types";
 import { BigNumber } from "@/components/ui-10/big-number";
 import { EmptyState } from "@/components/ui-10/empty-state";
 import { Fold } from "@/components/ui-10/fold";
@@ -30,6 +31,43 @@ export interface ResultsTabProps {
   areaMode?: boolean;
   /** (Aree predefinite) Le risposte fuori dalle aree («Trasversale», «Da abbinare»): solo i conteggi. */
   outside?: string | null;
+  /** (RB-1, P3) Le domande a scelta aggiunte: i conteggi per opzione solo dalla soglia, mai i testi di «Altro». */
+  choices?: readonly AiReadinessChoiceResult[];
+}
+
+/**
+ * (RB-1, P3, P4) Una domanda a scelta: il testo, il tipo, le aree (RB-2) e quante persone hanno risposto; dalla soglia ogni
+ * opzione con il conteggio e la percentuale sulle persone (nella multipla la somma può passare 100), sotto la soglia
+ * «sotto soglia: servono N risposte». Nessuna lettura per area. «Altro» solo come conteggio.
+ */
+function ChoiceResult({ choice, threshold }: { choice: AiReadinessChoiceResult; threshold: number }) {
+  const only = choice.limited ? (choice.areas.length ? READINESS_TEXT.questions.choices.areas.only(choice.areas.join(", ")) : READINESS_TEXT.questions.choices.areas.nobody) : null;
+  const rows = choice.visible && choice.options ? [...choice.options, ...(choice.other ? [{ id: "altro", label: R.choiceOther, ...choice.other }] : [])] : null;
+  return (
+    <li className="space-y-2" data-testid="readiness-choice">
+      <div className="space-y-0.5 text-sm">
+        <p className="font-medium break-words">{choice.label}</p>
+        <p className="text-xs text-muted-foreground">
+          {[choice.multiple ? R.choiceMultiple : R.choiceSingle, only, R.teamAnswers(choice.answered), rows ? null : R.choiceBelow(threshold)].filter(Boolean).join(" · ")}
+        </p>
+      </div>
+      {rows ? (
+        <ul className="space-y-1.5">
+          {rows.map((row) => (
+            <li key={row.id} className="space-y-1">
+              <div className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="min-w-0 break-words">{row.label}</span>
+                <span className="shrink-0 tabular-nums text-muted-foreground">{R.choiceCount(row.count, row.percent)}</span>
+              </div>
+              <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
+                <div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(0, Math.min(100, row.percent))}%` }} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  );
 }
 
 function ScoreRows({ title, rows }: { title: string; rows: ReadonlyArray<{ title: string; score: number }> }) {
@@ -126,6 +164,15 @@ export function ResultsTab(p: ResultsTabProps) {
                 {p.outside}
               </p>
             ) : null}
+          </Fold>
+        ) : null}
+        {p.choices?.length ? (
+          <Fold id={READINESS_ANCHORS.choices} title={R.choices} summary={R.choicesSummary(p.choices.length)}>
+            <ul className="space-y-6 pb-4">
+              {p.choices.map((choice) => (
+                <ChoiceResult key={choice.id} choice={choice} threshold={p.threshold} />
+              ))}
+            </ul>
           </Fold>
         ) : null}
       </div>

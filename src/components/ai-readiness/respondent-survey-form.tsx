@@ -26,7 +26,8 @@ import type {
   AiReadinessQuestion,
   AiReadinessTemplateDefinition,
 } from "@/lib/ai-readiness/types";
-import { SURVEY_TEXT, surveyProgressLabel, type SurveySaveStatus } from "@/lib/public/survey";
+import { SURVEY_TEXT, fillSurvey, surveyProgressLabel, type SurveySaveStatus } from "@/lib/public/survey";
+import { CHOICE_OTHER, CHOICE_OTHER_MAX, CHOICE_OTHER_SUFFIX, isAddedChoice } from "@/lib/ai-readiness/choice";
 import { PUBLIC_TEXT } from "@/lib/public/text";
 import { cn } from "@/lib/utils";
 import { PUBLIC_FIELD, PUBLIC_LABEL, PUBLIC_LINK, PUBLIC_PRIMARY } from "@/components/public/classes";
@@ -103,8 +104,14 @@ function clearDeviceDraft(token: string) {
 
 /** Applica al form (non controllato) i valori di una bozza salvata sul dispositivo. */
 function applyPayloadToForm(form: HTMLFormElement, payload: AiReadinessDraftPayload) {
+  // (RB-1) Le caselle della scelta multipla seguono la bozza del dispositivo, anche quelle tolte.
+  for (const box of form.querySelectorAll<HTMLInputElement>('input[type=checkbox][name^="question__"]')) {
+    const saved = payload.answers?.[box.name.slice("question__".length)];
+    box.checked = Array.isArray(saved) ? saved.includes(box.value) : saved === box.value;
+  }
   for (const [questionId, value] of Object.entries(payload.answers ?? {})) {
     const name = `question__${questionId}`;
+    if (Array.isArray(value)) continue;
     const radio = form.querySelector<HTMLInputElement>(
       `input[type=radio][name="${CSS.escape(name)}"][value="${CSS.escape(value)}"]`
     );
@@ -112,10 +119,16 @@ function applyPayloadToForm(form: HTMLFormElement, payload: AiReadinessDraftPayl
       radio.checked = true;
       continue;
     }
+    if (form.querySelector(`input[type=checkbox][name="${CSS.escape(name)}"]`)) continue;
     const field = form.querySelector<HTMLInputElement | HTMLTextAreaElement>(
       `textarea[name="${CSS.escape(name)}"], input[name="${CSS.escape(name)}"]`
     );
     if (field) field.value = value;
+  }
+  // (RB-1) I testi di «Altro».
+  for (const [questionId, text] of Object.entries(payload.other ?? {})) {
+    const field = form.querySelector<HTMLInputElement>(`input[name="${CSS.escape(`question__${questionId}${CHOICE_OTHER_SUFFIX}`)}"]`);
+    if (field && typeof text === "string") field.value = text;
   }
   for (const field of USE_CASE_DRAFT_FIELDS) {
     const value = payload.useCase?.[field];
@@ -161,18 +174,114 @@ function formatTime(iso: string | null) {
 const CHOICE =
   "flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-border p-3 hover:bg-muted has-checked:border-primary has-checked:bg-primary/10";
 
+/** (RB-1) «Puoi sceglierne più di una» o «al massimo N» sotto una scelta multipla; niente per la singola. */
+function choiceHint(question: AiReadinessQuestion): string | null {
+  if (!isAddedChoice(question) || question.answerType !== "multi_choice") return null;
+  return question.maxChoices ? fillSurvey(F.maxHint, { N: question.maxChoices }) : F.multiHint;
+}
+
+/**
+ * (RB-1) Una domanda a scelta aggiunta: tondi per la singola, caselle per la multipla, ogni riga tutta da toccare (44 px);
+ * «Altro (specificare)» con il suo campo, che scrivendo sceglie «Altro». Oltre il massimo la casella appena toccata
+ * torna vuota, con una riga che lo dice. Il modulo resta non controllato, come le altre domande: la bozza del dispositivo
+ * lo riempie dopo il montaggio.
+ */
+function ChoiceField({
+  question,
+  defaultValue,
+  otherDefault,
+  hintId,
+  errorLine,
+}: {
+  question: AiReadinessQuestion;
+  defaultValue?: string | string[];
+  otherDefault?: string;
+  hintId: string;
+  errorLine: React.ReactNode;
+}) {
+  const name = `question__${question.id}`;
+  const multiple = question.answerType === "multi_choice";
+  const max = multiple ? question.maxChoices : undefined;
+  const type = multiple ? "checkbox" : "radio";
+  const chosen = new Set(Array.isArray(defaultValue) ? defaultValue : defaultValue ? [defaultValue] : []);
+  const otherRef = useRef<HTMLInputElement>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const hint = choiceHint(question);
+  const checkedCount = (box: HTMLElement) => box.querySelectorAll(`input[type=checkbox][name="${CSS.escape(name)}"]:checked`).length;
+  return (
+    <div
+      className="grid gap-2"
+      data-choice=""
+      onChange={(event) => {
+        const target = event.target as HTMLInputElement;
+        // Il campo di «Altro» decide da sé (qui sotto): solo le scelte.
+        if (target.type !== "checkbox" && target.type !== "radio") return;
+        if (!max || target.type !== "checkbox" || !target.checked) return setNotice(null);
+        if (checkedCount(event.currentTarget) > max) {
+          target.checked = false;
+          setNotice(fillSurvey(F.maxReached, { N: max }));
+        }
+      }}
+    >
+      {hint ? (
+        <p id={hintId} className="text-sm text-muted-foreground">
+          {hint}
+        </p>
+      ) : null}
+      {question.options?.map((option) => (
+        <label key={option.value} className={cn(CHOICE, "items-center")}>
+          <input type={type} name={name} value={option.value} defaultChecked={chosen.has(option.value)} className="size-4 shrink-0 accent-primary" />
+          <span className="min-w-0 break-words">{option.label}</span>
+        </label>
+      ))}
+      {question.allowOther ? (
+        <div className={cn(CHOICE, "cursor-default flex-col items-stretch gap-2")}>
+          <label className="flex min-h-6 cursor-pointer items-center gap-3">
+            <input ref={otherRef} type={type} name={name} value={CHOICE_OTHER} defaultChecked={chosen.has(CHOICE_OTHER)} className="size-4 shrink-0 accent-primary" />
+            <span>{F.other}</span>
+          </label>
+          <Input
+            name={`${name}${CHOICE_OTHER_SUFFIX}`}
+            defaultValue={otherDefault}
+            aria-label={F.otherField}
+            maxLength={CHOICE_OTHER_MAX}
+            autoComplete="off"
+            className={PUBLIC_FIELD}
+            onChange={(event) => {
+              const other = otherRef.current;
+              if (!other || other.checked || !event.currentTarget.value.trim()) return;
+              const box = event.currentTarget.closest("[data-choice]");
+              if (max && box instanceof HTMLElement && checkedCount(box) >= max) return setNotice(fillSurvey(F.maxReached, { N: max }));
+              other.checked = true;
+            }}
+          />
+        </div>
+      ) : null}
+      {/* Sempre in pagina, vuota finché serve: chi usa un lettore di schermo sente la riga quando compare. */}
+      <p role="status" className="text-sm text-muted-foreground empty:hidden">
+        {notice}
+      </p>
+      {errorLine}
+    </div>
+  );
+}
+
 function QuestionField({
   question,
   error,
   errorId,
   legendId,
+  hintId,
   defaultValue,
+  otherDefault,
 }: {
   question: AiReadinessQuestion;
   error?: string;
   errorId: string;
   legendId: string;
-  defaultValue?: string;
+  hintId: string;
+  defaultValue?: string | string[];
+  otherDefault?: string;
 }) {
   const name = `question__${question.id}`;
   const errorLine = error ? (
@@ -180,6 +289,10 @@ function QuestionField({
       {error}
     </p>
   ) : null;
+  if (isAddedChoice(question)) {
+    return <ChoiceField question={question} defaultValue={defaultValue} otherDefault={otherDefault} hintId={hintId} errorLine={errorLine} />;
+  }
+  const single = typeof defaultValue === "string" ? defaultValue : undefined;
   if (question.answerType === "scale" && question.levels?.length) {
     // Ogni livello spiegato: si sceglie sapendo esattamente cosa significa
     // ciascun voto, mai al buio. "Non so" vale 0,5 nello score.
@@ -191,7 +304,7 @@ function QuestionField({
               type="radio"
               name={name}
               value={level.value}
-              defaultChecked={defaultValue === String(level.value)}
+              defaultChecked={single === String(level.value)}
               className="mt-1 size-4 shrink-0 accent-primary"
             />
             <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-semibold">
@@ -206,7 +319,7 @@ function QuestionField({
               type="radio"
               name={name}
               value="0.5"
-              defaultChecked={defaultValue === "0.5"}
+              defaultChecked={single === "0.5"}
               className="mt-1 size-4 shrink-0 accent-primary"
             />
             <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-semibold">
@@ -232,7 +345,7 @@ function QuestionField({
                 type="radio"
                 name={name}
                 value={value}
-                defaultChecked={defaultValue === String(value)}
+                defaultChecked={single === String(value)}
                 className="accent-primary"
               />
               <span className="font-semibold">{value}</span>
@@ -260,7 +373,7 @@ function QuestionField({
               type="radio"
               name={name}
               value={option.value}
-              defaultChecked={defaultValue === option.value}
+              defaultChecked={single === option.value}
               className="size-4 shrink-0 accent-primary"
             />
             <span>{option.label}</span>
@@ -276,7 +389,7 @@ function QuestionField({
         name={name}
         aria-labelledby={legendId}
         placeholder={F.freeText}
-        defaultValue={defaultValue}
+        defaultValue={single}
         className="text-base md:text-base"
       />
       {errorLine}
@@ -286,12 +399,21 @@ function QuestionField({
 
 function collectDraftPayload(form: HTMLFormElement): AiReadinessDraftPayload {
   const formData = new FormData(form);
-  const answers: Record<string, string> = {};
+  const answers: Record<string, string | string[]> = {};
+  const other: Record<string, string> = {};
   for (const [key, rawValue] of formData.entries()) {
     if (!key.startsWith("question__") || typeof rawValue !== "string") continue;
     const value = rawValue.trim();
+    const questionId = key.slice("question__".length);
+    // (RB-1) Il testo di «Altro», a parte per domanda.
+    if (questionId.endsWith(CHOICE_OTHER_SUFFIX)) {
+      if (value) other[questionId.slice(0, -CHOICE_OTHER_SUFFIX.length)] = value;
+      continue;
+    }
     if (value.length === 0) continue;
-    answers[key.slice("question__".length)] = value;
+    // (RB-1) La scelta multipla: più valori con lo stesso nome diventano un elenco.
+    const previous = answers[questionId];
+    answers[questionId] = previous === undefined ? value : [...(Array.isArray(previous) ? previous : [previous]), value];
   }
   const useCase: Record<string, string> = {};
   for (const field of USE_CASE_DRAFT_FIELDS) {
@@ -306,6 +428,7 @@ function collectDraftPayload(form: HTMLFormElement): AiReadinessDraftPayload {
   };
   return {
     answers,
+    other,
     consents: {
       // La presa visione non è un campo del modulo: si registra all'invio (il pulsante), mai in una bozza.
       privacyAccepted: formData.get("privacyAccepted") === "on",
@@ -657,8 +780,11 @@ export function RespondentSurveyForm({
               const error = errorOf(fieldName);
               const legendId = `domanda-${question.id}`;
               const errorId = `domanda-${question.id}-errore`;
+              // (RB-1) «Puoi sceglierne più di una» / «al massimo N»: letto insieme alla domanda.
+              const hintId = `domanda-${question.id}-aiuto`;
+              const described = [choiceHint(question) ? hintId : null, error ? errorId : null].filter(Boolean).join(" ");
               return (
-                <fieldset key={question.id} className="min-w-0 space-y-3" aria-describedby={error ? errorId : undefined}>
+                <fieldset key={question.id} className="min-w-0 space-y-3" aria-describedby={described || undefined}>
                   <legend id={legendId} className="text-base leading-6 font-medium">
                     {question.label}
                     {question.required ? (
@@ -679,7 +805,9 @@ export function RespondentSurveyForm({
                     error={error}
                     errorId={errorId}
                     legendId={legendId}
+                    hintId={hintId}
                     defaultValue={initialDraft?.answers[question.id]}
+                    otherDefault={initialDraft?.other?.[question.id]}
                   />
                 </fieldset>
               );

@@ -27,6 +27,7 @@ import {
   getAssessmentByOpenLinkTokenHash,
   markRespondentStarted,
   saveAiReadinessDraftResponse,
+  snapshotRespondentStartArea,
   setAssessmentOpenLinkTokenHash,
   addAssessmentOpenLinkTokenHash,
   touchAssessmentOpenLinkCopy,
@@ -49,6 +50,7 @@ import { expectedRespondentsOf, trackLabel } from "@/lib/ai-readiness/dashboard-
 import { READINESS_TEXT } from "@/lib/ai-readiness/dashboard-text";
 import {
   AREAS_CONFIG_KEY,
+  areasActive,
   areasConfigOf,
   areasConfigValue,
   checkNewAreaNames,
@@ -56,8 +58,26 @@ import {
   newAreaId,
   parseAreaLines,
 } from "@/lib/ai-readiness/areas";
+import {
+  CHOICE_OTHER_SUFFIX,
+  addedChoiceQuestion,
+  choiceAnswerCounts,
+  currentAreaId,
+  isAddedChoice,
+  isChoiceType,
+  optionRowsFrom,
+  planChoice,
+  planQuestionAreas,
+  readChoiceAnswer,
+  sameAreaIds,
+  startAreaOf,
+  storedAreaIds,
+  storedChoiceOptions,
+  type ChoiceType,
+} from "@/lib/ai-readiness/choice";
+import { choiceAnswerMessage } from "@/lib/ai-readiness/form-validation";
 import { SURVEY_TEXT, type OpenStartMenu } from "@/lib/public/survey";
-import { resolveOpenStartArea } from "@/lib/db/queries/ai-readiness-areas";
+import { resolveOpenStartArea, writeQuestionOverrides } from "@/lib/db/queries/ai-readiness-areas";
 import { logSafeError } from "@/lib/log/safe-error";
 import { createUseCase } from "@/lib/db/queries/use-cases";
 import { generateAiReadinessIntelligence } from "@/lib/ai-readiness/intelligence";
@@ -68,6 +88,7 @@ import {
   type AiReadinessDraftPayload,
 } from "@/lib/ai-readiness/draft";
 import {
+  CHOICE_QUESTIONS_KEY,
   templateOverridesFromScoringConfig,
   type AiReadinessTemplateOverrides,
   filterTemplateForTrack,
@@ -228,6 +249,16 @@ function buildQuestionScopeFromForm(params: {
     };
   }
   return { ok: true, scope: { sectionIds } };
+}
+
+/**
+ * (RB-2, P5) L'area con cui una persona comincia, con le aree accese: alla prima risposta salvata (o all'invio), una volta
+ * sola. Da lì le domande per alcune aree seguono quell'area, anche se poi cambia; le risposte già date restano.
+ */
+async function snapshotStartArea(found: { respondent: { id: string; organizationUnit: string | null; questionScope: unknown }; assessment: { scoringConfig: unknown } }) {
+  const areas = areasConfigOf(found.assessment.scoringConfig);
+  if (!areasActive(areas) || startAreaOf(found.respondent.questionScope) !== undefined) return;
+  await snapshotRespondentStartArea(found.respondent.id, currentAreaId(found.respondent.organizationUnit, areas));
 }
 
 async function assertAssessmentManager(workspaceId: string) {
@@ -565,12 +596,33 @@ export async function customizeAssessmentQuestionAction(
   }
 
   const op = formString(formData, "op");
+  // (P6) Le domande come sono salvate adesso, copiate prima di ogni modifica: la scrittura che passa dal controllo unico
+  // scrive solo se sono ancora queste.
+  const stored = (bundle.assessment.scoringConfig ?? {}) as Record<string, unknown>;
+  const savedOverrides = JSON.parse(JSON.stringify({ templateOverrides: stored.templateOverrides ?? null, choiceQuestions: stored[CHOICE_QUESTIONS_KEY] ?? null })) as {
+    templateOverrides: unknown;
+    choiceQuestions: unknown;
+  };
   const overrides = templateOverridesFromScoringConfig(
     bundle.assessment.scoringConfig
   );
   const removed = new Set(overrides.removed ?? []);
   const edited = { ...(overrides.edited ?? {}) };
-  let added = [...(overrides.added ?? [])];
+  // (RB-1) Le domande aggiunte, scale, libere e a scelta insieme: si dividono di nuovo quando si salvano.
+  let added = [...(overrides.added ?? []), ...(overrides.choices ?? [])].map((question) => ({ ...question }));
+  // (RB-2) Le aree di una domanda aggiunta: il campo c'è solo con le aree accese; senza, restano quelle salvate.
+  const areas = areasConfigOf(bundle.assessment.scoringConfig);
+  const areaIdsInput = formData.has("areasShown") ? selectedStrings(formData, "areaIds") : null;
+  let limitsChanged = false;
+  // (RB-1, P1) Le risposte inviate: con risposte il tipo resta, e un'opzione scelta non si toglie.
+  const submittedResponses = (await listResponsesByAssessment(assessmentId)).filter((r) => r.status === "submitted");
+  const threshold = bundle.assessment.aggregationThreshold;
+  const choiceInput = (type: ChoiceType) => ({
+    type,
+    rows: optionRowsFrom(formData.getAll("optionId"), formData.getAll("optionLabel")),
+    allowOther: formData.get("allowOther") === "on",
+    maxChoices: formString(formData, "maxChoices"),
+  });
 
   if (op === "remove") {
     const questionId = formString(formData, "questionId");
@@ -604,17 +656,42 @@ export async function customizeAssessmentQuestionAction(
     }
     const custom = added.find((q) => q.id === questionId);
     if (custom) {
+      // (RB-1, P1) Una domanda a scelta: le opzioni (con il loro id: rinominare tiene le risposte), il tipo, «Altro» e il
+      // massimo; con risposte il tipo resta e un'opzione scelta non si toglie.
+      if (isChoiceType(custom.answerType)) {
+        const asked = formString(formData, "answerType");
+        const view = addedChoiceQuestion(custom);
+        const plan = planChoice({
+          existing: { type: custom.answerType, options: storedChoiceOptions(custom.options), allowOther: custom.allowOther === true },
+          input: choiceInput(isChoiceType(asked) ? asked : custom.answerType),
+          answers: view ? choiceAnswerCounts({ id: custom.id, ...view }, submittedResponses) : { total: 0, byOption: new Map(), other: 0 },
+          threshold,
+        });
+        if (!plan.ok) return errorState(plan.error, { [plan.field]: plan.error });
+        custom.answerType = plan.type;
+        custom.options = plan.options;
+        if (plan.allowOther) custom.allowOther = true;
+        else delete custom.allowOther;
+        if (plan.maxChoices) custom.maxChoices = plan.maxChoices;
+        else delete custom.maxChoices;
+      }
       custom.label = label;
       custom.description = description || undefined;
       custom.required = required;
-      custom.levels = levels;
+      if (!isChoiceType(custom.answerType)) custom.levels = levels;
+      // (RB-2) Le aree della domanda, dall'elenco; spente, restano quelle salvate.
+      const nextAreas = planQuestionAreas(storedAreaIds(custom.areaIds), areaIdsInput, areas);
+      limitsChanged = !sameAreaIds(storedAreaIds(custom.areaIds), nextAreas);
+      if (nextAreas.length) custom.areaIds = nextAreas;
+      else delete custom.areaIds;
     } else {
       edited[questionId] = { label, description, required, levels };
     }
   } else if (op === "add") {
     const sectionId = formString(formData, "sectionId");
     const label = formString(formData, "label");
-    const answerType = formString(formData, "answerType") === "text" ? "text" : "scale";
+    const asked = formString(formData, "answerType");
+    const answerType = asked === "text" ? "text" : "scale";
     if (!sectionId || label.length < 5) {
       return errorState("La domanda è troppo corta: almeno 5 caratteri.", {
         label: "Almeno 5 caratteri.",
@@ -623,22 +700,44 @@ export async function customizeAssessmentQuestionAction(
     if (!bundle.templateDefinition.sections.some((s) => s.id === sectionId)) {
       return errorState("Sezione non valida.");
     }
-    const addLevels = parseLevels(formData);
-    if (addLevels === null) {
-      return errorState(
-        "Scrivi tutti e cinque i livelli, oppure lasciali tutti vuoti.",
-        { level1: "Tutti i livelli o nessuno." }
-      );
+    // (RB-2) Le aree a cui vale, per ogni tipo.
+    const areaIds = planQuestionAreas([], areaIdsInput, areas);
+    const limited = areaIds.length ? { areaIds } : {};
+    if (isChoiceType(asked)) {
+      // (RB-1) Scelta singola o multipla: fuori dal punteggio; «obbligatoria» come la segna chi gestisce (P2).
+      const plan = planChoice({ existing: null, input: choiceInput(asked), answers: { total: 0, byOption: new Map(), other: 0 }, threshold });
+      if (!plan.ok) return errorState(plan.error, { [plan.field]: plan.error });
+      added.push({
+        id: `custom-${randomUUID().slice(0, 8)}`,
+        sectionId,
+        label,
+        description: formString(formData, "description") || undefined,
+        answerType: plan.type,
+        required: formData.get("required") === "on",
+        options: plan.options,
+        ...(plan.allowOther ? { allowOther: true } : {}),
+        ...(plan.maxChoices ? { maxChoices: plan.maxChoices } : {}),
+        ...limited,
+      });
+    } else {
+      const addLevels = parseLevels(formData);
+      if (addLevels === null) {
+        return errorState(
+          "Scrivi tutti e cinque i livelli, oppure lasciali tutti vuoti.",
+          { level1: "Tutti i livelli o nessuno." }
+        );
+      }
+      added.push({
+        id: `custom-${randomUUID().slice(0, 8)}`,
+        sectionId,
+        label,
+        description: formString(formData, "description") || undefined,
+        answerType,
+        required: answerType === "scale",
+        ...(addLevels ? { levels: addLevels } : {}),
+        ...limited,
+      });
     }
-    added.push({
-      id: `custom-${randomUUID().slice(0, 8)}`,
-      sectionId,
-      label,
-      description: formString(formData, "description") || undefined,
-      answerType,
-      required: answerType === "scale",
-      ...(addLevels ? { levels: addLevels } : {}),
-    });
   } else {
     return errorState("Operazione non valida.");
   }
@@ -646,12 +745,23 @@ export async function customizeAssessmentQuestionAction(
   const nextOverrides: AiReadinessTemplateOverrides = {
     removed: [...removed],
     edited,
-    added,
+    added: added.filter((question) => !isChoiceType(question.answerType)),
+    // (RB-1) Le domande a scelta si salvano a parte (`choiceQuestions`): il codice di prima non le legge come scale.
+    choices: added.filter((question) => isChoiceType(question.answerType)),
   };
-  await setAssessmentTemplateOverrides(assessmentId, nextOverrides);
+  if (limitsChanged) {
+    // (RB-2, P6) Cambiare le aree di una domanda cambia chi entra nei conteggi delle domande a scelta: passa dal controllo
+    // unico dei raggruppamenti e dalla sua scrittura, con le domande ancora come sono state lette.
+    const written = await writeQuestionOverrides({ assessmentId, before: savedOverrides, after: nextOverrides });
+    if (!written.ok) {
+      const message = written.reason === "reveals" ? READINESS_TEXT.questions.choices.areas.reveals(written.people) : READINESS_TEXT.questions.choices.areas.changed;
+      return errorState(message, { areaIds: message });
+    }
+  } else {
+    await setAssessmentTemplateOverrides(assessmentId, nextOverrides);
+  }
 
-  const responses = await listResponsesByAssessment(assessmentId);
-  const submitted = responses.filter((r) => r.status === "submitted").length;
+  const submitted = submittedResponses.length;
   if (submitted > 0) await recomputeAiReadinessScores(assessmentId);
 
   await createAiReadinessAuditEvent({
@@ -946,8 +1056,25 @@ function collectAnswersFromForm(formData: FormData, bundle: Awaited<ReturnType<t
   if (!bundle) return { answers: [] as AiReadinessAnswer[], fieldErrors: {} as Record<string, string> };
   const fieldErrors: Record<string, string> = {};
   const now = new Date().toISOString();
-  const answers = bundle.templateDefinition.questions.map((question) => {
+  const answers = bundle.templateDefinition.questions.map((question): AiReadinessAnswer => {
     const fieldName = `question__${question.id}`;
+    // (RB-1) Una domanda a scelta aggiunta: le scelte della domanda (più d'una nella multipla, al più il massimo) e il
+    // testo di «Altro», obbligatorio quando «Altro» è scelto.
+    if (isAddedChoice(question)) {
+      const read = readChoiceAnswer(question, formData.getAll(fieldName), formData.get(`${fieldName}${CHOICE_OTHER_SUFFIX}`), true);
+      if (!read.ok) fieldErrors[fieldName] = choiceAnswerMessage(question, read.error);
+      else if (!read.answer && question.required) fieldErrors[fieldName] = choiceAnswerMessage(question, "missing");
+      const answer = read.ok ? read.answer : null;
+      return {
+        questionId: question.id,
+        value: answer?.value ?? null,
+        ...(answer?.other ? { other: answer.other } : {}),
+        answerType: question.answerType,
+        sectionId: question.sectionId,
+        pillarId: question.pillarId,
+        answeredAt: now,
+      } satisfies AiReadinessAnswer;
+    }
     let raw: string | number | string[] | null = formString(formData, fieldName);
     if (question.answerType === "scale") {
       raw = numberOrNull(String(raw ?? ""));
@@ -1084,6 +1211,8 @@ export async function saveAiReadinessSurveyDraftAction(
 
   const normalized = normalizeDraftPayload(found.templateDefinition, payload);
   const savedAt = new Date().toISOString();
+  // (RB-2, P5) Alla prima risposta salvata, con le aree accese, l'area con cui comincia: le sue domande restano quelle.
+  await snapshotStartArea(found);
   await saveAiReadinessDraftResponse({
     respondent,
     answers: normalized.answers,
@@ -1165,6 +1294,8 @@ export async function submitAiReadinessResponseAction(
     return errorState("Completa le risposte obbligatorie.", collected.fieldErrors);
   }
 
+  // (RB-2, P5) Chi invia senza aver mai salvato una bozza comincia adesso: la sua area, se le aree sono accese.
+  await snapshotStartArea(found);
   const derivedScores = scoreResponse({
     template: found.templateDefinition,
     answers: collected.answers,
@@ -1173,6 +1304,9 @@ export async function submitAiReadinessResponseAction(
   for (const answer of collected.answers) {
     if (answer.answerType === "text" && typeof answer.value === "string") {
       freeTextAnswers[answer.questionId] = answer.value;
+    } else if (typeof answer.other === "string" && answer.other) {
+      // (RB-1, P3) Il testo di «Altro» è una risposta libera: sta con le risposte libere, con le stesse regole.
+      freeTextAnswers[answer.questionId] = answer.other;
     }
   }
   const headerStore = await headers();

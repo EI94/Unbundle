@@ -10,6 +10,8 @@ import { mountClient } from "../../lib/learning/client-render-test-kit.ts";
 import { serverPayload, trackAppComponents, trackedServerComponents } from "../../lib/learning/server-payload-test-kit.ts";
 import { findHubForbiddenIn } from "../../lib/use-cases/copy-guard.ts";
 import { AI_READINESS_SYSTEM_TEMPLATE } from "../../lib/ai-readiness/default-template.ts";
+import { applyTemplateOverrides, type AiReadinessCustomQuestion } from "../../lib/ai-readiness/template-scope.ts";
+import type { AiReadinessChoiceResult } from "../../lib/ai-readiness/types.ts";
 
 // (Rilascio 10, ondata 7b, docs/ui-10/PROPOSTA-10.md §3.9; audit «Fuori» §5.1-5.4, §8.4) La dashboard AI Readiness e la
 // pagina «Domande» rese in HTML, con i dati finti al posto del database: un solo pulsante pieno che segue lo stato,
@@ -59,6 +61,9 @@ await installAppModules({
     "generateAiReadinessInsightsAction",
     "updateAiReadinessInsightStatusAction",
     "promoteAiReadinessUseCaseToPortfolioAction",
+    // (RB-1) Il questionario di chi risponde, reso qui sotto.
+    "saveAiReadinessSurveyDraftAction",
+    "submitAiReadinessResponseAction",
   ]
     .map((name) => `export async function ${name}() { return { ok: true }; }`)
     .join("\n"),
@@ -117,6 +122,10 @@ interface Scenario {
   areas?: { enabled: boolean; allowOther?: boolean; list: string[]; transversal?: string[] };
   /** (Aree predefinite) Quante altre rilevazioni del workspace hanno un elenco da copiare. */
   sources?: number;
+  /** (RB-1) Le domande aggiunte della rilevazione (anche a scelta). */
+  added?: AiReadinessCustomQuestion[];
+  /** (RB-1) I risultati delle domande a scelta, come li prepara il calcolo. */
+  choices?: AiReadinessChoiceResult[];
 }
 
 function setUp(s: Scenario = {}) {
@@ -157,7 +166,7 @@ function setUp(s: Scenario = {}) {
     access: { session: { user: { id: "u1", email: "responsabile@cliente.test" } }, access: { role: s.role ?? "transformation_lead", workspace: { name: "Cliente Demo" } } },
     ensureAiReadinessSystemTemplate: async () => ({}),
     listAssessmentsByWorkspace: async () => [{ assessment }, { assessment: { ...assessment, id: OTHER, name: "Prima rilevazione", status: "closed" } }],
-    getAssessmentBundleById: async () => ({ assessment, template: {}, templateDefinition: template }),
+    getAssessmentBundleById: async () => ({ assessment, template: {}, templateDefinition: s.added ? applyTemplateOverrides(template, { added: s.added }) : template }),
     getAiReadinessDashboard: async () => ({
       responseCount: responses,
       invitedCount: people.length,
@@ -176,6 +185,7 @@ function setUp(s: Scenario = {}) {
           ? [{ unit: "Vendite", respondentCount: 6, aggregationThresholdMet: true, overallScore: 3.4, bottleneckPillar: "context", pillarScores: {} }, { unit: "Amministrazione", respondentCount: 2, aggregationThresholdMet: false, overallScore: null, bottleneckPillar: null, pillarScores: {} }]
           : [],
       areaSummary: s.areas?.enabled ? { transversal: 1, unmatched: 2 } : null,
+      ...(s.choices ? { choices: s.choices } : {}),
     }),
     listAreaPeople: async () => people.map((p, i) => ({ unit: p.organizationUnit, submitted: i < responses, invited: Boolean(p.email) })),
     readMoveState: async () => ({
@@ -600,4 +610,102 @@ test("«Domande»: closed rows, «Per tutti (N) | Referenti (N)», «Scarica»; 
   assert.equal(referenti.match(/data-testid="question-row"/g)?.length, internal);
   fake.access = { session: { user: { id: "u2" } }, access: { role: "analyst", workspace: { name: "Cliente Demo" } } };
   await assert.rejects(questionsPage.default({ params: Promise.resolve({ workspaceId: WS, assessmentId: AS }), searchParams: Promise.resolve({}) }), /NEXT_HTTP_ERROR_FALLBACK;404|NEXT_NOT_FOUND/);
+});
+
+// ── (RB-1, RB-2, docs/ai-readiness/AREE-PREDEFINITE.md §8 Parte B) ───────────────────────────────────────────────────
+
+const CHOICES: AiReadinessChoiceResult[] = [
+  {
+    id: "custom-crm00001",
+    label: "Quale strumento usi per i clienti?",
+    multiple: false,
+    limited: true,
+    areas: ["Vendite"],
+    answered: 6,
+    visible: true,
+    options: [
+      { id: "optcrm000001", label: "Foglio di calcolo", count: 4, percent: 67 },
+      { id: "optcrm000002", label: "Gestionale", count: 1, percent: 17 },
+    ],
+    other: { count: 1, percent: 17 },
+  },
+  { id: "custom-tools001", label: "Quali strumenti AI hai provato?", multiple: true, limited: false, areas: [], answered: 3, visible: false, options: null, other: null },
+];
+
+test("(RB-1, P3) Risultati: «Domande a scelta» folded, counts and % from the threshold, «sotto soglia» below, «Altro» only as a count", async () => {
+  const html = await render({ responses: 9, people: 9, choices: CHOICES });
+  checkScreen(html, "domande a scelta");
+  assert.deepEqual(folds(html), [{ id: "per-area", open: false }, { id: "per-team", open: false }, { id: "domande-a-scelta", open: false }]);
+  assert.ok(visibleText(html).includes("Domande a scelta 2 domande"));
+  assert.equal(html.match(/data-testid="readiness-choice"/g)?.length, 2);
+  assert.ok(html.includes(">Scelta singola · solo per Vendite · 6 risposte<"), "il tipo, le aree, quante persone");
+  assert.ok(html.includes(">Foglio di calcolo</span><span class=\"shrink-0 tabular-nums text-muted-foreground\">4 · 67 %<"));
+  assert.ok(html.includes(">Altro</span><span class=\"shrink-0 tabular-nums text-muted-foreground\">1 · 17 %<"));
+  assert.ok(html.includes(">Scelta multipla, più risposte per persona · 3 risposte · sotto soglia: servono 5 risposte<"), "sotto la soglia nessun conteggio");
+  // Senza domande a scelta, la pagina di prima.
+  assert.ok(!(await render({ responses: 9, people: 9 })).includes("Domande a scelta"));
+});
+
+test("(RB-1, RB-2) «Domande»: an added choice question says its type, that it is outside the score and its areas", async () => {
+  const added: AiReadinessCustomQuestion[] = [
+    { id: "custom-tools001", sectionId: "adoption-usage", label: "Quali strumenti AI hai provato?", answerType: "multi_choice", options: [{ id: "opttool00001", label: "Assistente di scrittura" }, { id: "opttool00002", label: "Traduttore" }], allowOther: true, maxChoices: 2, areaIds: ["area00000"] },
+  ];
+  setUp({ added, areas: { enabled: true, list: ["Vendite", "Finanza"] } });
+  const html = renderToStaticMarkup(await questionsPage.default({ params: Promise.resolve({ workspaceId: WS, assessmentId: AS }), searchParams: Promise.resolve({}) }));
+  assert.ok(html.includes(">Scelta multipla · aggiunta · non entra nel punteggio · solo per Vendite<"), "la riga della domanda");
+  assert.ok(html.includes("<li>Altro (specificare)</li>") && html.includes("al massimo 2 scelte"));
+  // Spente: il limite resta e lo si dice.
+  setUp({ added, areas: { enabled: false, list: ["Vendite", "Finanza"] } });
+  const off = renderToStaticMarkup(await questionsPage.default({ params: Promise.resolve({ workspaceId: WS, assessmentId: AS }), searchParams: Promise.resolve({}) }));
+  assert.ok(off.includes("Le aree predefinite sono spente: la vedono tutti. Il limite (Vendite) resta salvato e torna a valere se le riaccendi."));
+  assert.ok(!off.includes("solo per Vendite"));
+});
+
+test("(P6) «Cambia area»: when the choice counts of a question would reveal, the reason says so", async () => {
+  const { ChangeAreaField } = (await import(app("src/components/ai-readiness/change-area-dialog.tsx"))) as { ChangeAreaField: unknown };
+  const react = (await import("react")) as unknown as { createElement: (type: unknown, props: unknown) => unknown };
+  const areas = [{ id: "area00000", name: "Vendite" }, { id: "area00001", name: "Amministrazione" }];
+  const field = (why?: "choice" | "both") => visibleText(renderToStaticMarkup(react.createElement(ChangeAreaField, { fieldId: "campo", areas, blocked: ["trasversale"], why, value: "area:area00000", error: null, onChange: () => undefined })));
+  assert.ok(field("choice").includes("i conteggi di una domanda a scelta cambierebbero solo per questa persona e si capirebbe che cosa ha scelto"));
+  assert.ok(field("both").includes("il punteggio di un'area o i conteggi di una domanda a scelta"));
+  assert.ok(field().includes("il punteggio di un'area cambierebbe solo per questa persona"));
+});
+
+test("(RB-1) the respondent form: radios for a single choice, checkboxes for a multiple one with its maximum, «Altro» with a labelled field", async () => {
+  const added: AiReadinessCustomQuestion[] = [
+    { id: "custom-crm00001", sectionId: "adoption-usage", label: "Quale strumento usi per i clienti?", answerType: "single_choice", options: [{ id: "optcrm000001", label: "Foglio di calcolo" }, { id: "optcrm000002", label: "Gestionale" }], allowOther: true },
+    { id: "custom-tools001", sectionId: "adoption-usage", label: "Quali strumenti AI hai provato?", answerType: "multi_choice", required: true, options: [{ id: "opttool00001", label: "Assistente di scrittura" }, { id: "opttool00002", label: "Traduttore" }, { id: "opttool00003", label: "Riassunti" }], maxChoices: 2 },
+  ];
+  const definition = applyTemplateOverrides(template, { added });
+  const only = { ...definition, sections: definition.sections.filter((s) => s.id === "adoption-usage"), questions: definition.questions.filter((q) => q.id.startsWith("custom-")) };
+  const { RespondentSurveyForm } = (await import(app("src/components/ai-readiness/respondent-survey-form.tsx"))) as { RespondentSurveyForm: unknown };
+  const react = (await import("react")) as unknown as { createElement: (type: unknown, props: unknown) => unknown };
+  const html = renderToStaticMarkup(
+    react.createElement(RespondentSurveyForm, {
+      token: "token-di-prova",
+      template: only,
+      brandConfig: null,
+      privacyConfig: null,
+      noticeHref: "/privacy/ai-readiness/token-di-prova",
+      initialDraft: { answers: { "custom-tools001": ["opttool00002"], "custom-crm00001": "__altro__" }, other: { "custom-crm00001": "Un programma nostro" }, consents: { privacyAccepted: false, benchmarkConsent: false, marketingConsent: false }, useCase: {} },
+    }),
+  );
+  // Ogni campo, letto attributo per attributo (React li scrive nel suo ordine).
+  const input = (name: string, value?: string) =>
+    [...html.matchAll(/<input\b[^>]*>/g)].map((m) => m[0]).find((tag) => tag.includes(`name="${name}"`) && (value === undefined || tag.includes(`value="${value}"`))) ?? "";
+  assert.match(input("question__custom-crm00001", "optcrm000001"), /type="radio"/);
+  assert.doesNotMatch(input("question__custom-crm00001", "optcrm000001"), /checked/);
+  assert.match(input("question__custom-crm00001", "__altro__"), /type="radio"[^>]*checked=""/, "la bozza: «Altro» scelto");
+  const other = input("question__custom-crm00001__altro");
+  assert.match(other, /aria-label="La tua risposta in «Altro»"/);
+  assert.match(other, /value="Un programma nostro"/);
+  assert.match(other, /maxLength="500"/);
+  assert.match(input("question__custom-tools001", "opttool00002"), /type="checkbox"[^>]*checked=""/);
+  assert.match(input("question__custom-tools001", "opttool00001"), /type="checkbox"/);
+  assert.doesNotMatch(input("question__custom-tools001", "opttool00001"), /checked/);
+  assert.match(html, /<p id="domanda-custom-tools001-aiuto" class="text-sm text-muted-foreground">Puoi sceglierne al massimo 2\.<\/p>/);
+  assert.match(html, /<fieldset class="min-w-0 space-y-3" aria-describedby="domanda-custom-tools001-aiuto">/, "il massimo si legge con la domanda");
+  assert.match(html, /<fieldset class="min-w-0 space-y-3">/, "la singola, senza aiuto");
+  assert.ok(visibleText(html).includes("Altro (specificare)"));
+  assert.ok(!html.includes("custom-crm00001-aiuto"));
 });

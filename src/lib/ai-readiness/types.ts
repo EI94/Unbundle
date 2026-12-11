@@ -30,6 +30,17 @@ export type AiReadinessQuestion = {
   levels?: Array<{ value: number; label: string }>;
   /** Mostra l'opzione "Non so / non applicabile" (vale 0,5 nello score). */
   allowUnsure?: boolean;
+  /**
+   * (RB-1) Una domanda a scelta aggiunta da chi gestisce la rilevazione: fuori da ogni punteggio (pilastri, sezioni,
+   * indice). Le opzioni hanno come valore il loro id fisso.
+   */
+  unscored?: boolean;
+  /** (RB-1) «Altro (specificare)», con il suo campo. */
+  allowOther?: boolean;
+  /** (RB-1) Solo per la scelta multipla: al massimo N scelte. */
+  maxChoices?: number;
+  /** (RB-2) Le aree dell'elenco (id) che vedono una domanda aggiunta; assente: tutti. */
+  areaIds?: string[];
 };
 
 export type AiReadinessSection = {
@@ -72,6 +83,8 @@ export type AiReadinessAnswer = {
   sectionId: string;
   pillarId: AiReadinessPillarId;
   answeredAt: string;
+  /** (RB-1) Il testo di «Altro (specificare)», solo quando «Altro» è scelto. */
+  other?: string;
 };
 
 export type AiReadinessDerivedScores = {
@@ -117,6 +130,29 @@ export type AiReadinessDashboard = {
    * abbinare». Solo conteggi. Assente o null con le aree spente.
    */
   areaSummary?: { transversal: number; unmatched: number } | null;
+  /** (RB-1) Le domande a scelta aggiunte: i conteggi per opzione solo dalla soglia. Assente: nessuna. */
+  choices?: AiReadinessChoiceResult[] | null;
+};
+
+/**
+ * (RB-1, P3) I risultati di una domanda a scelta aggiunta. Sotto la soglia solo quante persone hanno risposto: mai i
+ * conteggi per opzione (`options` e `other` null). I testi di «Altro» non ci sono mai: seguono la regola delle risposte
+ * libere (solo nel foglio delle risposte singole, quando la privacy lo permette).
+ */
+export type AiReadinessChoiceResult = {
+  id: string;
+  label: string;
+  multiple: boolean;
+  /** (RB-2) Limitata ad alcune aree, con le aree accese (anche se nessuna di quelle aree è più nell'elenco). */
+  limited: boolean;
+  /** (RB-2) I nomi delle aree dell'elenco che la vedono; vuoto e non limitata: tutti. */
+  areas: string[];
+  /** Le persone che hanno risposto alla domanda (questionari inviati, nelle sue aree). */
+  answered: number;
+  /** La soglia raggiunta: i conteggi si vedono. */
+  visible: boolean;
+  options: Array<{ id: string; label: string; count: number; percent: number }> | null;
+  other: { count: number; percent: number } | null;
 };
 
 export type AiReadinessInsightType =

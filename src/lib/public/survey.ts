@@ -87,6 +87,17 @@ export const SURVEY_TEXT = Object.freeze({
     scaleMax: "completamente",
     freeText: "Risposta libera, facoltativa",
     required: "obbligatoria",
+    /** (RB-1) Le domande a scelta aggiunte da chi gestisce la rilevazione. */
+    other: "Altro (specificare)",
+    otherField: "La tua risposta in «Altro»",
+    multiHint: "Puoi sceglierne più di una.",
+    maxHint: "Puoi sceglierne al massimo {N}.",
+    maxReached: "Hai già scelto {N} risposte: togline una per sceglierne un'altra.",
+    choose: "Seleziona una risposta.",
+    chooseMany: "Seleziona almeno una risposta.",
+    tooMany: "Al massimo {N} scelte: togline qualcuna.",
+    otherMissing: "Scrivi la tua risposta in «Altro», oppure togli la scelta.",
+    invalid: "Questa scelta non c'è più: scegli di nuovo.",
     /** I consensi facoltativi, solo quando la rilevazione li chiede. */
     benchmark: "Acconsento all'uso anonimo e aggregato delle mie risposte per confronti futuri con altre aziende.",
     marketing: "Acconsento a ricevere comunicazioni facoltative sul percorso AI.",

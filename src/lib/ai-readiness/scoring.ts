@@ -7,6 +7,7 @@ import type {
   AiReadinessTemplateDefinition,
 } from "./types";
 import { areasActive, placeArea, type ReadinessAreasConfig } from "./areas.ts";
+import { isScoredQuestion } from "./choice.ts";
 
 export const MATURITY_LEVELS: AiReadinessMaturityLevel[] = [
   {
@@ -100,9 +101,8 @@ export function scoreResponse(params: {
   const answerByQuestionId = new Map(
     params.answers.map((answer) => [answer.questionId, answer])
   );
-  const scoredQuestions = params.template.questions.filter(
-    (question) => question.answerType !== "text"
-  );
+  // (RB-1, P2) Le domande a scelta aggiunte non entrano in nessun punteggio, né nell'affidabilità.
+  const scoredQuestions = params.template.questions.filter(isScoredQuestion);
 
   const scoredValues = scoredQuestions.map((question) => {
     const answer = answerByQuestionId.get(question.id);

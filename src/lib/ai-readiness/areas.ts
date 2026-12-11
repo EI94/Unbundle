@@ -183,12 +183,20 @@ export const AREA_ERRORS = Object.freeze({
   person: "Persona non trovata.",
   /** (Decisione del titolare: si blocca quando rivela) «Cambia area» per chi ha già risposto. */
   reveals: "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Si può spostare chi non ha ancora risposto.",
+  /** (RB-2, P6) Lo stesso quando a cambiare sarebbero i conteggi di una domanda a scelta limitata ad alcune aree. */
+  revealsChoice: "Ora non si può: i conteggi di una domanda a scelta cambierebbero solo per questa persona e si capirebbe che cosa ha scelto. Si può spostare chi non ha ancora risposto.",
+  /** (P6) Il motivo nel menu di «Cambia area», quando alcune scelte sono spente per un'area e altre per una domanda. */
+  revealsBoth: "Ora non si può: il punteggio di un'area o i conteggi di una domanda a scelta cambierebbero solo per questa persona, e si capirebbe la sua risposta. Si può spostare chi non ha ancora risposto.",
   /**
    * Lo stesso per i cambi dell'elenco (accendere o spegnere, rinominare, abbinare, eliminare verso un'altra area): quante
-   * persone, e che cosa si può fare invece.
+   * persone, e che cosa si può fare invece. (P6) `choice`: a cambiare sarebbero i conteggi di una domanda a scelta.
    */
-  revealsChange: (op: string, people: number, enabled = true) =>
-    `Ora non si può: il punteggio di un'area cambierebbe solo per ${people === 1 ? "questa persona" : `queste ${people.toLocaleString("it-IT")} persone`} e si capirebbe ${people === 1 ? "il suo" : "il loro"}. ${
+  revealsChange: (op: string, people: number, enabled = true, choice = false) =>
+    `Ora non si può: ${
+      choice
+        ? `i conteggi di una domanda a scelta cambierebbero solo per ${people === 1 ? "questa persona" : `queste ${people.toLocaleString("it-IT")} persone`} e si capirebbe che cosa ${people === 1 ? "ha" : "hanno"} scelto`
+        : `il punteggio di un'area cambierebbe solo per ${people === 1 ? "questa persona" : `queste ${people.toLocaleString("it-IT")} persone`} e si capirebbe ${people === 1 ? "il suo" : "il loro"}`
+    }. ${
       op === "match" || op === "new_from_unmatched"
         ? "Si può farne una nuova area o segnarla «Trasversale»."
         : op === "delete_move"
@@ -497,6 +505,25 @@ export interface MovePerson {
   id: string;
   unit: string | null;
   answered: boolean;
+  /** (P6) Le domande a scelta aggiunte a cui ha risposto, nelle risposte inviate (id). */
+  choices?: readonly string[];
+}
+
+/** (RB-2, P6) Una domanda a scelta aggiunta, per il controllo: le aree (id) a cui è limitata; vuoto: tutti. */
+export interface ChoiceScope {
+  id: string;
+  areaIds: readonly string[];
+}
+
+/**
+ * (RB-2, P6) Chi entra nei conteggi di una domanda a scelta: con le aree accese e la domanda limitata, chi sta adesso in
+ * una delle sue aree («Trasversale» e «Da abbinare» mai); con le aree spente, o senza limiti, tutti. Un'area eliminata
+ * non comprende più nessuno.
+ */
+export function inChoiceScope(unit: string | null | undefined, cfg: ReadinessAreasConfig | null | undefined, areaIds: readonly string[]): boolean {
+  if (!areasActive(cfg) || areaIds.length === 0) return true;
+  const placed = placeArea(unit, cfg);
+  return placed?.kind === "area" && areaIds.includes(placed.id);
 }
 
 /** Lo spostamento di una persona verso `toUnit` (null: nessuna area), con le risposte e la soglia di adesso. */
@@ -506,13 +533,16 @@ export function respondentMoveCheck(i: {
   toUnit: string | null;
   config: ReadinessAreasConfig;
   threshold: number;
-}): { ok: true } | { ok: false; reason: "missing" | "reveals" } {
+  /** (P6) Le domande a scelta aggiunte: i loro conteggi sono gruppi che si vedono anche loro. */
+  questions?: readonly ChoiceScope[];
+}): { ok: true } | { ok: false; reason: "missing" | "reveals"; question?: string } {
   const person = i.people.find((p) => p.id === i.respondentId);
   if (!person) return { ok: false, reason: "missing" };
   // Il controllo unico; per una persona sola è la regola di `moveRevealsScore` (la sua partenza o il suo arrivo che si
   // vedono prima e dopo), che il menu usa per fare prima.
-  const check = regroupingReveals({ people: i.people, unitAfter: (p) => (p.id === person.id ? i.toUnit : p.unit), before: i.config, after: i.config, threshold: i.threshold });
-  return check.ok ? { ok: true } : { ok: false, reason: "reveals" };
+  const questions = i.questions ?? [];
+  const check = regroupingReveals({ people: i.people, unitAfter: (p) => (p.id === person.id ? i.toUnit : p.unit), before: i.config, after: i.config, threshold: i.threshold, questions: { before: questions, after: questions } });
+  return check.ok ? { ok: true } : { ok: false, reason: "reveals", ...(check.question ? { question: check.question } : {}) };
 }
 
 /**
@@ -524,6 +554,12 @@ export function respondentMoveCheck(i: {
  * gruppo che si vede prima e uno che si vede dopo, qualunque (chi guarda può confrontare «Sales» prima con «Vendite»
  * dopo), differiscono per almeno una e al massimo k − 1 persone: la differenza è il loro punteggio. Insiemi uguali vanno;
  * con k ≤ 1 niente si rifiuta. Restituisce la differenza più piccola che rivela (quante persone).
+ *
+ * (RB-2, P6) Anche i conteggi di ogni domanda a scelta aggiunta sono un gruppo che si vede: chi ha risposto a quella
+ * domanda e sta nelle sue aree (`inChoiceScope`), quando sono almeno k. Si confronta con lo stesso gruppo della stessa
+ * domanda dall'altra parte (le aree della domanda prima e dopo, `questions`): la differenza sarebbero le scelte di chi
+ * entra o esce. Mai con un'area o con un'altra domanda: misurano altro. A parità vince l'area; `question` dice la
+ * domanda quando la differenza più piccola è la sua.
  */
 export function regroupingReveals(i: {
   people: readonly MovePerson[];
@@ -531,7 +567,8 @@ export function regroupingReveals(i: {
   before: ReadinessAreasConfig;
   after: ReadinessAreasConfig;
   threshold: number;
-}): { ok: true } | { ok: false; people: number } {
+  questions?: { before: readonly ChoiceScope[]; after: readonly ChoiceScope[] };
+}): { ok: true } | { ok: false; people: number; question?: string } {
   const k = i.threshold;
   if (k <= 1) return { ok: true };
   const sizeBefore = new Map<string, number>();
@@ -575,23 +612,88 @@ export function regroupingReveals(i: {
   };
   inside(sizeAfter, sizeBefore, (after, before) => shared.get(before)?.get(after) ?? 0);
   inside(sizeBefore, sizeAfter, (before, after) => shared.get(before)?.get(after) ?? 0);
-  return smallest === Infinity ? { ok: true } : { ok: false, people: smallest };
+  // (P6) Ogni domanda a scelta: un gruppo per parte, quindi basta la coppia (l'unione è la coppia stessa).
+  let choice = Infinity;
+  let question: string | null = null;
+  const scopesAfter = new Map((i.questions?.after ?? []).map((q) => [q.id, q]));
+  for (const scope of i.questions?.before ?? []) {
+    const next = scopesAfter.get(scope.id);
+    // Una domanda che nasce o sparisce non si confronta con niente: si vede da una parte sola.
+    if (!next) continue;
+    let sizeB = 0;
+    let sizeA = 0;
+    let both = 0;
+    for (const person of i.people) {
+      if (!person.answered || !person.choices?.includes(scope.id)) continue;
+      const inB = inChoiceScope(person.unit, i.before, scope.areaIds);
+      const inA = inChoiceScope(i.unitAfter(person), i.after, next.areaIds);
+      if (inB) sizeB++;
+      if (inA) sizeA++;
+      if (inB && inA) both++;
+    }
+    if (sizeB < k || sizeA < k) continue;
+    const delta = sizeB + sizeA - 2 * both;
+    if (delta >= 1 && delta <= k - 1 && delta < choice) {
+      choice = delta;
+      question = scope.id;
+    }
+  }
+  if (smallest !== Infinity && smallest <= choice) return { ok: false, people: smallest };
+  if (choice !== Infinity && question) return { ok: false, people: choice, question };
+  return { ok: true };
 }
 
 /**
  * Per il menu di «Cambia area» (aree accese): le scelte in cui ogni persona che ha risposto non si può spostare ora,
  * «Trasversale (nessuna area)» compresa, come valori del menu. Le cifre si contano una volta per tutta la pagina.
  */
-export function blockedMoveChoices(people: readonly MovePerson[], config: ReadinessAreasConfig, threshold: number): Map<string, string[]> {
-  const blocked = new Map<string, string[]>();
+export function blockedMoveChoices(people: readonly MovePerson[], config: ReadinessAreasConfig, threshold: number, questions: readonly ChoiceScope[] = []): Map<string, string[]> {
+  return new Map([...blockedMoves(people, config, threshold, questions)].map(([id, b]) => [id, b.choices]));
+}
+
+/** Perché una scelta di «Cambia area» è spenta: il punteggio di un'area, i conteggi di una domanda a scelta, o tutti e due. */
+export type BlockedWhy = "score" | "choice" | "both";
+
+/**
+ * (P6) `blockedMoveChoices` con il perché, per il motivo sotto il menu (`AREA_ERRORS.reveals`, `revealsChoice`,
+ * `revealsBoth`). Per le domande a scelta la forma corta è la stessa di `moveRevealsScore`: chi esce dai conteggi di una
+ * domanda che ha n risposte nelle sue aree rivela se n − 1 ≥ k; chi entra, se n ≥ k (i test la confrontano con il
+ * controllo unico, persona per persona e scelta per scelta).
+ */
+export function blockedMoves(people: readonly MovePerson[], config: ReadinessAreasConfig, threshold: number, questions: readonly ChoiceScope[] = []): Map<string, { choices: string[]; why: BlockedWhy }> {
+  const blocked = new Map<string, { choices: string[]; why: BlockedWhy }>();
   if (!areasActive(config)) return blocked;
   const counts = answeredByGroup(people, config);
-  const targets: Array<{ value: string; group: string | null }> = [{ value: AREA_TRANSVERSAL, group: null }, ...config.list.map((area) => ({ value: areaChoice(area.id), group: areaChoice(area.id) }))];
+  const targets: Array<{ value: string; group: string | null; unit: string | null }> = [
+    { value: AREA_TRANSVERSAL, group: null, unit: null },
+    ...config.list.map((area) => ({ value: areaChoice(area.id), group: areaChoice(area.id), unit: area.name })),
+  ];
+  const population = new Map(questions.map((q) => [q.id, people.filter((p) => p.answered && p.choices?.includes(q.id) && inChoiceScope(p.unit, config, q.areaIds)).length]));
+  const choiceReveals = (person: MovePerson, toUnit: string | null) =>
+    threshold > 1 &&
+    questions.some((q) => {
+      if (!person.choices?.includes(q.id)) return false;
+      const was = inChoiceScope(person.unit, config, q.areaIds);
+      const will = inChoiceScope(toUnit, config, q.areaIds);
+      if (was === will) return false;
+      const n = population.get(q.id) ?? 0;
+      return was ? n - 1 >= threshold : n >= threshold;
+    });
   for (const person of people) {
     if (!person.answered) continue;
     const from = readingGroup(person.unit, config);
-    const choices = targets.filter((t) => moveRevealsScore({ moved: 1, from, to: t.group, counts, threshold })).map((t) => t.value);
-    if (choices.length) blocked.set(person.id, choices);
+    let score = false;
+    let choice = false;
+    const choices: string[] = [];
+    for (const t of targets) {
+      const s = moveRevealsScore({ moved: 1, from, to: t.group, counts, threshold });
+      // La stessa area: niente cambia, nemmeno per le domande.
+      const c = !s && readingGroup(t.unit, config) !== from && choiceReveals(person, t.unit);
+      if (s || c) choices.push(t.value);
+      score ||= s;
+      choice ||= c;
+    }
+    if (choices.length) blocked.set(person.id, { choices, why: score && choice ? "both" : choice ? "choice" : "score" });
   }
   return blocked;
 }

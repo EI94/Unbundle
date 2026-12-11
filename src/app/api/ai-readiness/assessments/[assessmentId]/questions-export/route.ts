@@ -3,6 +3,7 @@ import { getCollaboratorAccess } from "@/lib/workspace-access";
 import { canReviewWorkspacePortfolio } from "@/lib/workspace-permissions";
 import { getAssessmentBundleById } from "@/lib/db/queries/ai-readiness";
 import { filterTemplateForTrack } from "@/lib/ai-readiness/template-scope";
+import { areasConfigOf } from "@/lib/ai-readiness/areas";
 import { USE_CASE_FORM_BLOCKS } from "@/lib/ai-readiness/use-case-form";
 import { READINESS_TEXT } from "@/lib/ai-readiness/dashboard-text";
 import {
@@ -103,6 +104,8 @@ export async function GET(
         : "Il questionario condiviso con tutte le persone: strumenti e regole d'uso, adozione dell'AI, idee e casi concreti.",
     generatedAt: new Date(),
     definition,
+    // (RB-2) Con le aree accese, le domande per alcune aree lo dicono.
+    areas: areasConfigOf(bundle.assessment.scoringConfig),
   };
 
   const buffer =
