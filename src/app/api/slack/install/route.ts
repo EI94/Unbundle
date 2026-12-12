@@ -3,23 +3,7 @@ import { auth } from "@/lib/auth";
 import { userHasWorkspaceAccess } from "@/lib/slack/install-access";
 import { isUuid } from "@/lib/slack/workspace-context-cookie";
 import { slackOAuthRedirectUri } from "@/lib/slack/oauth-redirect-uri";
-
-const SLACK_SCOPES = [
-  "app_mentions:read",
-  "channels:history",
-  "channels:read",
-  "chat:write",
-  "groups:history",
-  "groups:read",
-  "im:history",
-  "im:read",
-  "im:write",
-  "mpim:history",
-  "mpim:read",
-  "reactions:read",
-  "users:read",
-  "users:read.email",
-].join(",");
+import { SLACK_SCOPES } from "@/lib/slack/install-scopes";
 
 export async function GET(request: Request) {
   const reqUrl = new URL(request.url);
@@ -63,7 +47,7 @@ export async function GET(request: Request) {
 
   const installUrl = new URL("https://slack.com/oauth/v2/authorize");
   installUrl.searchParams.set("client_id", clientId);
-  installUrl.searchParams.set("scope", SLACK_SCOPES);
+  installUrl.searchParams.set("scope", SLACK_SCOPES.join(","));
   installUrl.searchParams.set("redirect_uri", redirectUri);
   installUrl.searchParams.set("state", workspaceId);
 
