@@ -332,12 +332,14 @@ test("una persona del team propone: la proposta nel suo use case, l'avviso al te
   assert.deepEqual(open.map((x) => [x.source, x.title]), [["slack", "gestire i voli dirottati, per favore"]]);
 });
 
-test("lo stesso messaggio una volta sola, anche da un'altra persona o con due clic insieme", opts, async () => {
+test("lo stesso messaggio una volta sola in tutto il workspace, anche da un'altra persona, per un altro use case o con due clic insieme", opts, async () => {
   const ts = nextTs();
   const first = await propose(payloadFor({ user: "U0DEV", text: "Coprire i fusi orari", ts }));
   assert.match(first.reply!, /^Proposta di compito registrata/);
-  const again = await propose(payloadFor({ user: "U0LEAD", text: `${CODE_A}: coprire i fusi orari`, ts }));
+  // Lo stesso messaggio, da chi è anche nel team di B e con il codice di B: resta la proposta di A.
+  const again = await propose(payloadFor({ user: "U0LEAD", text: `${CODE_B}: coprire i fusi orari`, ts }));
   assert.match(again.reply!, new RegExp(`^Questo messaggio è già tra le proposte di compito di \\*${CODE_A}\\*\\.`));
+  assert.equal((await q(`SELECT count(*) AS n FROM use_case_task_proposals WHERE external_key LIKE $1`, [`%:${ts}`]))[0].n, "1");
   // Due clic insieme: due giri in parallelo, una proposta.
   const ts2 = nextTs();
   for (const n of ["a", "b"]) await POST(signedRequest(payloadFor({ user: "U0DEV", text: "Rifare il calcolo dei turni", ts: ts2, n })));
@@ -432,6 +434,35 @@ test("lo smistatore: senza l'ok ai sub-responsabili niente modello; con l'ok pro
   answer = { caso: "QX-0042", area: null, compitoEsistente: null };
   assert.equal((await flow.handleProposeTaskAction(action("Un compito di un altro workspace"), withModel())).outcome.kind, "non_chiaro");
   // L'ok resta (la tabella è solo in aggiunta): va via con il workspace, alla fine.
+});
+
+test("la scrittura: un compito «che c'è già» di un altro use case non si lega mai; il link e la chiave come arrivano", opts, async () => {
+  const sp = await import("../../db/queries/use-case-slack-proposals.ts");
+  const key = `slack:${TEAM}:C0PROGETTO:${nextTs()}`;
+  const result = await sp.recordSlackProposal(exec, {
+    target: { workspaceId: ids.ws, useCaseId: ids.ucB },
+    externalKey: key,
+    title: "Un compito di prova diretto",
+    area: null,
+    link: null,
+    existingTaskId: t["T-2"],
+    actorUserId: ids.lead,
+    lsDomains: ["ls.test"],
+  });
+  assert.equal(result.esito, "creata");
+  const [row] = await q(`SELECT use_case_id, existing_task_id, link, source FROM use_case_task_proposals WHERE external_key = $1`, [key]);
+  assert.deepEqual(row, { use_case_id: ids.ucB, existing_task_id: null, link: null, source: "slack" }, "T-2 è di A: su B resta vuoto");
+  const same = await sp.recordSlackProposal(exec, {
+    target: { workspaceId: ids.ws, useCaseId: ids.ucA },
+    externalKey: key,
+    title: "Un compito di prova diretto",
+    area: null,
+    link: null,
+    existingTaskId: t["T-2"],
+    actorUserId: ids.lead,
+    lsDomains: ["ls.test"],
+  });
+  assert.deepEqual(same, { esito: "gia_proposta", useCaseId: ids.ucB });
 });
 
 test("accettata, nasce il compito con l'origine «slack»; al massimo 50 proposte da decidere per use case", opts, async () => {
