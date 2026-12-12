@@ -519,20 +519,35 @@ export interface ProjectRecipe {
   steps: RecipeStep[];
 }
 
+/**
+ * (Ricette, modello 1.12.0) Le stesse regole dei testi della ricetta nel modello (`strumenti/lib/ricette.mjs`): oltre a
+ * quelle di `teamLine`, niente asterisco e barra (i titoli entrano nei commenti del codice del caso) e niente `, $, " e \
+ * (la shell li legge anche tra le virgolette doppie). Il nome e i passi tornano alla CLI con `setup <ID>`: un testo che
+ * arriva da Unbundle non diventa mai un comando.
+ */
+const RECIPE_SHELL_CHARS = /[`$"\\]/;
+function recipeLine(v: unknown, max: number, label: string): Parsed<string | null> {
+  const line = teamLine(v, max, label);
+  if (!line.ok || !line.value) return line;
+  if (line.value.includes("*/")) return bad(`${label}: niente «*/».`);
+  if (RECIPE_SHELL_CHARS.test(line.value)) return bad(`${label}: niente \`, $, " e \\ (per le parole tra virgolette, «…»).`);
+  return line;
+}
+
 /** La ricetta scelta nell'impostazione (`unbundle setup <ID> dettagli`), o null per «nessuna». */
 export function parseRecipe(value: unknown): Parsed<ProjectRecipe | null> {
   if (value === null) return ok(null);
   if (!isRecord(value) || unknownField(value, ["chiave", "versione", "nome", "passi"])) return bad("ricetta: { chiave, versione, nome, passi }, o null.");
   if (typeof value.chiave !== "string" || !RECIPE_KEY_RE.test(value.chiave)) return bad("ricetta.chiave: come rispondi (minuscole, cifre e -).");
   if (!int(value.versione, 1, 999)) return bad("ricetta.versione: un intero da 1 a 999.");
-  const name = teamLine(value.nome, L.recipeName, "ricetta.nome");
+  const name = recipeLine(value.nome, L.recipeName, "ricetta.nome");
   if (!name.ok) return name;
   if (!name.value) return bad("ricetta.nome: il nome della ricetta.");
   if (!Array.isArray(value.passi) || value.passi.length === 0 || value.passi.length > L.recipeStepsMax) return bad(`ricetta.passi: da 1 a ${L.recipeStepsMax}.`);
   const steps: RecipeStep[] = [];
   for (const [i, raw] of value.passi.entries()) {
     if (!isRecord(raw) || unknownField(raw, ["titolo", "fisso"])) return bad(`ricetta.passi[${i}]: { titolo, fisso }.`);
-    const title = teamLine(raw.titolo, L.recipeStepTitle, `ricetta.passi[${i}].titolo`);
+    const title = recipeLine(raw.titolo, L.recipeStepTitle, `ricetta.passi[${i}].titolo`);
     if (!title.ok) return title;
     if (!title.value) return bad(`ricetta.passi[${i}].titolo: il titolo del passo.`);
     steps.push({ titolo: title.value, fisso: raw.fisso === true });

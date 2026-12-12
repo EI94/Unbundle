@@ -110,11 +110,11 @@ function overview(o: Partial<FactoryOverview> = {}): Pick<FactoryOverview, "case
     cases,
     families: o.families ?? [
       { repo: B, templateVersion: "1.10.1", commonVersion: "1.2.0", cases: cases.filter((c) => c.repo === B) },
-      { repo: C, templateVersion: "1.11.0", commonVersion: null, cases: cases.filter((c) => c.repo === C) },
+      { repo: C, templateVersion: "1.12.0", commonVersion: null, cases: cases.filter((c) => c.repo === C) },
       { repo: null, templateVersion: null, commonVersion: null, cases: cases.filter((c) => c.repo === null) },
     ],
     todos: o.todos ?? TODOS,
-    queue: o.queue ?? [{ repo: B, text: "Ha il modello 1.10.1, c'è il 1.11.0: «unbundle aggiorna» apre la pull request." }],
+    queue: o.queue ?? [{ repo: B, text: "Ha il modello 1.10.1, c'è il 1.12.0: «unbundle aggiorna» apre la pull request." }],
     judgeQueue: o.judgeQueue ?? [],
     exerciseMore: o.exerciseMore ?? 0,
   };
@@ -198,17 +198,17 @@ test("«La linea»: un chip per stazione con almeno un caso, nell'ordine della l
 
 test("le famiglie: un nome di parole; repository, modello (e se è indietro) e comune nei «Dettagli»; l'ancora della CI resta", () => {
   assert.equal(familyName(B), "Cliente demo contabilita");
-  assert.equal(familyName("Voltaen/topjet-rosa.git"), "Topjet rosa");
+  assert.equal(familyName("Voltaen/cliente-rosa.git"), "Cliente rosa");
   assert.equal(familyName(null), "Ancora senza repository");
   const [contabilita, vendite, senza] = model().families;
   assert.equal(contabilita.anchor, "famiglia-cliente-demo-contabilita");
   assert.deepEqual(contabilita.details, [
     { label: "Repository", value: B },
-    { label: "Modello", value: "1.10.1 · indietro: c'è il 1.11.0" },
+    { label: "Modello", value: "1.10.1 · indietro: c'è il 1.12.0" },
     { label: "Comune", value: "1.2.0" },
     { label: "Aggiornamento", value: "«unbundle aggiorna» apre la pull request." },
   ]);
-  assert.deepEqual(vendite.details.map((d) => d.value), [C, "1.11.0"]);
+  assert.deepEqual(vendite.details.map((d) => d.value), [C, "1.12.0"]);
   assert.equal(senza.anchor, "da-avviare");
   assert.deepEqual(senza.details, []);
 });

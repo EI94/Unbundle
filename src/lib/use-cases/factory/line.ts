@@ -41,8 +41,13 @@ import type { Step } from "../esercizio/vocab.ts";
  * di `.cliente/` negli hook e la regola R6 di `doctor`.
  * (Avvio automatico) La 1.11.0: l'avvio della sessione porta main nel ramo da sé (pulito e senza conflitti) e scarica i
  * file nuovi del referente in `.cliente/`. Ai rami con una CLI più vecchia il brief dice di portare main (`cliUpdateLine`).
+ * (Ricette) La 1.12.0: le ricette (`ricette/<chiave>/`: passi, alcuni fissi, profilo consigliato, scelte, evals, gradini,
+ * giudici, stima), `nuovo-caso` e `repo create` con `--ricetta`, il controllo C14 dei passi fissi e i controlli della CI
+ * dal commit di base. Sul main del modello dal 12/12/2026 (PR #16, con la 1.11.1). Nessun campo nuovo verso Unbundle: la
+ * ricetta del progetto è quella della 8.3a. «unbundle aggiorna» elenca le righe nuove di CODEOWNERS (ricette, catalogo,
+ * STANDARD, componenti) che una persona di Lateral Space aggiunge a mano.
  */
-export const AGENT_FACTORY_TEMPLATE_VERSION = "1.11.0";
+export const AGENT_FACTORY_TEMPLATE_VERSION = "1.12.0";
 
 /** (8.0c) Il repository modello dell'Agent Factory: non è mai il repository di un cliente, per nessuno. */
 export const AGENT_FACTORY_TEMPLATE_REPO = "Voltaen/agent-factory-modello";

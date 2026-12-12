@@ -194,6 +194,12 @@ test("la ricetta del progetto: chiave, versione, nome, passi; null per nessuna; 
   assert.match(message(parseRecipe({ ...recipe, chiave: "Rispondi!" })), /^ricetta\.chiave:/);
   assert.match(message(parseRecipe({ ...recipe, passi: [] })), /^ricetta\.passi:/);
   assert.match(message(parseRecipe({ ...recipe, extra: 1 })), /^ricetta:/);
+  // (Ricette, modello 1.12.0) Le regole del modello: niente «*/» né i caratteri che la shell legge tra le virgolette doppie.
+  for (const text of ["Leggi la $(richiesta)", "Leggi la `richiesta`", 'Leggi la "richiesta"', "Leggi la richiesta\\", "Leggi */ la richiesta"]) {
+    assert.match(message(parseRecipe({ ...recipe, nome: text })), /^ricetta\.nome: niente/, text);
+    assert.match(message(parseRecipe({ ...recipe, passi: [{ titolo: text, fisso: true }] })), /^ricetta\.passi\[0\]\.titolo: niente/, text);
+  }
+  assert.ok(parseRecipe({ ...recipe, nome: "Rispondi alla «richiesta» del cliente", passi: [{ titolo: "Leggi l'allegato (PDF)", fisso: true }] }).ok);
   assert.deepEqual(recipeFromRow({ key: "rispondi", version: "2", name: "Rispondi", steps: [{ titolo: "Leggi", fisso: true }, { titolo: "" }, "x"] }), { key: "rispondi", version: 2, name: "Rispondi", steps: [{ titolo: "Leggi", fisso: true }] });
   assert.equal(recipeFromRow({ key: null, version: null, name: null, steps: null }), null);
 });
