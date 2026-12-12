@@ -187,13 +187,15 @@ export function cleanOtherText(raw: unknown): string {
   return typeof raw === "string" ? stripInvisible(raw).replace(/\s+/g, " ").trim().slice(0, CHOICE_OTHER_MAX) : "";
 }
 
-export type ChoiceAnswerError = "invalid" | "tooMany" | "otherMissing";
+/** `single`: più scelte in una scelta singola (era una scelta multipla quando la pagina si è aperta). */
+export type ChoiceAnswerError = "invalid" | "single" | "tooMany" | "otherMissing";
 
 /**
  * Le scelte di una persona per una domanda a scelta aggiunta, dal modulo o dalla bozza. Solo opzioni della domanda (e
  * «Altro», se c'è), nell'ordine della domanda; il testo di «Altro» solo se «Altro» è scelto. `strict` (l'invio): una
  * scelta che la domanda non ha, più scelte in una scelta singola, più del massimo o «Altro» senza testo sono errori;
- * nella bozza si tiene quello che vale. `answer` null: nessuna scelta.
+ * nella bozza si tiene quello che vale. Oltre il massimo (abbassato mentre la pagina era aperta) la bozza tiene tutte le
+ * scelte: niente si toglie di nascosto, l'invio dice «Puoi sceglierne al massimo N». `answer` null: nessuna scelta.
  */
 export function readChoiceAnswer(
   question: Pick<AiReadinessQuestion, "answerType" | "options" | "allowOther" | "maxChoices">,
@@ -207,14 +209,11 @@ export function readChoiceAnswer(
   if (strict && unique.some((v) => !allowed.includes(v))) return { ok: false, error: "invalid" };
   let chosen = allowed.filter((v) => unique.includes(v));
   if (question.answerType === "single_choice" && chosen.length > 1) {
-    if (strict) return { ok: false, error: "invalid" };
+    if (strict) return { ok: false, error: "single" };
     chosen = [unique.find((v) => allowed.includes(v)) as string];
   }
   const max = question.answerType === "multi_choice" ? question.maxChoices : undefined;
-  if (max && chosen.length > max) {
-    if (strict) return { ok: false, error: "tooMany" };
-    chosen = chosen.slice(0, max);
-  }
+  if (strict && max && chosen.length > max) return { ok: false, error: "tooMany" };
   if (chosen.length === 0) return { ok: true, answer: null };
   const other = chosen.includes(CHOICE_OTHER) ? cleanOtherText(otherRaw) : "";
   if (strict && chosen.includes(CHOICE_OTHER) && !other) return { ok: false, error: "otherMissing" };

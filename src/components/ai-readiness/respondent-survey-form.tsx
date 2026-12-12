@@ -21,7 +21,7 @@ import {
   type AiReadinessDraftPayload,
 } from "@/lib/ai-readiness/draft";
 import { AI_READINESS_DEFAULT_COPY, brandCopy } from "@/lib/ai-readiness/copy";
-import { validateSurveyPayload } from "@/lib/ai-readiness/form-validation";
+import { SHOWN_QUESTIONS_FIELD, maxReachedMessage, validateSurveyPayload } from "@/lib/ai-readiness/form-validation";
 import type {
   AiReadinessQuestion,
   AiReadinessTemplateDefinition,
@@ -181,10 +181,21 @@ function choiceHint(question: AiReadinessQuestion): string | null {
 }
 
 /**
- * (RB-1) Una domanda a scelta aggiunta: tondi per la singola, caselle per la multipla, ogni riga tutta da toccare (44 px);
- * «Altro (specificare)» con il suo campo, che scrivendo sceglie «Altro». Oltre il massimo la casella appena toccata
- * torna vuota, con una riga che lo dice. Il modulo resta non controllato, come le altre domande: la bozza del dispositivo
- * lo riempie dopo il montaggio.
+ * (RB-1) La riga «hai già scelto N risposte» di una domanda: il testo e un contatore, che cresce a ogni volta. La riga è
+ * la chiave del suo testo: la stessa frase detta di nuovo è un nodo nuovo, e un lettore di schermo la legge di nuovo.
+ */
+export type ChoiceNotice = { text: string; n: number } | null;
+
+export function nextChoiceNotice(previous: ChoiceNotice, text: string | null): ChoiceNotice {
+  return text === null ? null : { text, n: (previous?.n ?? 0) + 1 };
+}
+
+/**
+ * (RB-1) Una domanda a scelta aggiunta: tondi per la singola, caselle per la multipla, ogni riga tutta da toccare (44 px),
+ * anche quella di «Altro (specificare)», con il suo campo sotto, che scrivendo sceglie «Altro». Oltre il massimo la
+ * casella appena toccata torna vuota, con una riga che lo dice: la riga sta sempre in pagina (vuota non occupa spazio),
+ * così un lettore di schermo la annuncia, anche quando la stessa frase torna. Il modulo resta non controllato, come le
+ * altre domande: la bozza del dispositivo lo riempie dopo il montaggio.
  */
 function ChoiceField({
   question,
@@ -205,7 +216,8 @@ function ChoiceField({
   const type = multiple ? "checkbox" : "radio";
   const chosen = new Set(Array.isArray(defaultValue) ? defaultValue : defaultValue ? [defaultValue] : []);
   const otherRef = useRef<HTMLInputElement>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<ChoiceNotice>(null);
+  const say = (text: string | null) => setNotice((previous) => nextChoiceNotice(previous, text));
   const hint = choiceHint(question);
   const checkedCount = (box: HTMLElement) => box.querySelectorAll(`input[type=checkbox][name="${CSS.escape(name)}"]:checked`).length;
   return (
@@ -216,10 +228,10 @@ function ChoiceField({
         const target = event.target as HTMLInputElement;
         // Il campo di «Altro» decide da sé (qui sotto): solo le scelte.
         if (target.type !== "checkbox" && target.type !== "radio") return;
-        if (!max || target.type !== "checkbox" || !target.checked) return setNotice(null);
+        if (!max || target.type !== "checkbox" || !target.checked) return say(null);
         if (checkedCount(event.currentTarget) > max) {
           target.checked = false;
-          setNotice(fillSurvey(F.maxReached, { N: max }));
+          say(maxReachedMessage(max));
         }
       }}
     >
@@ -235,31 +247,35 @@ function ChoiceField({
         </label>
       ))}
       {question.allowOther ? (
-        <div className={cn(CHOICE, "cursor-default flex-col items-stretch gap-2")}>
-          <label className="flex min-h-6 cursor-pointer items-center gap-3">
+        // La riga di «Altro» come le altre: la scelta occupa tutta la larghezza e almeno 44 px; il campo sta sotto.
+        <div className="rounded-xl border border-border hover:bg-muted has-checked:border-primary has-checked:bg-primary/10" data-choice-other="">
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 p-3">
             <input ref={otherRef} type={type} name={name} value={CHOICE_OTHER} defaultChecked={chosen.has(CHOICE_OTHER)} className="size-4 shrink-0 accent-primary" />
             <span>{F.other}</span>
           </label>
-          <Input
-            name={`${name}${CHOICE_OTHER_SUFFIX}`}
-            defaultValue={otherDefault}
-            aria-label={F.otherField}
-            maxLength={CHOICE_OTHER_MAX}
-            autoComplete="off"
-            className={PUBLIC_FIELD}
-            onChange={(event) => {
-              const other = otherRef.current;
-              if (!other || other.checked || !event.currentTarget.value.trim()) return;
-              const box = event.currentTarget.closest("[data-choice]");
-              if (max && box instanceof HTMLElement && checkedCount(box) >= max) return setNotice(fillSurvey(F.maxReached, { N: max }));
-              other.checked = true;
-            }}
-          />
+          <div className="px-3 pb-3">
+            <Input
+              name={`${name}${CHOICE_OTHER_SUFFIX}`}
+              defaultValue={otherDefault}
+              aria-label={F.otherField}
+              maxLength={CHOICE_OTHER_MAX}
+              autoComplete="off"
+              className={PUBLIC_FIELD}
+              onChange={(event) => {
+                const other = otherRef.current;
+                if (!other || other.checked || !event.currentTarget.value.trim()) return;
+                const box = event.currentTarget.closest("[data-choice]");
+                if (max && box instanceof HTMLElement && checkedCount(box) >= max) return say(maxReachedMessage(max));
+                other.checked = true;
+              }}
+            />
+          </div>
         </div>
       ) : null}
-      {/* Sempre in pagina, vuota finché serve: chi usa un lettore di schermo sente la riga quando compare. */}
-      <p role="status" className="text-sm text-muted-foreground empty:hidden">
-        {notice}
+      {/* Sempre in pagina e nell'albero dell'accessibilità: vuota non occupa spazio (`sr-only`), e ogni volta che la
+          riga torna è un nodo nuovo (la chiave è il contatore), che il lettore di schermo legge di nuovo. */}
+      <p role="status" aria-live="polite" className={cn("text-sm text-muted-foreground", !notice && "sr-only")} data-choice-notice="">
+        {notice ? <span key={notice.n}>{notice.text}</span> : null}
       </p>
       {errorLine}
     </div>
@@ -704,6 +720,8 @@ export function RespondentSurveyForm({
       }}
       className="mt-6 space-y-8"
     >
+      {/* (RB-2) Le domande che questa pagina mostra: se cambiano prima dell'invio, il server dice di ricaricare. */}
+      <input type="hidden" name={SHOWN_QUESTIONS_FIELD} value={template.questions.map((question) => question.id).join(",")} />
       <div
         className="sticky top-0 z-10 -mx-4 border-b border-border bg-background/95 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6"
         data-testid="survey-progress"

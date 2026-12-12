@@ -3,13 +3,39 @@ import type { AiReadinessQuestion, AiReadinessTemplateDefinition } from "./types
 import { isAddedChoice, readChoiceAnswer, type ChoiceAnswerError } from "./choice.ts";
 import { SURVEY_TEXT, fillSurvey } from "../public/survey.ts";
 
-/** (RB-1) L'errore di una domanda a scelta aggiunta, con le parole del questionario. */
+/** (RB-1) L'errore di una domanda a scelta aggiunta, con le parole del questionario (al singolare quando N è 1). */
 export function choiceAnswerMessage(question: Pick<AiReadinessQuestion, "answerType" | "maxChoices">, error: ChoiceAnswerError | "missing"): string {
   const F = SURVEY_TEXT.form;
-  if (error === "tooMany") return fillSurvey(F.tooMany, { N: question.maxChoices ?? 1 });
+  if (error === "tooMany") return (question.maxChoices ?? 1) === 1 ? F.tooManyOne : fillSurvey(F.tooMany, { N: question.maxChoices ?? 1 });
+  if (error === "single") return F.onlyOne;
   if (error === "otherMissing") return F.otherMissing;
   if (error === "invalid") return F.invalid;
   return question.answerType === "multi_choice" ? F.chooseMany : F.choose;
+}
+
+/** (RB-1) La riga che dice che il massimo è raggiunto, al singolare quando N è 1. */
+export function maxReachedMessage(max: number): string {
+  const F = SURVEY_TEXT.form;
+  return max === 1 ? F.maxReachedOne : fillSurvey(F.maxReached, { N: max });
+}
+
+/** Il campo nascosto del questionario con gli id delle domande che la pagina mostra, separati da virgole. */
+export const SHOWN_QUESTIONS_FIELD = "shownQuestions";
+
+/**
+ * (RB-2) Le domande di una persona sono cambiate dopo che la pagina si è aperta (una domanda aggiunta, un limite di aree,
+ * un cambio d'area prima della prima risposta salvata): l'invio darebbe errori su domande che la pagina non ha. Vero
+ * quando un errore è di una domanda che la pagina non ha mostrato (`shown`, da `SHOWN_QUESTIONS_FIELD`); null (una
+ * pagina di prima, senza il campo) non lo sa e vale come prima.
+ */
+export function questionsChangedSince(shown: ReadonlySet<string> | null, fieldErrors: Readonly<Record<string, string>>): boolean {
+  if (!shown) return false;
+  return Object.keys(fieldErrors).some((key) => key.startsWith("question__") && !shown.has(key.slice("question__".length)));
+}
+
+/** Gli id delle domande mostrate dalla pagina, dal campo `SHOWN_QUESTIONS_FIELD`; null se il campo non c'è. */
+export function shownQuestionsFrom(raw: FormDataEntryValue | null): ReadonlySet<string> | null {
+  return typeof raw === "string" ? new Set(raw.split(",").map((id) => id.trim()).filter(Boolean)) : null;
 }
 
 export function validateSurveyPayload(params: {

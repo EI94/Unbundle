@@ -40,6 +40,23 @@ export type QuestionAreasView = { active: boolean; list: ReadonlyArray<{ id: str
 /** (RB-2) Le aree valgono per le domande aggiunte a scelta o a risposta libera; una scala vale sempre per tutti. */
 const limitable = (type: string | undefined) => type === "text" || isChoiceType(type);
 
+/**
+ * I moduli aperti dopo un salvataggio: si chiude solo quello che ha salvato, e solo se è riuscito. «Modifica» chiude la
+ * sua domanda; «Aggiungi» il modulo della sua sezione; rimuovere e ripristinare non chiudono niente (prima ogni
+ * salvataggio riuscito chiudeva anche il modulo dell'aggiunta, e quello che c'era scritto si perdeva).
+ */
+export function formsAfterSave(
+  open: { editingId: string | null; addingSection: string | null },
+  sent: { op: string; questionId: string; sectionId: string },
+  ok: boolean,
+): { editingId: string | null; addingSection: string | null } {
+  if (!ok) return open;
+  return {
+    editingId: sent.op === "edit" && open.editingId === sent.questionId ? null : open.editingId,
+    addingSection: sent.op === "add" && open.addingSection === sent.sectionId ? null : open.addingSection,
+  };
+}
+
 /** «Scarica ▾» della pagina «Domande»: i cinque file di oggi, in un menu (audit «Fuori» AD-14). */
 export function QuestionDownloads({ assessmentId }: { assessmentId: string }) {
   const base = `/api/ai-readiness/assessments/${assessmentId}/questions-export`;
@@ -122,14 +139,14 @@ export function QuestionEditor({
   const [addingSection, setAddingSection] = useState<string | null>(null);
   // Gli errori accanto ai campi valgono per il modulo che li ha mandati (la domanda o la sezione).
   const [errorsOf, setErrorsOf] = useState<string | null>(null);
-  // Il modulo si chiude solo quando il salvataggio riesce.
+  // Si chiude solo il modulo che ha salvato, e solo quando il salvataggio riesce: un'altra azione riuscita (modificare,
+  // rimuovere, ripristinare un'altra domanda) lascia aperto il modulo dell'aggiunta, con quello che si è scritto.
   const [state, formAction, pending] = useActionState(async (previous: AiReadinessActionState, formData: FormData) => {
     const result = await action(previous, formData);
-    setErrorsOf(String(formData.get("questionId") ?? formData.get("sectionId") ?? ""));
-    if (result.ok) {
-      setEditingId(null);
-      setAddingSection(null);
-    }
+    const sent = { op: String(formData.get("op") ?? ""), questionId: String(formData.get("questionId") ?? ""), sectionId: String(formData.get("sectionId") ?? "") };
+    setErrorsOf(sent.questionId || sent.sectionId);
+    setEditingId((current) => formsAfterSave({ editingId: current, addingSection: null }, sent, result.ok).editingId);
+    setAddingSection((current) => formsAfterSave({ editingId: null, addingSection: current }, sent, result.ok).addingSection);
     return result;
   }, INITIAL);
   // «Rimuovi» chiede prima, nella finestra dell'app; la conferma rimanda il modulo di quella domanda.

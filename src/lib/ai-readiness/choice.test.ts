@@ -29,8 +29,8 @@ import { AREA_ERRORS, AREA_TRANSVERSAL, areaChoice, blockedMoveChoices, normaliz
 import { CHOICE_QUESTIONS_KEY, applyTemplateOverrides, filterTemplateDefinition, templateOverridesFromScoringConfig, templateOverridesStorage, type AiReadinessCustomQuestion } from "./template-scope.ts";
 import { scoreResponse } from "./scoring.ts";
 import { draftPrefillFromResponse, normalizeDraftPayload } from "./draft.ts";
-import { validateSurveyPayload } from "./form-validation.ts";
-import { buildAiReadinessExcelBuffer, buildAiReadinessPdfBuffer, type AiReadinessExportPayload } from "./export.ts";
+import { SHOWN_QUESTIONS_FIELD, choiceAnswerMessage, maxReachedMessage, questionsChangedSince, shownQuestionsFrom, validateSurveyPayload } from "./form-validation.ts";
+import { buildAiReadinessExcelBuffer, buildAiReadinessPdfBuffer, splitPdfLines, type AiReadinessExportPayload } from "./export.ts";
 import { buildQuestionDocPdf, buildQuestionDocXlsx } from "./question-doc.ts";
 import { READINESS_TEXT } from "./dashboard-text.ts";
 import { SURVEY_TEXT } from "../public/survey.ts";
@@ -260,7 +260,10 @@ test("(P1, privacy) with one submitted answer: the type, every option, «Altro»
 test("(RB-1) answers: only the question's options, at most N, «Altro» with its text; the draft keeps what is valid", () => {
   const strict = (q: AiReadinessQuestion, raw: unknown, other?: unknown) => readChoiceAnswer(q, raw, other, true);
   assert.deepEqual(strict(Qcrm, "optcrm000002"), { ok: true, answer: { value: "optcrm000002" } });
-  assert.deepEqual(strict(Qcrm, ["optcrm000002", "optcrm000001"]), { ok: false, error: "invalid" }, "singola: una scelta");
+  // Singola con due scelte (era multipla quando la pagina si è aperta): un errore suo, non «questa scelta non c'è più».
+  assert.deepEqual(strict(Qcrm, ["optcrm000002", "optcrm000001"]), { ok: false, error: "single" }, "singola: una scelta");
+  assert.equal(choiceAnswerMessage(Qcrm, "single"), "Puoi sceglierne una sola: togli le altre.");
+  assert.notEqual(choiceAnswerMessage(Qcrm, "single"), SURVEY_TEXT.form.invalid);
   assert.deepEqual(strict(Qcrm, "inventata"), { ok: false, error: "invalid" });
   assert.deepEqual(strict(Qcrm, CHOICE_OTHER, "  "), { ok: false, error: "otherMissing" });
   assert.deepEqual(strict(Qcrm, CHOICE_OTHER, "  Un   CRM fatto in casa "), { ok: true, answer: { value: CHOICE_OTHER, other: "Un CRM fatto in casa" } });
@@ -269,8 +272,17 @@ test("(RB-1) answers: only the question's options, at most N, «Altro» with its
   assert.deepEqual(strict(Qtools, ["opttool00001", "opttool00002", "opttool00003"]), { ok: false, error: "tooMany" });
   assert.deepEqual(strict(Qtools, CHOICE_OTHER), { ok: false, error: "invalid" }, "«Altro» non c'è");
   assert.deepEqual(strict(Qtools, []), { ok: true, answer: null });
-  // La bozza: si tiene quello che vale.
-  assert.deepEqual(readChoiceAnswer(Qtools, ["opttool00001", "x", "opttool00002", "opttool00003"], undefined, false), { ok: true, answer: { value: ["opttool00001", "opttool00002"] } });
+  // La bozza: si tiene quello che vale. Oltre il massimo (sceso mentre la pagina era aperta) si tiene tutto: niente si
+  // toglie di nascosto (prima restavano le prime N nell'ordine della domanda, mentre la pagina le mostrava tutte).
+  assert.deepEqual(readChoiceAnswer(Qtools, ["opttool00001", "x", "opttool00002", "opttool00003"], undefined, false), { ok: true, answer: { value: ["opttool00001", "opttool00002", "opttool00003"] } });
+  const kept = normalizeDraftPayload(template, { answers: { [Qtools.id]: ["opttool00003", "opttool00002", "opttool00001"] }, consents: {}, useCase: {} });
+  assert.deepEqual(kept.answers.find((a) => a.questionId === Qtools.id)?.value, ["opttool00001", "opttool00002", "opttool00003"]);
+  // L'invio le rifiuta su quella domanda: «Puoi sceglierne al massimo N».
+  assert.equal(choiceAnswerMessage(Qtools, "tooMany"), "Puoi sceglierne al massimo 2: togline qualcuna.");
+  assert.equal(choiceAnswerMessage({ ...Qtools, maxChoices: 1 }, "tooMany"), "Puoi sceglierne al massimo 1: togli le altre.");
+  // La riga del massimo raggiunto, al singolare con 1.
+  assert.equal(maxReachedMessage(2), "Hai già scelto 2 risposte: togline una per sceglierne un'altra.");
+  assert.equal(maxReachedMessage(1), "Hai già scelto 1 risposta: toglila per sceglierne un'altra.");
   assert.deepEqual(readChoiceAnswer(Qcrm, CHOICE_OTHER, "", false), { ok: true, answer: { value: CHOICE_OTHER } }, "«Altro» senza testo resta scelto");
   // La bozza sul server e di ritorno nel modulo.
   const normalized = normalizeDraftPayload(template, { answers: { [Qcrm.id]: CHOICE_OTHER, [Qtools.id]: ["opttool00002", "opttool00001"] }, other: { [Qcrm.id]: "Un CRM fatto in casa" }, consents: {}, useCase: {} });
@@ -284,10 +296,24 @@ test("(RB-1) answers: only the question's options, at most N, «Altro» with its
     validateSurveyPayload({ template: only, payload: { answers, other, consents: { privacyAccepted: true, benchmarkConsent: false, marketingConsent: false }, useCase: {} }, anonymousMode: true });
   assert.deepEqual(errors({}), { [`question__${Qtools.id}`]: SURVEY_TEXT.form.chooseMany }, "la multipla è obbligatoria, la singola no");
   assert.deepEqual(errors({ [Qtools.id]: ["opttool00001", "opttool00002", "opttool00003"], [Qcrm.id]: CHOICE_OTHER }), {
-    [`question__${Qtools.id}`]: "Al massimo 2 scelte: togline qualcuna.",
+    [`question__${Qtools.id}`]: "Puoi sceglierne al massimo 2: togline qualcuna.",
     [`question__${Qcrm.id}`]: "Scrivi la tua risposta in «Altro», oppure togli la scelta.",
   });
   assert.deepEqual(errors({ [Qtools.id]: "opttool00001", [Qcrm.id]: CHOICE_OTHER }, { [Qcrm.id]: "Fatto in casa" }), {}, "una scelta sola arriva come testo");
+});
+
+test("(RB-2) a page opened before the person's questions changed: the submit says to reload instead of errors on questions the page does not show", () => {
+  const shown = shownQuestionsFrom(`${Qcrm.id}, ${Qtools.id}`);
+  assert.deepEqual(shown && [...shown], [Qcrm.id, Qtools.id]);
+  assert.equal(SHOWN_QUESTIONS_FIELD, "shownQuestions");
+  // Un errore su una domanda che la pagina ha: il solito errore accanto alla domanda.
+  assert.equal(questionsChangedSince(shown, { [`question__${Qtools.id}`]: "Seleziona almeno una risposta." }), false);
+  // Una domanda obbligatoria che la pagina non ha (aggiunta dopo, o di un'altra area): si ricarica.
+  assert.equal(questionsChangedSince(shown, { [`question__${Qtools.id}`]: "x", "question__custom-nuova001": "Risposta obbligatoria." }), true);
+  // Una pagina di prima, senza il campo: come prima.
+  assert.equal(questionsChangedSince(shownQuestionsFrom(null), { "question__custom-nuova001": "Risposta obbligatoria." }), false);
+  assert.equal(questionsChangedSince(shown, { respondentFirstName: "Inserisci il nome." }), false, "solo le domande");
+  assert.equal(SURVEY_TEXT.form.changed, "Il questionario è cambiato nel frattempo: ricarica la pagina.");
 });
 
 test("(RB-2, P5) who sees a question limited to areas: those in one of its areas when they start; never «Trasversale» or «Da abbinare»; areas off, everyone", () => {
@@ -548,6 +574,20 @@ test("(P7) Excel: «Domande a scelta» with question, option, count and %; below
   assert.equal(READINESS_TEXT.results.choiceBelow(1), "sotto soglia: serve 1 risposta");
 });
 
+test("(RB-1) «Risposte singole» of a choice question removed after the answers: «Altro: testo» from the stored text, «Altro» without it, never __altro__", () => {
+  const payload = exportPayload(true);
+  const answers = [
+    { respondentId: "r0", pseudonymousId: "p0", status: "submitted", answers: [answer(Qcrm, CHOICE_OTHER, "Un programma nostro")], derivedScores: {}, submittedAt: null },
+    { respondentId: "r1", pseudonymousId: "p1", status: "submitted", answers: [answer(Qcrm, CHOICE_OTHER)], derivedScores: {}, submittedAt: null },
+    { respondentId: "r2", pseudonymousId: "p2", status: "submitted", answers: [answer(Qtools, ["opttool00001", CHOICE_OTHER], "Uno mio")], derivedScores: {}, submittedAt: null },
+  ];
+  const removedBoth = { ...template, questions: template.questions.filter((q) => q.id !== Qcrm.id && q.id !== Qtools.id) };
+  const book = XLSX.read(buildAiReadinessExcelBuffer({ ...payload, template: removedBoth, responses: answers }), { type: "buffer" });
+  const values = (XLSX.utils.sheet_to_json(book.Sheets["Risposte singole"]) as Array<Record<string, unknown>>).map((row) => row.Risposta);
+  assert.deepEqual(values, ["Altro: Un programma nostro", "Altro", "opttool00001, Altro: Uno mio"]);
+  assert.ok(!JSON.stringify(values).includes(CHOICE_OTHER));
+});
+
 test("(privacy) «Risposte singole»: only submitted questionnaires, never a draft", () => {
   const payload = exportPayload(true);
   const draft = { respondentId: "r9", pseudonymousId: "p9", status: "draft", answers: [answer(Qcrm, CHOICE_OTHER, "Una bozza mai inviata")], derivedScores: null, submittedAt: null };
@@ -587,6 +627,14 @@ test("(P7) PDF: the choice lines with the same threshold, never an «Altro» tex
   assert.ok((text.match(/\/Type \/Page /g) ?? []).length >= 3, "più pagine");
   assert.match(text, /\/Count \d+/);
   assert.ok(pdfLines(long).includes("Domanda 20 (solo per Vendite): 5 risposte"), "l'ultima domanda c'è");
+  // Una parola più lunga della riga (un'opzione di 120 caratteri senza spazi) si spezza: la riga del PDF non va a capo da
+  // sola e uscirebbe dalla pagina.
+  const word = "x".repeat(120);
+  assert.deepEqual(splitPdfLines(`- ${word}: 4 (80 %)`), ["-", "x".repeat(88), `${"x".repeat(32)}: 4 (80 %)`]);
+  assert.deepEqual(splitPdfLines("parole corte, come prima"), ["parole corte, come prima"]);
+  const wide = buildAiReadinessPdfBuffer({ ...exportPayload(true), dashboard: { ...exportPayload(true).dashboard, choices: [{ ...exportPayload(true).dashboard.choices![0], label: word }] } });
+  assert.ok(pdfLines(wide).every((line) => line.length <= 88), "nessuna riga più lunga della pagina");
+  assert.ok(pdfLines(wide).join("").includes(word), "la parola c'è tutta");
 });
 
 test("(RB-1) the question files: «Scelta multipla», the options with «Altro (specificare)», the maximum, the areas; choice questions not counted as scored", () => {

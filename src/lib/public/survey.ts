@@ -93,11 +93,18 @@ export const SURVEY_TEXT = Object.freeze({
     multiHint: "Puoi sceglierne più di una.",
     maxHint: "Puoi sceglierne al massimo {N}.",
     maxReached: "Hai già scelto {N} risposte: togline una per sceglierne un'altra.",
+    maxReachedOne: "Hai già scelto 1 risposta: toglila per sceglierne un'altra.",
     choose: "Seleziona una risposta.",
     chooseMany: "Seleziona almeno una risposta.",
-    tooMany: "Al massimo {N} scelte: togline qualcuna.",
+    /** All'invio, anche quando il massimo è sceso mentre la pagina era aperta: le scelte restano, si tolgono a mano. */
+    tooMany: "Puoi sceglierne al massimo {N}: togline qualcuna.",
+    tooManyOne: "Puoi sceglierne al massimo 1: togli le altre.",
+    /** Una scelta singola che arriva con più scelte (era multipla quando la pagina si è aperta). */
+    onlyOne: "Puoi sceglierne una sola: togli le altre.",
     otherMissing: "Scrivi la tua risposta in «Altro», oppure togli la scelta.",
     invalid: "Questa scelta non c'è più: scegli di nuovo.",
+    /** Le domande sono cambiate dopo che la pagina si è aperta (una domanda obbligatoria che la pagina non ha). */
+    changed: "Il questionario è cambiato nel frattempo: ricarica la pagina.",
     /** I consensi facoltativi, solo quando la rilevazione li chiede. */
     benchmark: "Acconsento all'uso anonimo e aggregato delle mie risposte per confronti futuri con altre aziende.",
     marketing: "Acconsento a ricevere comunicazioni facoltative sul percorso AI.",

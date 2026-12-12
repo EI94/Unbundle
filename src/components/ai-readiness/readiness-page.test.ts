@@ -825,3 +825,55 @@ test("(RB-2) the areas of a question: a saved area no longer in the list stays (
   assert.match(tagsOf(addForm, "textarea").find((tag) => tag.includes('name="label"'))!, /maxLength="300"/);
   assert.match(tagsOf(addForm, "input").find((tag) => tag.includes('name="description"'))!, /maxLength="500"/);
 });
+
+test("(RB-1, accessibility) the respondent form: the «max reached» line is always in the accessibility tree and is announced again; the whole «Altro» row is a 44 px target; the page says which questions it shows", async () => {
+  const added: AiReadinessCustomQuestion[] = [
+    { id: "custom-crm00001", sectionId: "adoption-usage", label: "Quale strumento usi per i clienti?", answerType: "single_choice", options: [{ id: "optcrm000001", label: "Foglio di calcolo" }, { id: "optcrm000002", label: "Gestionale" }], allowOther: true },
+    { id: "custom-tools001", sectionId: "adoption-usage", label: "Quali strumenti AI hai provato?", answerType: "multi_choice", options: [{ id: "opttool00001", label: "Assistente di scrittura" }, { id: "opttool00002", label: "Traduttore" }, { id: "opttool00003", label: "Riassunti" }], maxChoices: 2 },
+  ];
+  const definition = applyTemplateOverrides(template, { added });
+  const only = { ...definition, sections: definition.sections.filter((s) => s.id === "adoption-usage"), questions: definition.questions.filter((q) => q.id.startsWith("custom-")) };
+  const mod = (await import(app("src/components/ai-readiness/respondent-survey-form.tsx"))) as {
+    RespondentSurveyForm: unknown;
+    nextChoiceNotice: (previous: { text: string; n: number } | null, text: string | null) => { text: string; n: number } | null;
+  };
+  const react = (await import("react")) as unknown as { createElement: (type: unknown, props: unknown) => unknown };
+  const html = renderToStaticMarkup(react.createElement(mod.RespondentSurveyForm, { token: "token-di-prova", template: only, brandConfig: null, privacyConfig: null, noticeHref: "/privacy/ai-readiness/token-di-prova" }));
+  // La riga del massimo: c'è sempre, nell'albero dell'accessibilità (vuota è `sr-only`, mai `display: none` come
+  // `empty:hidden`), una per domanda a scelta.
+  const notices = tagsOf(html, "p").filter((tag) => tag.includes("data-choice-notice"));
+  assert.equal(notices.length, 2);
+  for (const tag of notices) {
+    assert.match(tag, /role="status"/);
+    assert.match(tag, /aria-live="polite"/);
+    assert.match(tag, /sr-only/);
+    assert.doesNotMatch(tag, /empty:hidden|hidden=""/);
+  }
+  // La stessa frase detta di nuovo è un nodo nuovo (la chiave è il contatore): il lettore di schermo la legge di nuovo.
+  const first = mod.nextChoiceNotice(null, "Hai già scelto 2 risposte: togline una per sceglierne un'altra.");
+  const again = mod.nextChoiceNotice(first, "Hai già scelto 2 risposte: togline una per sceglierne un'altra.");
+  assert.deepEqual([first?.n, again?.n, again?.text === first?.text], [1, 2, true]);
+  assert.equal(mod.nextChoiceNotice(again, null), null);
+  const form = readFileSync(new URL("./respondent-survey-form.tsx", import.meta.url), "utf8");
+  assert.match(form, /\{notice \? <span key=\{notice\.n\}>\{notice\.text\}<\/span> : null\}/);
+  // «Altro»: la scelta è tutta la riga, alta almeno 44 px come le altre (prima solo l'etichetta, 24 px); il campo sotto.
+  const otherLabel = /<div class="[^"]*" data-choice-other="">\s*<label class="([^"]*)">/.exec(html)?.[1] ?? "";
+  assert.match(otherLabel, /\bmin-h-11\b/);
+  assert.match(otherLabel, /\bp-3\b/);
+  assert.doesNotMatch(otherLabel, /\bmin-h-6\b/);
+  // Le domande che la pagina mostra, per l'invio.
+  assert.ok(tagsOf(html, "input").some((tag) => tag.includes('type="hidden"') && tag.includes('name="shownQuestions"') && tag.includes('value="custom-crm00001,custom-tools001"')));
+});
+
+test("«Domande»: a successful save closes only the form that saved; an edit, a removal or a restore keep the «Aggiungi una domanda» form and what is typed", async () => {
+  const { formsAfterSave } = (await import(app("src/components/ai-readiness/question-editor.tsx"))) as {
+    formsAfterSave: (open: { editingId: string | null; addingSection: string | null }, sent: { op: string; questionId: string; sectionId: string }, ok: boolean) => { editingId: string | null; addingSection: string | null };
+  };
+  const open = { editingId: "custom-crm00001", addingSection: "adoption-usage" };
+  assert.deepEqual(formsAfterSave(open, { op: "edit", questionId: "custom-crm00001", sectionId: "" }, true), { editingId: null, addingSection: "adoption-usage" });
+  assert.deepEqual(formsAfterSave(open, { op: "remove", questionId: "tech-support", sectionId: "" }, true), open);
+  assert.deepEqual(formsAfterSave(open, { op: "restore", questionId: "tech-support", sectionId: "" }, true), open);
+  assert.deepEqual(formsAfterSave(open, { op: "add", questionId: "", sectionId: "adoption-usage" }, true), { editingId: "custom-crm00001", addingSection: null });
+  assert.deepEqual(formsAfterSave(open, { op: "add", questionId: "", sectionId: "technology-rules" }, true), open, "un'altra sezione: il modulo aperto resta");
+  assert.deepEqual(formsAfterSave(open, { op: "edit", questionId: "custom-crm00001", sectionId: "" }, false), open, "un errore non chiude niente");
+});

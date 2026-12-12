@@ -79,7 +79,7 @@ import {
   storedChoiceOptions,
   type ChoiceType,
 } from "@/lib/ai-readiness/choice";
-import { choiceAnswerMessage } from "@/lib/ai-readiness/form-validation";
+import { SHOWN_QUESTIONS_FIELD, choiceAnswerMessage, questionsChangedSince, shownQuestionsFrom } from "@/lib/ai-readiness/form-validation";
 import { SURVEY_TEXT, type OpenStartMenu } from "@/lib/public/survey";
 import { resolveOpenStartArea, saveQuestionOverrides, writeQuestionOverrides } from "@/lib/db/queries/ai-readiness-areas";
 import { logSafeError } from "@/lib/log/safe-error";
@@ -1331,6 +1331,11 @@ export async function submitAiReadinessResponseAction(
 
   const collected = collectAnswersFromForm(formData, found);
   if (Object.keys(collected.fieldErrors).length > 0) {
+    // (RB-2) Una pagina aperta prima che le domande della persona cambiassero: gli errori sarebbero su domande che non
+    // vede. Si dice di ricaricare, invece di errori che non si possono trovare.
+    if (questionsChangedSince(shownQuestionsFrom(formData.get(SHOWN_QUESTIONS_FIELD)), collected.fieldErrors)) {
+      return errorState(SURVEY_TEXT.form.changed);
+    }
     return errorState("Completa le risposte obbligatorie.", collected.fieldErrors);
   }
 
