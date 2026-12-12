@@ -2,7 +2,7 @@ import { appendSheet, jsonToSheet, newWorkbook, writeXlsx } from "../spreadsheet
 import { esc } from "../documents/pdf.ts";
 import { READINESS_TEXT } from "./dashboard-text.ts";
 import { areaLabel, areasActive, placeArea, type ReadinessAreasConfig } from "./areas.ts";
-import { CHOICE_OTHER, chosenValues, isAddedChoice, isChoiceType } from "./choice.ts";
+import { CHOICE_OTHER, isAddedChoice, isChoiceType } from "./choice.ts";
 import type {
   AiReadinessAnswer,
   AiReadinessChoiceResult,
@@ -121,20 +121,23 @@ function otherValue(answer: AiReadinessAnswer) {
   return typeof answer.other === "string" && answer.other ? F.otherAnswer(answer.other) : F.other;
 }
 
+/**
+ * (RB-1) Le scelte di una domanda a scelta aggiunta come sono state inviate, con i testi delle opzioni di adesso, mai i
+ * loro id. (Decisione del titolare, 12/12/2026) Un'opzione tolta dopo le risposte, o tutta la domanda tolta, non ha più
+ * un testo: «Opzione tolta». «Altro» si legge con il testo scritto, anche se adesso è spento: è la risposta com'è
+ * salvata, e il suo testo segue la regola delle risposte libere (sta solo in questo foglio, che c'è solo quando la privacy
+ * lo permette).
+ */
+function choiceAnswerValue(answer: AiReadinessAnswer, question?: AiReadinessQuestion) {
+  const labels = new Map((question?.options ?? []).map((option) => [option.value, option.label]));
+  const values = [...new Set((Array.isArray(answer.value) ? answer.value : [answer.value]).filter((value): value is string => typeof value === "string" && value !== ""))];
+  return values.map((value) => (value === CHOICE_OTHER ? otherValue(answer) : (labels.get(value) ?? F.removedOption))).join(", ");
+}
+
 function answerValue(answer: AiReadinessAnswer, question?: AiReadinessQuestion) {
-  // (RB-1) Una domanda a scelta aggiunta: i testi delle opzioni, non i loro id; «Altro» con il testo scritto, che segue la
-  // regola delle risposte libere: sta solo in questo foglio, che c'è solo quando la privacy lo permette.
-  if (question && isAddedChoice(question)) {
-    return chosenValues(question, answer.value)
-      .map((value) => (value === CHOICE_OTHER ? otherValue(answer) : (question.options?.find((option) => option.value === value)?.label ?? value)))
-      .join(", ");
-  }
-  // (RB-1) Una domanda a scelta tolta dopo le risposte: le opzioni non hanno più un testo (restano i loro id), ma «Altro»
-  // si legge, con il testo salvato.
-  if (!question && isChoiceType(answer.answerType)) {
-    const values = (Array.isArray(answer.value) ? answer.value : [answer.value]).filter((value): value is string => typeof value === "string" && value !== "");
-    return values.map((value) => (value === CHOICE_OTHER ? otherValue(answer) : value)).join(", ");
-  }
+  // Una domanda aggiunta (anche tolta: il suo id comincia con `custom-`), non una scelta del modello di base.
+  const addedChoice = question ? isAddedChoice(question) : isChoiceType(answer.answerType) && typeof answer.questionId === "string" && answer.questionId.startsWith("custom-");
+  if (addedChoice) return choiceAnswerValue(answer, question);
   return Array.isArray(answer.value) ? answer.value.join(", ") : answer.value ?? "";
 }
 

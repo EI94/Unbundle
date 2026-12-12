@@ -402,40 +402,33 @@ export const READINESS_TEXT = Object.freeze({
       option: (n: number) => `Opzione ${n}`,
       addOption: "Aggiungi un'opzione",
       removeOption: (n: number) => `Togli l'opzione ${n}`,
-      /** (Privacy) Con una risposta inviata ogni opzione resta: lo stesso per tutte, mai «questa è stata scelta». */
-      keptOption: (n: number) => `L'opzione ${n} resta: la domanda ha già delle risposte`,
       other: "Aggiungi «Altro (specificare)»",
       otherHint: "Chi lo sceglie scrive la sua risposta: quei testi si leggono come le risposte libere, mai nei risultati.",
       otherLabel: "Altro (specificare)",
       max: "Al massimo quante scelte (facoltativo)",
       maxHint: "Vuoto: nessun limite.",
-      /** (Privacy) Con una risposta inviata il massimo si alza o si toglie, mai si abbassa. */
-      maxHintLocked: "Vuoto: nessun limite. Con delle risposte si può alzare o lasciare vuoto, non abbassare.",
       maxShort: (n: number) => `al massimo ${n} ${n === 1 ? "scelta" : "scelte"}`,
       unscored: "non entra nel punteggio",
       /** Nei file delle domande: «12 domande a punteggio + 2 a scelta + 3 aperte». */
       counted: "a scelta",
-      /** (Privacy) Con una risposta inviata: che cosa resta e che cosa si può ancora fare. Lo stesso qualunque sia la risposta. */
-      locked: "La domanda ha già delle risposte: il tipo, le opzioni e le aree restano. Le opzioni si possono rinominare e se ne possono aggiungere.",
+      /**
+       * (Decisione del titolare, 12/12/2026: «più lasco») La nota di una domanda con risposte inviate: che cosa succede alle
+       * risposte quando la si cambia.
+       */
+      answered:
+        "Ci sono già risposte e restano salvate: un'opzione tolta, o «Altro» spento, smette di contare nei risultati. «Al massimo» vale per le risposte nuove; una scelta multipla non torna singola.",
       errors: Object.freeze({
         tooFew: (n: number) => `Scrivi almeno ${n} opzioni.`,
         tooMany: (n: number) => `Al massimo ${n} opzioni.`,
         tooLong: (n: number) => `Al massimo ${n} caratteri per opzione.`,
         duplicate: (label: string) => `«${label}» c'è già (maiuscole e minuscole non contano).`,
-        /** Un'opzione che c'era, svuotata: senza risposte si può togliere. */
+        /** Un'opzione che c'era, svuotata: si scrive, o si toglie con «Togli». */
         empty: "Scrivi il testo dell'opzione, oppure toglila.",
-        /** Lo stesso con una risposta inviata: l'opzione non si toglie. */
-        emptyKept: "Scrivi il testo dell'opzione: la domanda ha già delle risposte e le sue opzioni restano.",
         /** Con «Altro (specificare)» acceso, un'opzione «Altro» sarebbe un doppione. */
         otherClash: (label: string) => `«${label}» c'è già, come «Altro (specificare)»: dai un altro nome a questa opzione.`,
-        typeLocked: "La domanda ha già delle risposte: il tipo resta quello di adesso. Per un altro tipo si può aggiungere una domanda nuova al posto di questa.",
-        /** (Privacy) Lo stesso rifiuto per ogni opzione: dipende solo da «ci sono risposte». */
-        optionsLocked: "La domanda ha già delle risposte: le opzioni restano, si possono rinominare e se ne possono aggiungere. Per toglierne una si può aggiungere una domanda nuova al posto di questa.",
-        otherLocked: "La domanda ha già delle risposte: «Altro (specificare)» resta. Per toglierlo si può aggiungere una domanda nuova al posto di questa.",
+        /** Da multipla a singola solo senza risposte: una risposta con più scelte non entrerebbe in una scelta singola. */
+        typeLocked: "La domanda ha già delle risposte: resta una scelta multipla. Per una scelta singola si può aggiungere una domanda nuova al posto di questa.",
         maxRange: (n: number) => `«Al massimo» va da 1 a ${n}.`,
-        /** Come `maxHintLocked`: «si può alzare o lasciare vuoto, non abbassare». */
-        maxLowered: (n: number) => `La domanda ha già delle risposte: «Al massimo» si può alzare o lasciare vuoto, non abbassare sotto ${n}.`,
-        maxAdded: "La domanda ha già delle risposte, date senza un massimo: «Al massimo» resta vuoto.",
       }),
       /** (RB-2, P5) Per alcune aree: solo con le aree predefinite; spente, il limite resta ma non vale. */
       areas: Object.freeze({
@@ -451,9 +444,6 @@ export const READINESS_TEXT = Object.freeze({
         cleared: "Senza limite: quando salvi, la vedono tutti.",
         only: (names: string) => `solo per ${names}`,
         nobody: "per nessuna area dell'elenco",
-        everyone: "La vedono tutti.",
-        /** (Privacy) Con una risposta inviata le aree di una domanda a scelta non cambiano più. */
-        locked: "Questa domanda ha già delle risposte: le sue aree non cambiano più. Per altre aree si può aggiungere una domanda nuova.",
         /** (Privacy) Le scale entrano nel punteggio dell'azienda: valgono per tutti. */
         notHere: "Solo le domande aggiunte a scelta o a risposta libera possono valere per alcune aree: le scale entrano nel punteggio e valgono per tutti.",
         changed: "Le risposte o le domande sono cambiate nel frattempo: riprova.",
@@ -506,6 +496,8 @@ export const READINESS_TEXT = Object.freeze({
     /** (RB-1, P7) «Altro» nei file: il conteggio, e nelle risposte singole il testo scritto. */
     other: "Altro",
     otherAnswer: (text: string) => `Altro: ${text}`,
+    /** (Decisione del titolare, 12/12/2026) Nelle risposte singole, la scelta di un'opzione tolta dopo le risposte: mai il suo id. */
+    removedOption: "Opzione tolta",
     /** (Aree predefinite, RF-6) Le righe a parte della lettura per area, nei file. */
     outside: Object.freeze({
       transversal: "Trasversale",

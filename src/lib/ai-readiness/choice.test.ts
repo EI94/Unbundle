@@ -8,13 +8,16 @@ import {
   CHOICE_OTHER,
   CHOICE_OTHER_MAX,
   LEVEL_LABEL_MAX,
+  answerFor,
   canLimitByArea,
   capText,
   choiceAnswered,
   choiceNeedsNoAnswers,
   choiceResults,
   choiceScopesOf,
+  chosenValues,
   cleanOptionLabel,
+  countedChoices,
   cleanOtherText,
   cleanQuestionText,
   filterTemplateForArea,
@@ -182,7 +185,7 @@ test("(P1) options: 2-20, at most 120 characters, no duplicates without case, st
   assert.deepEqual(made.options.map((o) => o.label), ["Foglio di calcolo", "Gestionale"]);
   assert.ok(made.options.every((o) => /^[a-z0-9]{6,32}$/.test(o.id)), "id fissi, minuscole e cifre");
   // Modifica: la riga con l'id di prima lo tiene (rinominare tiene le risposte); un id inventato non vale.
-  const existing = { type: "single_choice" as const, options: made.options, allowOther: false };
+  const existing = { type: "single_choice" as const, options: made.options };
   const renamed = plan([{ id: made.options[0].id, label: "Excel o simili" }, { id: "inventato123", label: "Altro gestionale" }, { id: made.options[1].id, label: "Gestionale" }], { existing });
   assert.ok(renamed.ok);
   if (!renamed.ok) return;
@@ -265,9 +268,9 @@ test("(data hygiene) a cut never splits an emoji: no half character reaches the 
   assert.equal(capText("o".repeat(CHOICE_OPTION_MAX - 2) + "😀", CHOICE_OPTION_MAX), "o".repeat(CHOICE_OPTION_MAX - 2) + "😀", "an emoji that fits stays");
 });
 
-test("(P1, privacy) with one submitted answer: the type, every option, «Altro» and the areas stay, the maximum never goes down; the refusal never says which option was chosen", () => {
+test("(P1, owner's decision 12/12/2026: «più lasco») with submitted answers: options are renamed, added and removed, «Altro» goes off, any maximum, single → multi; only multi → single is refused", () => {
   const options = storedChoiceOptions(crm.options);
-  const existing = { type: "single_choice" as const, options, allowOther: true };
+  const existing = { type: "single_choice" as const, options };
   const rows = (keep: string[], more: Array<{ id?: string; label: string }> = []) => [...options.filter((o) => keep.includes(o.id)).map((o) => ({ id: o.id, label: o.label })), ...more.map((r) => ({ id: r.id ?? "", label: r.label }))];
   const plan = (keep: string[], answered: boolean, more: { type?: "single_choice" | "multi_choice"; allowOther?: boolean; add?: Array<{ label: string }>; rename?: Record<string, string> } = {}) =>
     planChoice({
@@ -276,53 +279,44 @@ test("(P1, privacy) with one submitted answer: the type, every option, «Altro»
       answered,
     });
   const [a, b, c] = options.map((o) => o.id);
-  // Senza risposte si cambia tutto.
-  assert.equal(plan([a, b], false, { type: "multi_choice", allowOther: false }).ok, true);
-  // Con una risposta inviata, qualunque sia: il tipo resta.
-  assert.deepEqual(plan([a, b, c], true, { type: "multi_choice" }), { ok: false, error: CH.errors.typeLocked, field: "answerType" });
-  // Nessuna opzione si toglie, nemmeno una mai scelta: prima, dalla soglia, si toglieva un'opzione mai scelta e il rifiuto
-  // diceva il nome di quella scelta; con le aree della domanda e i risultati diversi, il rifiuto rivelava una scelta che i
-  // risultati nascondono. Ora il rifiuto è lo stesso per ogni opzione.
-  for (const keep of [[a, b], [a, c], [b, c]]) assert.deepEqual(plan(keep, true), { ok: false, error: CH.errors.optionsLocked, field: "options" }, keep.join());
-  assert.deepEqual(plan([a], true, { add: [{ label: "Un CRM in cloud" }] }), { ok: false, error: CH.errors.optionsLocked, field: "options" }, "anche togliendone due e aggiungendone una");
-  assert.doesNotMatch(CH.errors.optionsLocked, /Foglio|Gestionale|Nessuno/);
-  // Nemmeno «Altro».
-  assert.deepEqual(plan([a, b, c], true, { allowOther: false }), { ok: false, error: CH.errors.otherLocked, field: "allowOther" });
-  // Rinominare e aggiungere si può sempre; anche accendere «Altro» su una domanda che non l'aveva.
-  const renamed = plan([a, b, c], true, { rename: { [a]: "Fogli di calcolo" }, add: [{ label: "Un CRM in cloud" }] });
-  assert.ok(renamed.ok);
-  assert.deepEqual(renamed.ok && renamed.options.map((o) => [o.id === a, o.label]), [[true, "Fogli di calcolo"], [false, "Gestionale"], [false, "Nessuno"], [false, "Un CRM in cloud"]]);
-  assert.equal(planChoice({ existing: { ...existing, allowOther: false }, input: { type: "single_choice", rows: rows([a, b, c]), allowOther: true, maxChoices: "" }, answered: true }).ok, true);
-  // Un'opzione svuotata: senza risposte «scrivila o toglila»; con risposte non si toglie, e non si dice di toglierla.
-  assert.deepEqual(plan([a, b, c], false, { rename: { [a]: "  " } }), { ok: false, error: CH.errors.empty, field: "options" });
-  assert.deepEqual(plan([a, b, c], true, { rename: { [a]: "  " } }), { ok: false, error: CH.errors.emptyKept, field: "options" });
-  assert.doesNotMatch(CH.errors.emptyKept, /toglila/);
-  // Il massimo, con risposte: si alza o si toglie, non scende; e non nasce dove non c'era (lascerebbe fuori scelte fatte).
-  const multi = { type: "multi_choice" as const, options: storedChoiceOptions(tools.options), allowOther: false };
-  const max = (from: number | undefined, to: string, answered = true) =>
-    planChoice({ existing: { ...multi, ...(from ? { maxChoices: from } : {}) }, input: { type: "multi_choice", rows: multi.options.map((o) => ({ id: o.id, label: o.label })), allowOther: false, maxChoices: to }, answered });
-  assert.equal((max(2, "3") as { maxChoices?: number }).maxChoices, 3, "alzare");
-  assert.equal(max(2, "").ok && !("maxChoices" in max(2, "")), true, "togliere");
-  assert.equal((max(2, "2") as { maxChoices?: number }).maxChoices, 2, "lasciare");
-  assert.deepEqual(max(2, "1"), { ok: false, error: CH.errors.maxLowered(2), field: "maxChoices" });
-  // Le parole: come l'aiuto del campo («si può alzare o lasciare vuoto, non abbassare»).
-  assert.equal(CH.errors.maxLowered(2), "La domanda ha già delle risposte: «Al massimo» si può alzare o lasciare vuoto, non abbassare sotto 2.");
-  assert.ok(CH.maxHintLocked.endsWith("si può alzare o lasciare vuoto, non abbassare."));
-  assert.equal(READINESS_TEXT.questions.helpTooLong(500), "L'aiuto può avere al massimo 500 caratteri.");
-  assert.equal(READINESS_TEXT.questions.labelTooLong(300), "Al massimo 300 caratteri.");
-  assert.deepEqual(max(undefined, "2"), { ok: false, error: CH.errors.maxAdded, field: "maxChoices" });
-  assert.equal((max(2, "1", false) as { maxChoices?: number }).maxChoices, 1, "senza risposte si abbassa");
-  // Le aree, con risposte, non cambiano: due cambi che passano il controllo uno per uno ({Vendite, Finanza} → {Logistica}
-  // → {Vendite}) insieme rivelerebbero le scelte di chi sta in Finanza. Lo stesso elenco in un altro ordine non è un cambio.
-  const areas = (saved: string[], next: string[], answered = true) =>
-    planChoice({ existing, input: { type: "single_choice", rows: rows([a, b, c]), allowOther: true, maxChoices: "" }, answered, areas: { saved, next } });
-  assert.deepEqual(areas([VENDITE, FINANZA], [LOGISTICA]), { ok: false, error: CH.areas.locked, field: "areaIds" });
-  assert.deepEqual(areas([LOGISTICA], [VENDITE]), { ok: false, error: CH.areas.locked, field: "areaIds" });
-  assert.deepEqual(areas([VENDITE], []), { ok: false, error: CH.areas.locked, field: "areaIds" }, "nemmeno «per tutti»");
-  assert.deepEqual(areas([], [VENDITE]), { ok: false, error: CH.areas.locked, field: "areaIds" }, "nemmeno un limite nuovo");
-  assert.equal(areas([VENDITE, FINANZA], [FINANZA, VENDITE]).ok, true);
-  assert.equal(areas([VENDITE, FINANZA], [LOGISTICA], false).ok, true, "senza risposte le aree cambiano");
-  assert.equal(CH.areas.locked, "Questa domanda ha già delle risposte: le sue aree non cambiano più. Per altre aree si può aggiungere una domanda nuova.");
+  for (const answered of [false, true]) {
+    // Togliere un'opzione, o due aggiungendone una: le rimaste tengono il loro id (le loro risposte).
+    const fewer = plan([a, c], answered);
+    assert.deepEqual(fewer.ok && fewer.options.map((o) => o.id), [a, c], `togliere (${answered})`);
+    const swapped = plan([a], answered, { add: [{ label: "Un CRM in cloud" }] });
+    assert.deepEqual(swapped.ok && [swapped.options[0].id, swapped.options.length], [a, 2], `togliere due e aggiungerne una (${answered})`);
+    // Rinominare e aggiungere.
+    const renamed = plan([a, b, c], answered, { rename: { [a]: "Fogli di calcolo" }, add: [{ label: "Un CRM in cloud" }] });
+    assert.deepEqual(renamed.ok && renamed.options.map((o) => [o.id === a, o.label]), [[true, "Fogli di calcolo"], [false, "Gestionale"], [false, "Nessuno"], [false, "Un CRM in cloud"]]);
+    // «Altro» si spegne, e da singola si passa a multipla.
+    assert.equal(plan([a, b, c], answered, { allowOther: false }).ok, true, `«Altro» spento (${answered})`);
+    assert.equal(plan([a, b, c], answered, { type: "multi_choice" }).ok, true, `da singola a multipla (${answered})`);
+    // Un'opzione svuotata: si scrive, o si toglie con «Togli».
+    assert.deepEqual(plan([a, b, c], answered, { rename: { [a]: "  " } }), { ok: false, error: CH.errors.empty, field: "options" });
+  }
+  // «Al massimo», anche con risposte: si alza, si abbassa, nasce o si toglie (vale per le risposte nuove); sempre entro le scelte.
+  const multi = { type: "multi_choice" as const, options: storedChoiceOptions(tools.options) };
+  const multiRows = multi.options.map((o) => ({ id: o.id, label: o.label }));
+  const max = (to: string) => planChoice({ existing: multi, input: { type: "multi_choice", rows: multiRows, allowOther: false, maxChoices: to }, answered: true });
+  assert.deepEqual(
+    ["3", "1", "2", ""].map((to) => {
+      const p = max(to);
+      return p.ok ? (p.maxChoices ?? null) : p.error;
+    }),
+    [3, 1, 2, null],
+  );
+  assert.deepEqual(max("4"), { ok: false, error: "«Al massimo» va da 1 a 3.", field: "maxChoices" });
+  // Da multipla a singola, solo senza risposte: una risposta con più scelte non entrerebbe in una scelta singola.
+  const toSingle = (answered: boolean) => planChoice({ existing: multi, input: { type: "single_choice", rows: multiRows, allowOther: false, maxChoices: "" }, answered });
+  assert.equal(toSingle(false).ok, true);
+  assert.deepEqual(toSingle(true), { ok: false, error: CH.errors.typeLocked, field: "answerType" });
+  assert.equal(CH.errors.typeLocked, "La domanda ha già delle risposte: resta una scelta multipla. Per una scelta singola si può aggiungere una domanda nuova al posto di questa.");
+  // La nota del modulo di una domanda con risposte.
+  assert.equal(CH.answered, "Ci sono già risposte e restano salvate: un'opzione tolta, o «Altro» spento, smette di contare nei risultati. «Al massimo» vale per le risposte nuove; una scelta multipla non torna singola.");
+  // I blocchi di prima non ci sono più (le opzioni, «Altro», il massimo e le aree fermi con una risposta).
+  for (const gone of ["optionsLocked", "otherLocked", "maxLowered", "maxAdded", "emptyKept"]) assert.equal(gone in CH.errors, false, gone);
+  for (const gone of ["locked", "keptOption", "maxHintLocked"]) assert.equal(gone in CH, false, gone);
+  assert.equal("locked" in CH.areas, false);
   // «Ci sono risposte»: una scelta qualunque in un questionario inviato, anche di un'opzione che non c'è più; mai un
   // valore vuoto.
   const sent = (value: unknown) => [{ answers: [answer(Qcrm, value as AiReadinessAnswer["value"])] }];
@@ -340,46 +334,63 @@ test("(P1, privacy) with one submitted answer: the type, every option, «Altro»
   assert.equal(choiceAnswered(Qcrm.id, [{ answers: "non un elenco" }, { answers: [null, ["x"]] }]), false);
 });
 
-test("(privacy, races) a save relies on «no submitted answers» exactly when a submitted answer would refuse it", () => {
-  const options = storedChoiceOptions(crm.options);
-  const [a, b, c] = options.map((o) => o.id);
-  const single = { type: "single_choice" as const, options, allowOther: true };
-  const multi = { type: "multi_choice" as const, options, allowOther: false };
-  const rows = (ids: string[], more: string[] = [], rename: Record<string, string> = {}) => [
-    ...options.filter((o) => ids.includes(o.id)).map((o) => ({ id: o.id, label: rename[o.id] ?? o.label })),
-    ...more.map((label) => ({ id: "", label })),
-  ];
-  const input = (o: Partial<{ type: "single_choice" | "multi_choice"; rows: Array<{ id: string; label: string }>; allowOther: boolean; maxChoices: string }> = {}) => ({
-    type: "single_choice" as "single_choice" | "multi_choice",
-    rows: rows([a, b, c]),
-    allowOther: true,
+test("(races) only multi → single relies on «no submitted answers», and the write rechecks it; every other change goes with answers too", () => {
+  const options = storedChoiceOptions(tools.options);
+  const [a, b] = options.map((o) => o.id);
+  const multi = { type: "multi_choice" as const, options };
+  const single = { type: "single_choice" as const, options };
+  const input = (type: "single_choice" | "multi_choice", more: Partial<{ rows: Array<{ id: string; label: string }>; allowOther: boolean; maxChoices: string }> = {}) => ({
+    type,
+    rows: options.map((o) => ({ id: o.id, label: o.label })),
+    allowOther: false,
     maxChoices: "",
-    ...o,
+    ...more,
   });
   const needs = (i: Parameters<typeof planChoice>[0]) => {
     assert.equal(planChoice(i).ok, true, "senza risposte si può");
     return choiceNeedsNoAnswers(i);
   };
-  // Sì: il tipo, un'opzione tolta, «Altro» tolto, «Al massimo» nuovo o abbassato, le aree.
-  assert.equal(needs({ existing: single, input: input({ type: "multi_choice" }), answered: false }), true, "il tipo");
-  assert.equal(needs({ existing: single, input: input({ rows: rows([a, b]) }), answered: false }), true, "un'opzione tolta");
-  assert.equal(needs({ existing: single, input: input({ rows: rows([a], ["Posta", "Chat"]) }), answered: false }), true, "le opzioni sostituite");
-  assert.equal(needs({ existing: single, input: input({ allowOther: false }), answered: false }), true, "«Altro» tolto");
-  const multiInput = (maxChoices: string) => input({ type: "multi_choice", allowOther: false, maxChoices });
-  assert.equal(needs({ existing: multi, input: multiInput("2"), answered: false }), true, "«Al massimo» nuovo");
-  assert.equal(needs({ existing: { ...multi, maxChoices: 3 }, input: multiInput("2"), answered: false }), true, "«Al massimo» abbassato");
-  assert.equal(needs({ existing: single, input: input(), answered: false, areas: { saved: [VENDITE], next: [FINANZA] } }), true, "le aree");
-  assert.equal(needs({ existing: single, input: input(), answered: false, areas: { saved: [VENDITE], next: [] } }), true, "anche «per tutti»");
-  // No: rinominare, aggiungere, accendere «Altro», alzare o togliere «Al massimo», le stesse aree in un altro ordine.
-  assert.equal(needs({ existing: single, input: input({ rows: rows([a, b, c], [], { [a]: "Fogli di calcolo" }) }), answered: false }), false, "rinominare");
-  assert.equal(needs({ existing: single, input: input({ rows: rows([a, b, c], ["Un CRM in cloud"]) }), answered: false }), false, "aggiungere");
-  assert.equal(needs({ existing: { ...single, allowOther: false }, input: input({ allowOther: true }), answered: false }), false, "accendere «Altro»");
-  assert.equal(needs({ existing: { ...multi, maxChoices: 2 }, input: multiInput("3"), answered: false }), false, "alzare");
-  assert.equal(needs({ existing: { ...multi, maxChoices: 2 }, input: multiInput(""), answered: false }), false, "togliere il massimo");
-  assert.equal(needs({ existing: single, input: input(), answered: false, areas: { saved: [VENDITE, FINANZA], next: [FINANZA, VENDITE] } }), false);
-  // Una domanda nuova, o un salvataggio già deciso con risposte: niente da ricontrollare.
-  assert.equal(needs({ existing: null, input: input(), answered: false }), false);
-  assert.equal(choiceNeedsNoAnswers({ existing: single, input: input({ type: "multi_choice" }), answered: true }), false, "con risposte il piano stesso si rifiuta");
+  assert.equal(needs({ existing: multi, input: input("single_choice"), answered: false }), true, "da multipla a singola");
+  // Tutto il resto va anche con risposte: niente da ricontrollare.
+  assert.equal(needs({ existing: single, input: input("multi_choice"), answered: false }), false, "da singola a multipla");
+  assert.equal(needs({ existing: multi, input: input("multi_choice", { rows: options.filter((o) => o.id !== a).map((o) => ({ id: o.id, label: o.label })) }), answered: false }), false, "un'opzione tolta");
+  assert.equal(needs({ existing: multi, input: input("multi_choice", { rows: [{ id: b, label: "Posta" }, { id: "", label: "Chat" }] }), answered: false }), false, "le opzioni sostituite");
+  assert.equal(needs({ existing: multi, input: input("multi_choice", { allowOther: true }), answered: false }), false, "«Altro» acceso o spento");
+  assert.equal(needs({ existing: multi, input: input("multi_choice", { maxChoices: "1" }), answered: false }), false, "«Al massimo» nuovo o abbassato");
+  // Una domanda nuova, o un salvataggio già deciso con risposte (il piano stesso si rifiuta): niente da ricontrollare.
+  assert.equal(needs({ existing: null, input: input("single_choice"), answered: false }), false);
+  assert.equal(choiceNeedsNoAnswers({ existing: multi, input: input("single_choice"), answered: true }), false, "con risposte il piano stesso si rifiuta");
+});
+
+test("(owner's decision 12/12/2026) after the answers: an option removed or «Altro» off stop counting, the answers stay saved; «Altro» back on counts again; a lower maximum leaves the sent answers as they are", () => {
+  const all = people([
+    ["Vendite", 3, [answer(Qcrm, "optcrm000001")]],
+    ["Vendite", 1, [answer(Qcrm, "optcrm000002")]],
+    ["Vendite", 2, [answer(Qcrm, CHOICE_OTHER, "Uno strumento nostro")]],
+  ]);
+  const results = (question: AiReadinessQuestion) => choiceResults({ questions: [question], people: all, areas: AREAS, threshold: 3 })[0];
+  const counts = (question: AiReadinessQuestion) => {
+    const r = results(question);
+    return [r.answered, r.options?.map((o) => [o.label, o.count]), r.other?.count ?? null];
+  };
+  assert.deepEqual(counts(Qcrm), [6, [["Foglio di calcolo", 3], ["Gestionale", 1], ["Nessuno", 0]], 2]);
+  // «Gestionale» tolto: chi l'aveva scelto non conta più; la sua risposta resta salvata (le persone sono le stesse).
+  const withoutGestionale = { ...Qcrm, options: Qcrm.options!.filter((o) => o.value !== "optcrm000002") };
+  assert.deepEqual(counts(withoutGestionale), [5, [["Foglio di calcolo", 3], ["Nessuno", 0]], 2]);
+  // «Altro» spento: le due risposte con «Altro» non contano; riacceso, tornano.
+  assert.deepEqual(counts({ ...withoutGestionale, allowOther: false }), [3, [["Foglio di calcolo", 3], ["Nessuno", 0]], null]);
+  assert.deepEqual(counts({ ...withoutGestionale, allowOther: true }), [5, [["Foglio di calcolo", 3], ["Nessuno", 0]], 2]);
+  assert.equal(choiceAnswered(Qcrm.id, all.filter((p) => chosenValues(withoutGestionale, answerFor(p.answers, Qcrm.id)?.value).length === 0)), true, "le risposte che non contano restano «risposte»");
+  // Da singola a multipla: le risposte di prima contano come una scelta.
+  assert.deepEqual(counts({ ...Qcrm, answerType: "multi_choice" }), [6, [["Foglio di calcolo", 3], ["Gestionale", 1], ["Nessuno", 0]], 2]);
+  // Una multipla con «Al massimo» abbassato a 1: le risposte già inviate contano con tutte le loro scelte.
+  const both = people([["Finanza", 3, [answer(Qtools, ["opttool00001", "opttool00002"])]]]);
+  const lower = choiceResults({ questions: [{ ...Qtools, maxChoices: 1 }], people: both, areas: AREAS, threshold: 3 })[0];
+  assert.deepEqual([lower.answered, lower.options?.map((o) => o.count)], [3, [3, 3, 0]]);
+  // Il controllo conta le stesse persone dei risultati (`countedChoices`).
+  const scopes = choiceScopesOf({ questions: [withoutGestionale, Qtools] });
+  assert.deepEqual(countedChoices(scopes, (id) => ({ [Qcrm.id]: "optcrm000002", [Qtools.id]: ["opttool00003"] })[id]), [Qtools.id], "solo «Gestionale», tolta: non conta");
+  assert.deepEqual(countedChoices(scopes, (id) => ({ [Qcrm.id]: [CHOICE_OTHER], [Qtools.id]: [] })[id]), [Qcrm.id]);
 });
 
 test("(RB-1) answers: only the question's options, at most N, «Altro» with its text; the draft keeps what is valid", () => {
@@ -595,6 +606,20 @@ test("(P6) switching the areas, and changing a question's areas, pass the same c
   // A parità vince l'area: il messaggio resta quello del punteggio.
   const tie = [...many("v", "Vendite", 6, [Qcrm.id])];
   assert.deepEqual(regroupingReveals({ people: tie, unitAfter: (p) => (p.id === "v0" ? "Finanza" : p.unit), before: AREAS, after: AREAS, threshold: 5, questions: { before: [crmScope], after: [crmScope] } }), { ok: false, people: 1 });
+  // (Decisione del titolare, 12/12/2026) Con risposte le aree di una domanda cambiano, sempre da qui. Il rischio residuo
+  // dei due passi: {Vendite, Finanza} → {Logistica} → {Vendite} vanno uno per uno (ogni volta una parte non si vede),
+  // mentre il cambio diretto si rifiuta: la differenza è la persona di Finanza.
+  const pair: ChoiceScope = { id: Qcrm.id, areaIds: [VENDITE, FINANZA] };
+  const logistics: ChoiceScope = { id: Qcrm.id, areaIds: [LOGISTICA] };
+  const step = (from: ChoiceScope, to: ChoiceScope) => regroupingReveals({ people: group, unitAfter: same, before: AREAS, after: AREAS, threshold: 5, questions: { before: [from], after: [to] } });
+  assert.deepEqual([step(pair, logistics), step(logistics, crmScope)], [{ ok: true }, { ok: true }], "due passi: ognuno va");
+  assert.deepEqual(step(pair, crmScope), { ok: false, people: 1, question: Qcrm.id }, "in un passo solo si rifiuta");
+  // Lo stesso salvataggio cambia le aree e toglie un'opzione: chi conta dopo si legge con le opzioni di dopo
+  // (`choicesAfter`). Vendite 5; in Finanza 6, di cui 5 avevano scelto solo l'opzione tolta: dopo entra una persona sola.
+  const finance = [...many("v", "Vendite", 5, [Qcrm.id]), ...many("x", "Finanza", 5, [Qcrm.id]), ...many("f", "Finanza", 1, [Qcrm.id])];
+  const widen = { people: finance, unitAfter: same, before: AREAS, after: AREAS, threshold: 5, questions: { before: [crmScope], after: [wider] } };
+  assert.deepEqual(regroupingReveals(widen), { ok: true }, "con le opzioni di prima entrerebbero in 6: 5 → 11");
+  assert.deepEqual(regroupingReveals({ ...widen, choicesAfter: (p) => (p.id.startsWith("x") ? [] : p.choices) }), { ok: false, people: 1, question: Qcrm.id }, "5 → 6");
   // (Privacy) I messaggi: lo stesso testo del punteggio di un'area, senza quante persone né quale gruppo (prima «i
   // conteggi di una domanda a scelta … queste 3 persone»: diceva che la persona aveva risposto a quella domanda, e quante).
   assert.equal(AREA_ERRORS.revealsChange("options"), "Ora non si può: si capirebbero le risposte di singole persone. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
@@ -724,18 +749,30 @@ test("(P7) Excel: «Domande a scelta» with question, option, count and %; below
   assert.equal(READINESS_TEXT.results.choiceBelow(1), "sotto soglia: serve 1 risposta");
 });
 
-test("(RB-1) «Risposte singole» of a choice question removed after the answers: «Altro: testo» from the stored text, «Altro» without it, never __altro__", () => {
+test("(RB-1, owner's decision 12/12/2026) «Risposte singole»: an option removed after the answers, or a whole question removed, says «Opzione tolta», never an id; «Altro: testo» also while «Altro» is off; never __altro__", () => {
   const payload = exportPayload(true);
+  const sent = (i: number, ...given: AiReadinessAnswer[]) => ({ respondentId: `r${i}`, pseudonymousId: `p${i}`, status: "submitted", answers: given, derivedScores: {}, submittedAt: null });
   const answers = [
-    { respondentId: "r0", pseudonymousId: "p0", status: "submitted", answers: [answer(Qcrm, CHOICE_OTHER, "Un programma nostro")], derivedScores: {}, submittedAt: null },
-    { respondentId: "r1", pseudonymousId: "p1", status: "submitted", answers: [answer(Qcrm, CHOICE_OTHER)], derivedScores: {}, submittedAt: null },
-    { respondentId: "r2", pseudonymousId: "p2", status: "submitted", answers: [answer(Qtools, ["opttool00001", CHOICE_OTHER], "Uno mio")], derivedScores: {}, submittedAt: null },
+    sent(0, answer(Qcrm, CHOICE_OTHER, "Un programma nostro")),
+    sent(1, answer(Qcrm, CHOICE_OTHER)),
+    sent(2, answer(Qtools, ["opttool00001", CHOICE_OTHER], "Uno mio")),
   ];
+  const singles = (definition: typeof template, responses = answers) =>
+    (XLSX.utils.sheet_to_json(XLSX.read(buildAiReadinessExcelBuffer({ ...payload, template: definition, responses }), { type: "buffer" }).Sheets["Risposte singole"]) as Array<Record<string, unknown>>).map((row) => row.Risposta);
+  // Tutta la domanda tolta: le opzioni non hanno più un testo.
   const removedBoth = { ...template, questions: template.questions.filter((q) => q.id !== Qcrm.id && q.id !== Qtools.id) };
-  const book = XLSX.read(buildAiReadinessExcelBuffer({ ...payload, template: removedBoth, responses: answers }), { type: "buffer" });
-  const values = (XLSX.utils.sheet_to_json(book.Sheets["Risposte singole"]) as Array<Record<string, unknown>>).map((row) => row.Risposta);
-  assert.deepEqual(values, ["Altro: Un programma nostro", "Altro", "opttool00001, Altro: Uno mio"]);
-  assert.ok(!JSON.stringify(values).includes(CHOICE_OTHER));
+  assert.deepEqual(singles(removedBoth), ["Altro: Un programma nostro", "Altro", "Opzione tolta, Altro: Uno mio"]);
+  // Un'opzione tolta da una domanda che c'è ancora, e «Altro» spento: la risposta com'è salvata, con le parole.
+  const trimmed = { ...template, questions: template.questions.map((q) => (q.id === Qtools.id ? { ...q, options: q.options!.filter((o) => o.value !== "opttool00001") } : q.id === Qcrm.id ? { ...q, allowOther: false } : q)) };
+  const kept = [sent(0, answer(Qcrm, CHOICE_OTHER, "Un programma nostro")), sent(1, answer(Qtools, ["opttool00001", "opttool00002"]))];
+  assert.deepEqual(singles(trimmed, kept), ["Altro: Un programma nostro", "Opzione tolta, Traduttore"]);
+  assert.equal(READINESS_TEXT.files.removedOption, "Opzione tolta");
+  const all = JSON.stringify([...singles(removedBoth), ...singles(trimmed, kept)]);
+  assert.ok(!all.includes(CHOICE_OTHER) && !/opt(?:tool|crm)\d/.test(all), all);
+  // Una domanda del modello tolta (non aggiunta): il valore di sempre, come prima.
+  const base = AI_READINESS_SYSTEM_TEMPLATE.questions.find((q) => q.answerType === "single_choice")!;
+  const withoutBase = { ...template, questions: template.questions.filter((q) => q.id !== base.id) };
+  assert.deepEqual(singles(withoutBase, [sent(0, answer(base, base.options![0].value))]), [base.options![0].value]);
 });
 
 test("(privacy) «Risposte singole»: only submitted questionnaires, never a draft", () => {

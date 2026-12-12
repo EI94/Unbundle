@@ -64,7 +64,6 @@ import {
   CHOICE_OTHER_SUFFIX,
   QUESTION_HELP_MAX,
   QUESTION_LABEL_MAX,
-  addedChoiceQuestion,
   canLimitByArea,
   choiceAnswered,
   choiceNeedsNoAnswers,
@@ -627,10 +626,10 @@ export async function customizeAssessmentQuestionAction(
   const areaIdsInput = formData.has("areasShown") ? selectedStrings(formData, "areaIds") : null;
   const areasClear = formData.get(AREAS_CLEAR_FIELD) === "1";
   let limitsChanged = false;
-  // (RB-1) Le risposte inviate: con una risposta a una domanda a scelta, quello che resta fermo (`planChoice`).
+  // (RB-1) Le risposte inviate: con una risposta a una domanda a scelta, una multipla non torna singola (`planChoice`).
   const submittedResponses = (await listResponsesByAssessment(assessmentId)).filter((r) => r.status === "submitted");
-  // (Privacy, gare) Le domande a scelta il cui cambio conta su «nessuna risposta inviata» (`choiceNeedsNoAnswers`): la
-  // scrittura lo ricontrolla nella stessa istruzione, perché le risposte sono lette una volta sola, qui.
+  // (Gare) Le domande a scelta il cui cambio conta su «nessuna risposta inviata» (`choiceNeedsNoAnswers`: da multipla a
+  // singola): la scrittura lo ricontrolla nella stessa istruzione, perché le risposte sono lette una volta sola, qui.
   const unanswered: string[] = [];
   const choiceInput = (type: ChoiceType) => ({
     type,
@@ -687,19 +686,19 @@ export async function customizeAssessmentQuestionAction(
     const custom = added.find((q) => q.id === questionId);
     if (custom) {
       const savedAreas = storedAreaIds(custom.areaIds);
-      // (RB-2) Le aree della domanda: quelle tolte dall'elenco restano (se non si toglie il limite), le altre seguono le spunte.
+      // (RB-2) Le aree della domanda: quelle tolte dall'elenco restano (se non si toglie il limite), le altre seguono le
+      // spunte. Cambiate, passano dal controllo unico dei raggruppamenti (qui sotto, `writeQuestionOverrides`), anche con
+      // risposte inviate.
       let nextAreas = planQuestionAreas(savedAreas, areaIdsInput, areas, areasClear);
       // (RB-1, P1) Una domanda a scelta: le opzioni (con il loro id: rinominare tiene le risposte), il tipo, «Altro» e il
-      // massimo. (Privacy) Con una risposta inviata il tipo, ogni opzione, «Altro» e le aree restano, e il massimo non
-      // scende: lo stesso rifiuto qualunque sia la risposta.
+      // massimo. (Decisione del titolare, 12/12/2026: «più lasco») Anche con risposte inviate si cambia tutto, tranne da
+      // multipla a singola; le risposte restano salvate e una scelta che la domanda non ha più smette di contare.
       if (isChoiceType(custom.answerType)) {
         const asked = formString(formData, "answerType");
-        const view = addedChoiceQuestion(custom);
         const decision = {
-          existing: { type: custom.answerType, options: storedChoiceOptions(custom.options), allowOther: custom.allowOther === true, ...(view?.maxChoices ? { maxChoices: view.maxChoices } : {}) },
+          existing: { type: custom.answerType, options: storedChoiceOptions(custom.options) },
           input: choiceInput(isChoiceType(asked) ? asked : custom.answerType),
           answered: choiceAnswered(custom.id, submittedResponses),
-          areas: { saved: savedAreas, next: nextAreas },
         };
         const plan = planChoice(decision);
         if (!plan.ok) return errorState(plan.error, { [plan.field]: plan.error });

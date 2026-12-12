@@ -396,3 +396,66 @@ test("(privacy, races) a save that relied on «no submitted answers» writes onl
   assert.equal(choice.choiceAnswered(MULTI, responses), true);
   await q(`DELETE FROM ai_readiness_assessments WHERE id = $1`, [G]);
 });
+
+test("(owner's decision 12/12/2026: «più lasco») with answers: «Altro» off and options removed stop counting while the answers stay saved; a save that also changes the areas counts the people after with the new options", opts, async () => {
+  const template = await air.ensureAiReadinessSystemTemplate();
+  const CANALE = "custom-canale01";
+  const [posta, chat, telefono] = [
+    { id: "optcanale001", label: "Posta" },
+    { id: "optcanale002", label: "Chat" },
+    { id: "optcanale003", label: "Telefono" },
+  ];
+  const canale = (o: Partial<AiReadinessCustomQuestion> = {}): AiReadinessCustomQuestion => ({
+    id: CANALE,
+    sectionId: "adoption-usage",
+    label: "Quale canale usi di più con i clienti?",
+    answerType: "single_choice",
+    options: [posta, chat, telefono],
+    allowOther: true,
+    areaIds: [V],
+    ...o,
+  });
+  const questions = (...choices: AiReadinessCustomQuestion[]): AiReadinessTemplateOverrides => ({ removed: [], edited: {}, added: [], choices });
+  const areas = { enabled: true, allowOther: false, list: [{ id: V, name: "Vendite" }, { id: F, name: "Finanza" }], transversal: [] };
+  const H = (
+    await air.createAiReadinessAssessment({
+      organizationId: ids.org,
+      workspaceId: ids.ws,
+      templateId: template.id,
+      name: "Rilevazione dei canali",
+      status: "open",
+      aggregationThreshold: 5,
+      scoringConfig: { version: "ai-readiness-core-1", areas, ...storage(questions(canale())) },
+    })
+  ).id;
+  const sent = (value: string, other?: string) => ({ questionId: CANALE, value, ...(other ? { other } : {}), answerType: "single_choice", sectionId: "adoption-usage", pillarId: "adoption", answeredAt: "2026-12-12T10:00:00.000Z" });
+  // Vendite: 5 «Posta» e 1 «Altro»; Finanza (fuori dalle aree della domanda): 5 «Telefono» e 1 «Chat».
+  for (let n = 0; n < 5; n++) await person("Vendite", { assessment: H, answers: [sent(posta.id)] });
+  await person("Vendite", { assessment: H, answers: [sent(choice.CHOICE_OTHER, "Un piccione viaggiatore")] });
+  for (let n = 0; n < 5; n++) await person("Finanza", { assessment: H, answers: [sent(telefono.id)] });
+  await person("Finanza", { assessment: H, answers: [sent(chat.id)] });
+  const counts = async () => {
+    const c = (await air.getAiReadinessDashboard(H))!.choices!.find((x) => x.id === CANALE)!;
+    return [c.answered, c.options?.map((o) => [o.label, o.count]) ?? null, c.other?.count ?? null];
+  };
+  assert.deepEqual(await counts(), [6, [["Posta", 5], ["Chat", 0], ["Telefono", 0]], 1]);
+  // «Altro» spento: la risposta resta salvata e non conta; riacceso, torna.
+  assert.deepEqual(await db.saveQuestionOverrides({ assessmentId: H, before: await saved(H), after: questions(canale({ allowOther: false })) }), { ok: true });
+  assert.deepEqual(await counts(), [5, [["Posta", 5], ["Chat", 0], ["Telefono", 0]], null]);
+  assert.equal((await q(`SELECT count(*)::int AS n FROM ai_readiness_responses WHERE assessment_id = $1 AND answers::text LIKE '%piccione%'`, [H]))[0].n, 1, "il testo di «Altro» resta salvato");
+  assert.deepEqual(await db.saveQuestionOverrides({ assessmentId: H, before: await saved(H), after: questions(canale()) }), { ok: true });
+  assert.deepEqual(await counts(), [6, [["Posta", 5], ["Chat", 0], ["Telefono", 0]], 1]);
+  // Le aree e le opzioni nello stesso salvataggio: con Finanza e senza «Telefono» entra solo chi in Finanza ha scelto
+  // «Chat» (6 → 7): il controllo lo conta con le opzioni di dopo e rifiuta (con quelle di prima entrerebbero in 6).
+  const raw = await saved(H);
+  assert.deepEqual(await db.writeQuestionOverrides({ assessmentId: H, before: raw, after: questions(canale({ areaIds: [V, F], options: [posta, chat] })) }), { ok: false, reason: "reveals", people: 1, question: CANALE });
+  assert.deepEqual(await saved(H), raw, "niente scritto");
+  // Senza «Telefono» e «Chat» (con un'opzione nuova) non entra nessuno: va.
+  const fax = { id: "optcanale004", label: "Fax" };
+  assert.ok((await db.writeQuestionOverrides({ assessmentId: H, before: raw, after: questions(canale({ areaIds: [V, F], options: [posta, fax] })) })).ok);
+  assert.deepEqual(await counts(), [6, [["Posta", 5], ["Fax", 0]], 1]);
+  // Nessuna risposta si è persa: le scelte di opzioni tolte restano com'erano.
+  assert.equal((await q(`SELECT count(*)::int AS n FROM ai_readiness_responses WHERE assessment_id = $1 AND status = 'submitted'`, [H]))[0].n, 12);
+  assert.equal((await q(`SELECT count(*)::int AS n FROM ai_readiness_responses WHERE assessment_id = $1 AND answers::text LIKE '%optcanale003%'`, [H]))[0].n, 5);
+  await q(`DELETE FROM ai_readiness_assessments WHERE id = $1`, [H]);
+});

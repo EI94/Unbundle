@@ -759,40 +759,43 @@ test("(privacy) «Domande»: the page tells the editor only that a choice questi
   assert.match(await serverPayload(await questionsPage.default({ params: Promise.resolve({ workspaceId: WS, assessmentId: AS }), searchParams: Promise.resolve({}) })), /"answeredChoices":\[\]/);
 });
 
-test("(privacy) the edit form of a choice question with answers: every option stays the same way, «Altro», the type and the areas stay, the maximum only goes up", async () => {
+test("(owner's decision 12/12/2026: «più lasco») the edit form of a choice question with answers: every option can go, «Altro», the maximum and the areas change, a note says what happens to the answers; a multiple choice does not go back to single", async () => {
   const question = applyTemplateOverrides(template, { choices: [CHOICE_Q] }).questions.find((q) => q.id === CHOICE_Q.id)!;
   const areas = { active: true, list: [{ id: "area00000", name: "Vendite" }, { id: "area00001", name: "Finanza" }] };
   const html = await questionForm({ op: "edit", question, areas, answered: true });
-  // Ogni opzione salvata ha «Togli» spento, con la stessa etichetta che non dice quale è stata scelta.
-  const removers = tagsOf(html, "button").filter((tag) => /aria-label="L(?:'|&#x27;)opzione/.test(tag));
+  // Ogni opzione salvata ha il suo «Togli», acceso.
+  const removers = tagsOf(html, "button").filter((tag) => tag.includes('aria-label="Togli l'));
   assert.equal(removers.length, 3);
-  for (const [i, tag] of removers.entries()) {
-    assert.match(tag, /disabled=""/);
-    assert.ok(tag.includes(`aria-label="L&#x27;opzione ${i + 1} resta: la domanda ha già delle risposte"`) || tag.includes(`aria-label="L'opzione ${i + 1} resta: la domanda ha già delle risposte"`), tag);
-  }
-  assert.ok(visibleText(html).includes("La domanda ha già delle risposte: il tipo, le opzioni e le aree restano."));
-  // Il tipo: spento, e viaggia nascosto. «Altro»: spento e acceso, viaggia nascosto.
-  assert.ok(tagsOf(html, "select").some((tag) => tag.includes('disabled=""')));
-  assert.ok(tagsOf(html, "input").some((tag) => tag.includes('name="answerType"') && tag.includes('type="hidden"') && tag.includes('value="multi_choice"')));
-  assert.ok(tagsOf(html, "input").some((tag) => tag.includes('name="allowOther"') && tag.includes('type="hidden"') && tag.includes('value="on"')));
-  // Il massimo: da 2 in su.
-  const max = tagsOf(html, "input").find((tag) => tag.includes('name="maxChoices"'))!;
-  assert.match(max, /min="2"/);
-  assert.ok(visibleText(html).includes("Con delle risposte si può alzare o lasciare vuoto, non abbassare."));
-  // Le aree: si leggono, non si cambiano; il modulo non le manda.
-  assert.ok(html.includes('data-testid="question-areas-locked"'));
-  assert.ok(visibleText(html).includes("Questa domanda ha già delle risposte: le sue aree non cambiano più. Per altre aree si può aggiungere una domanda nuova."));
-  assert.ok(!html.includes('name="areasShown"') && !html.includes('name="areaIds"'));
-  // Senza risposte: tutto si cambia.
+  assert.ok(removers.every((tag) => !/\sdisabled=/.test(tag)), removers.join("\n"));
+  assert.ok(!tagsOf(html, "button").some((tag) => /aria-label="L(?:'|&#x27;)opzione/.test(tag)), "nessuna opzione «resta»");
+  // La nota, letta con il tipo.
+  const note = "Ci sono già risposte e restano salvate: un'opzione tolta, o «Altro» spento, smette di contare nei risultati. «Al massimo» vale per le risposte nuove; una scelta multipla non torna singola.";
+  assert.ok(visibleText(html).includes(note));
+  assert.match(html, /<p id="([^"]+)-risposte" class="text-xs text-muted-foreground" data-testid="question-answered-note">/);
+  const select = tagsOf(html, "select").find((tag) => tag.includes('name="answerType"'))!;
+  assert.match(select, /aria-describedby="[^"]+-risposte"/);
+  assert.ok(!select.includes("disabled"), "il menu del tipo è acceso");
+  // Una multipla con risposte: «Scelta singola» spenta; multipla resta scelta.
+  assert.match(html, /<option value="single_choice" disabled="">Scelta singola \(non entra nel punteggio\)<\/option>/);
+  assert.match(html, /<option value="multi_choice" selected="">/);
+  // «Altro», il massimo e le aree si cambiano: niente di nascosto o di sola lettura.
+  const inputs = tagsOf(html, "input");
+  assert.ok(inputs.some((tag) => tag.includes('type="checkbox"') && tag.includes('name="allowOther"') && !tag.includes("disabled")));
+  assert.ok(!inputs.some((tag) => tag.includes('type="hidden"') && (tag.includes('name="allowOther"') || tag.includes('name="answerType"'))));
+  const max = inputs.find((tag) => tag.includes('name="maxChoices"'))!;
+  assert.match(max, /min="1"/);
+  assert.doesNotMatch(max, /readOnly/);
+  assert.ok(html.includes('name="areasShown"') && !html.includes("question-areas-locked"));
+  for (const gone of ["resta: la domanda ha già delle risposte", "il tipo, le opzioni e le aree restano", "le sue aree non cambiano più", "non abbassare"]) assert.ok(!visibleText(html).includes(gone), gone);
+  // Una singola con risposte: diventa multipla; nessuna voce spenta.
+  const single = applyTemplateOverrides(template, { choices: [{ ...CHOICE_Q, answerType: "single_choice", maxChoices: undefined }] }).questions.find((q) => q.id === CHOICE_Q.id)!;
+  const singleHtml = await questionForm({ op: "edit", question: single, areas, answered: true });
+  assert.ok(!tagsOf(singleHtml, "option").some((tag) => tag.includes("disabled")));
+  assert.ok(visibleText(singleHtml).includes(note));
+  // Senza risposte: nessuna nota, nessuna voce spenta.
   const free = await questionForm({ op: "edit", question, areas, answered: false });
-  const freeRemovers = tagsOf(free, "button").filter((tag) => tag.includes("aria-label=\"Togli l"));
-  assert.ok(freeRemovers.length === 3 && freeRemovers.every((tag) => !/\sdisabled=/.test(tag)), freeRemovers.join("\n"));
+  assert.ok(!free.includes("question-answered-note") && !tagsOf(free, "option").some((tag) => tag.includes("disabled")));
   assert.ok(free.includes('name="areasShown"'));
-  assert.match(tagsOf(free, "input").find((tag) => tag.includes('name="maxChoices"'))!, /min="1"/);
-  // Con risposte date senza un massimo, il massimo resta vuoto.
-  const unlimited = applyTemplateOverrides(template, { choices: [{ ...CHOICE_Q, maxChoices: undefined }] }).questions.find((q) => q.id === CHOICE_Q.id)!;
-  const fixed = await questionForm({ op: "edit", question: unlimited, areas, answered: true });
-  assert.match(tagsOf(fixed, "input").find((tag) => tag.includes('name="maxChoices"'))!, /readOnly=""/);
 });
 
 test("(RB-2) the areas of a question: a saved area no longer in the list stays (hidden) until «Togli il limite»; scale questions have no areas", async () => {

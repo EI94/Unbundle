@@ -48,8 +48,8 @@ export default async function AiReadinessQuestionsPage({
   const responses = await listResponsesByAssessment(assessmentId);
   const submitted = responses.filter((r) => r.status === "submitted");
   const hasResponses = submitted.length > 0;
-  // (RB-1, privacy) Le domande a scelta aggiunte con almeno una risposta inviata: il tipo, ogni opzione, «Altro» e le aree
-  // restano. Al modulo arriva solo questo, «ci sono risposte»: mai quali opzioni sono state scelte, mai i conteggi.
+  // (RB-1) Le domande a scelta aggiunte con almeno una risposta inviata: il modulo lo dice in una nota, e una multipla non
+  // torna singola. Al modulo arriva solo questo, «ci sono risposte»: mai quali opzioni sono state scelte, mai i conteggi.
   const answeredChoices = bundle.templateDefinition.questions.filter((question) => isAddedChoice(question) && choiceAnswered(question.id, submitted)).map((question) => question.id);
   // (RB-2) Le aree della rilevazione, per «Solo per alcune aree»: accese si scelgono, spente il limite resta e lo si dice.
   const areasConfig = areasConfigOf(bundle.assessment.scoringConfig);

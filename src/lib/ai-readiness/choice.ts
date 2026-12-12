@@ -5,9 +5,10 @@
  * - **RB-1 «Scelta singola» e «Scelta multipla»** (P1, P2): le opzioni le scrive chi gestisce la rilevazione, da 2 a 20,
  *   ognuna al massimo 120 caratteri, nessun doppione a parte maiuscole e minuscole, ognuna con un id fisso: rinominarla
  *   tiene le sue risposte. «Altro (specificare)» e, per la multipla, «al massimo N scelte» sono facoltativi. Fuori da
- *   ogni punteggio (`unscored`). (Privacy) Con una risposta inviata il tipo, ogni opzione, «Altro» e le aree restano, e il
- *   massimo si alza o si toglie, mai si abbassa: il rifiuto dipende solo da «ci sono risposte», mai da quale opzione è
- *   stata scelta. Rinominare e aggiungere si può sempre.
+ *   ogni punteggio (`unscored`). (Decisione del titolare, 12/12/2026: «più lasco») Anche con risposte inviate si
+ *   rinominano, si aggiungono e si tolgono opzioni, «Altro» si spegne, «Al massimo» cambia come si vuole e la singola
+ *   diventa multipla: le risposte restano salvate, e una scelta che la domanda non ha più smette di contare
+ *   (`chosenValues`). Solo da multipla a singola serve che nessuno abbia ancora risposto.
  * - **RB-2** (P5): con le aree predefinite accese, una domanda aggiunta a scelta o a risposta libera può valere solo per
  *   alcune aree: la vede chi sta in una di quelle aree quando comincia (`areaAtStart`, scritta alla prima risposta
  *   salvata); «Trasversale» e «Da abbinare» no. Con le aree spente i limiti restano salvati ma non valgono: la vedono
@@ -185,6 +186,18 @@ export function addedChoiceQuestion(custom: AiReadinessCustomQuestion): Pick<AiR
  */
 export function choiceScopesOf(definition: Pick<AiReadinessTemplateDefinition, "questions">): Array<ChoiceScope & { question: Pick<AiReadinessQuestion, "answerType" | "options" | "allowOther"> }> {
   return definition.questions.filter(isAddedChoice).map((question) => ({ id: question.id, areaIds: [...(question.areaIds ?? [])], question }));
+}
+
+/**
+ * (P6) Le domande a scelta (`scopes`, da `choiceScopesOf`) in cui conta una persona che ha inviato le risposte: la sua
+ * risposta (`valueOf`) ha almeno una scelta che la domanda ha ancora (`chosenValues`), come la contano i risultati. Una
+ * scelta di un'opzione tolta, o «Altro» mentre è spento, non conta.
+ */
+export function countedChoices(
+  scopes: ReadonlyArray<{ id: string; question: Pick<AiReadinessQuestion, "answerType" | "options" | "allowOther"> }>,
+  valueOf: (questionId: string) => unknown,
+): string[] {
+  return scopes.filter((scope) => chosenValues(scope.question, valueOf(scope.id)).length > 0).map((scope) => scope.id);
 }
 
 // ── Le risposte ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -367,9 +380,9 @@ function hasChoice(value: unknown): boolean {
 }
 
 /**
- * (Privacy) Una domanda ha già almeno una risposta inviata: in un questionario inviato c'è una scelta per lei, qualunque
- * sia (anche un'opzione che la domanda non ha più) e in qualunque area. È l'unica cosa che decide che cosa resta fermo
- * nella domanda (`planChoice`) e che arriva al modulo di chi gestisce: mai quali opzioni sono state scelte. La stessa
+ * Una domanda ha già almeno una risposta inviata: in un questionario inviato c'è una scelta per lei, qualunque sia (anche
+ * un'opzione che la domanda non ha più) e in qualunque area. Decide se una scelta multipla può tornare singola
+ * (`planChoice`) e arriva al modulo di chi gestisce per la sua nota: mai quali opzioni sono state scelte. La stessa
  * regola, una per una, la ricontrolla in SQL la scrittura delle domande (`unanswered` di `saveQuestionOverrides`): una
  * scelta non vuota, in una qualunque voce della domanda.
  */
@@ -393,28 +406,32 @@ export type ChoicePlan =
   | { ok: true; type: ChoiceType; options: ChoiceOption[]; allowOther: boolean; maxChoices?: number }
   | { ok: false; error: string; field: string };
 
+/** Da multipla a singola: una risposta inviata con più scelte non entrerebbe più nella domanda. */
+function multiToSingle(i: { existing: { type: ChoiceType } | null; input: { type: ChoiceType } }): boolean {
+  return i.existing?.type === "multi_choice" && i.input.type === "single_choice";
+}
+
 /**
  * P1: una domanda a scelta nuova (`existing` null) o modificata. Le righe con l'id di un'opzione che c'era la tengono
  * (rinominarla tiene le sue risposte); le altre nascono con un id nuovo. Con «Altro (specificare)» nessuna opzione si
- * chiama «Altro». (Privacy) Con una risposta inviata (`answered`): il tipo non cambia, nessuna opzione e nemmeno «Altro»
- * si toglie, il massimo si alza o si toglie ma non si abbassa, le aree (`areas`, le salvate e quelle chieste) non
- * cambiano; si rinomina e si aggiunge. Il rifiuto è lo stesso per ogni opzione: dipende solo da «ci sono risposte», mai da
- * quali opzioni sono state scelte. Le aree restano perché due cambi che passano il controllo uno per uno ({Sales,
- * Marketing} → {Finance} → {Sales}) insieme rivelerebbero le scelte di chi sta in Marketing.
+ * chiama «Altro». (Decisione del titolare, 12/12/2026: «più lasco») Anche con una
+ * risposta inviata (`answered`) si rinominano, si aggiungono e si tolgono opzioni, «Altro» si spegne e si riaccende,
+ * «Al massimo» si alza, si abbassa, nasce o si toglie, e la singola diventa multipla. Le risposte inviate restano salvate
+ * com'erano: una scelta di un'opzione tolta, o «Altro» mentre è spento, non conta più nei risultati (`chosenValues`;
+ * riacceso, «Altro» torna a contare); «Al massimo» vale per le risposte nuove. Solo da multipla a singola si rifiuta,
+ * con risposte: una risposta con più scelte non entrerebbe in una scelta singola (integrità dei dati). Le aree della
+ * domanda non sono di questo piano: passano dal controllo unico dei raggruppamenti (`writeQuestionOverrides`).
  */
 export function planChoice(i: {
-  existing: { type: ChoiceType; options: readonly ChoiceOption[]; allowOther: boolean; maxChoices?: number } | null;
+  existing: { type: ChoiceType; options: readonly ChoiceOption[] } | null;
   input: ChoiceInput;
   answered: boolean;
-  areas?: { saved: readonly string[]; next: readonly string[] };
   newId?: () => string;
 }): ChoicePlan {
   const E = C.errors;
   const newId = i.newId ?? newOptionId;
   const existing = i.existing;
-  const locked = Boolean(existing && i.answered);
-  if (existing && existing.type !== i.input.type && locked) return { ok: false, error: E.typeLocked, field: "answerType" };
-  if (locked && i.areas && !sameAreaIds(i.areas.saved, i.areas.next)) return { ok: false, error: C.areas.locked, field: "areaIds" };
+  if (existing && i.answered && multiToSingle(i)) return { ok: false, error: E.typeLocked, field: "answerType" };
   const known = new Map((existing?.options ?? []).map((option) => [option.id, option]));
   const used = new Set<string>();
   const keys = new Set<string>();
@@ -423,8 +440,8 @@ export function planChoice(i: {
     const label = cleanOptionLabel(row.label);
     const kept = known.has(row.id) && !used.has(row.id);
     if (!label) {
-      // Svuotata: si scrive, o (senza risposte) si toglie.
-      if (kept) return { ok: false, error: locked ? E.emptyKept : E.empty, field: "options" };
+      // Svuotata: si scrive, o si toglie con «Togli».
+      if (kept) return { ok: false, error: E.empty, field: "options" };
       continue;
     }
     if (label.length > CHOICE_OPTION_MAX) return { ok: false, error: E.tooLong(CHOICE_OPTION_MAX), field: "options" };
@@ -439,10 +456,7 @@ export function planChoice(i: {
   }
   if (options.length < CHOICE_OPTIONS_MIN) return { ok: false, error: E.tooFew(CHOICE_OPTIONS_MIN), field: "options" };
   if (options.length > CHOICE_OPTIONS_MAX) return { ok: false, error: E.tooMany(CHOICE_OPTIONS_MAX), field: "options" };
-  if (existing && locked) {
-    if (existing.options.some((option) => !used.has(option.id))) return { ok: false, error: E.optionsLocked, field: "options" };
-    if (existing.allowOther && !i.input.allowOther) return { ok: false, error: E.otherLocked, field: "allowOther" };
-  }
+  // «Al massimo» da 1 al numero delle scelte; con risposte vale per quelle nuove: le inviate contano come sono.
   let maxChoices: number | undefined;
   const rawMax = i.input.maxChoices.trim();
   if (i.input.type === "multi_choice" && rawMax) {
@@ -451,22 +465,18 @@ export function planChoice(i: {
     if (!Number.isInteger(n) || n < 1 || n > choosable) return { ok: false, error: E.maxRange(choosable), field: "maxChoices" };
     maxChoices = n;
   }
-  // Con risposte il massimo non scende: un massimo nuovo dove non c'era, o più basso, lascerebbe fuori scelte già fatte.
-  if (existing && locked && maxChoices !== undefined && (existing.maxChoices === undefined || maxChoices < existing.maxChoices)) {
-    return { ok: false, error: existing.maxChoices === undefined ? E.maxAdded : E.maxLowered(existing.maxChoices), field: "maxChoices" };
-  }
   return { ok: true, type: i.input.type, options, allowOther: i.input.allowOther, ...(maxChoices ? { maxChoices } : {}) };
 }
 
 /**
- * (Privacy, gare) Una modifica di una domanda a scelta decisa su «nessuna risposta inviata» che con una risposta non si
- * potrebbe fare: lo stesso giudizio di `planChoice` con `answered` (il tipo cambiato, un'opzione o «Altro» tolti, «Al
- * massimo» abbassato o nuovo, le aree cambiate). La sua scrittura deve trovare la domanda ancora senza risposte inviate
- * (`unanswered` di `saveQuestionOverrides` e `writeQuestionOverrides`): una prima risposta arrivata dopo la lettura la
- * fa riprovare, e riprovando il modulo dice che cosa resta fermo. Rinominare e aggiungere non ne hanno bisogno.
+ * (Gare) Il solo cambio di una domanda a scelta che conta su «nessuna risposta inviata»: da multipla a singola, deciso
+ * senza risposte (con risposte `planChoice` lo rifiuta). La sua scrittura deve trovare la domanda ancora senza risposte
+ * inviate (`unanswered` di `saveQuestionOverrides` e `writeQuestionOverrides`): una prima risposta arrivata dopo la
+ * lettura la fa riprovare, e riprovando il modulo dice che la domanda resta multipla. Ogni altro cambio va anche con
+ * risposte, e non ne ha bisogno.
  */
 export function choiceNeedsNoAnswers(i: Parameters<typeof planChoice>[0]): boolean {
-  return i.existing !== null && !i.answered && !planChoice({ ...i, answered: true }).ok;
+  return i.existing !== null && !i.answered && multiToSingle(i);
 }
 
 // ── P3: i conteggi ───────────────────────────────────────────────────────────────────────────────────────────────────
