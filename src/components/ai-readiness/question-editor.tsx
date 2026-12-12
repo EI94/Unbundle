@@ -6,7 +6,7 @@ import {
   customizeAssessmentQuestionAction,
   type AiReadinessActionState,
 } from "@/lib/actions/ai-readiness";
-import { CHOICE_OPTIONS_MAX, CHOICE_OPTION_MAX, QUESTION_HELP_MAX, QUESTION_LABEL_MAX, canLimitByArea, isAddedChoice, isChoiceType } from "@/lib/ai-readiness/choice";
+import { AREAS_CLEAR_FIELD, CHOICE_OPTIONS_MAX, CHOICE_OPTION_MAX, QUESTION_HELP_MAX, QUESTION_LABEL_MAX, canLimitByArea, isAddedChoice, isChoiceType } from "@/lib/ai-readiness/choice";
 import { READINESS_TEXT } from "@/lib/ai-readiness/dashboard-text";
 import type { AiReadinessQuestion } from "@/lib/ai-readiness/types";
 import { CONFIRM_TEXT } from "@/lib/confirm-text";
@@ -409,9 +409,10 @@ function AreasField({ idBase, question, areas, locked, error }: { idBase: string
 }
 
 /**
- * Le spunte delle aree. Le aree salvate che non sono più nell'elenco restano, nascoste nel modulo (il server le tiene):
- * correggere il testo non toglie un limite, e una domanda per un'area eliminata non passa a tutti senza volerlo. «Togli
- * il limite» le toglie, con tutte le spunte: quando si salva, la vedono tutti.
+ * Le spunte delle aree. Le aree salvate che non sono più nell'elenco le tiene il server (`planQuestionAreas`): correggere
+ * il testo non toglie un limite, e una domanda per un'area eliminata non passa a tutti senza volerlo. Il modulo le
+ * rimanda anche, nascoste, come prima. «Togli il limite» toglie le spunte e manda il segno esplicito (`AREAS_CLEAR_FIELD`):
+ * quando si salva, la vedono tutti.
  */
 function AreasChoice({ idBase, saved, list, error }: { idBase: string; saved: readonly string[]; list: ReadonlyArray<{ id: string; name: string }>; error?: string }) {
   const listed = new Set(list.map((area) => area.id));
@@ -424,6 +425,7 @@ function AreasChoice({ idBase, saved, list, error }: { idBase: string; saved: re
   return (
     <fieldset className="grid gap-1" aria-describedby={[`${idBase}-aree-aiuto`, error ? errorId : null].filter(Boolean).join(" ")}>
       <input type="hidden" name="areasShown" value="1" />
+      {cleared ? <input type="hidden" name={AREAS_CLEAR_FIELD} value="1" /> : null}
       {kept.map((id) => (
         <input key={id} type="hidden" name="areaIds" value={id} />
       ))}

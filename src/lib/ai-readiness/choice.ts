@@ -296,17 +296,23 @@ export function filterTemplateForArea(definition: AiReadinessTemplateDefinition,
   };
 }
 
+/** (RB-2) Il campo del modulo di «Togli il limite»: escono dal limite anche le aree che non sono più nell'elenco. */
+export const AREAS_CLEAR_FIELD = "areasClear";
+
 /**
- * (RB-2) Le aree di una domanda dal modulo. null: il campo non c'era, restano quelle salvate. Le aree salvate che il
- * modulo rimanda restano, nel loro ordine, anche quelle che non sono più nell'elenco (il modulo le porta nascoste: un
- * limite non sparisce perché si è corretto il testo, e una domanda per un'area eliminata non passa a tutti); poi le aree
- * dell'elenco spuntate adesso, nel suo ordine. Un id che non è né salvato né nell'elenco non entra. Nessuna area: tutti
- * (lo si sceglie togliendo le spunte, o con «Togli il limite»).
+ * (RB-2) Le aree di una domanda dal modulo. null: il campo non c'era, restano quelle salvate. Le aree salvate che non
+ * sono più nell'elenco le tiene il server, nel loro ordine, qualunque cosa mandi il modulo, finché non arriva «Togli il
+ * limite» (`clear`, dal campo `AREAS_CLEAR_FIELD`): correggere il testo non toglie un limite, e un modulo o un client che
+ * non le rimanda non fa passare a tutti una domanda per un'area eliminata. Le aree dell'elenco seguono le spunte: le
+ * salvate spuntate restano al loro posto, le nuove vanno in fondo, nell'ordine dell'elenco. Un id che non è né salvato
+ * né nell'elenco non entra. Nessuna area: tutti (lo si sceglie togliendo le spunte e, se ci sono aree tolte dall'elenco,
+ * con «Togli il limite»).
  */
-export function planQuestionAreas(saved: readonly string[], input: readonly string[] | null, cfg: ReadinessAreasConfig): string[] {
+export function planQuestionAreas(saved: readonly string[], input: readonly string[] | null, cfg: ReadinessAreasConfig, clear = false): string[] {
   if (input === null) return [...saved];
+  const listed = new Set(cfg.list.map((area) => area.id));
   const wanted = new Set(input);
-  const kept = saved.filter((id) => wanted.has(id));
+  const kept = saved.filter((id) => (listed.has(id) ? wanted.has(id) : !clear));
   return [...kept, ...cfg.list.filter((area) => wanted.has(area.id) && !kept.includes(area.id)).map((area) => area.id)];
 }
 

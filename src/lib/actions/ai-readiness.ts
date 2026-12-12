@@ -60,6 +60,7 @@ import {
 } from "@/lib/ai-readiness/areas";
 import {
   ADDED_QUESTIONS_MAX,
+  AREAS_CLEAR_FIELD,
   CHOICE_OTHER_SUFFIX,
   QUESTION_HELP_MAX,
   QUESTION_LABEL_MAX,
@@ -620,9 +621,11 @@ export async function customizeAssessmentQuestionAction(
   const edited = { ...(overrides.edited ?? {}) };
   // (RB-1) Le domande aggiunte, scale, libere e a scelta insieme: si dividono di nuovo quando si salvano.
   let added = [...(overrides.added ?? []), ...(overrides.choices ?? [])].map((question) => ({ ...question }));
-  // (RB-2) Le aree di una domanda aggiunta: il campo c'è solo con le aree accese; senza, restano quelle salvate.
+  // (RB-2) Le aree di una domanda aggiunta: il campo c'è solo con le aree accese; senza, restano quelle salvate. Le aree
+  // salvate tolte dall'elenco restano finché il modulo non manda «Togli il limite» (`planQuestionAreas`).
   const areas = areasConfigOf(bundle.assessment.scoringConfig);
   const areaIdsInput = formData.has("areasShown") ? selectedStrings(formData, "areaIds") : null;
+  const areasClear = formData.get(AREAS_CLEAR_FIELD) === "1";
   let limitsChanged = false;
   // (RB-1) Le risposte inviate: con una risposta a una domanda a scelta, quello che resta fermo (`planChoice`).
   const submittedResponses = (await listResponsesByAssessment(assessmentId)).filter((r) => r.status === "submitted");
@@ -684,8 +687,8 @@ export async function customizeAssessmentQuestionAction(
     const custom = added.find((q) => q.id === questionId);
     if (custom) {
       const savedAreas = storedAreaIds(custom.areaIds);
-      // (RB-2) Le aree della domanda: le salvate che il modulo rimanda (anche quelle tolte dall'elenco) e le spuntate.
-      let nextAreas = planQuestionAreas(savedAreas, areaIdsInput, areas);
+      // (RB-2) Le aree della domanda: quelle tolte dall'elenco restano (se non si toglie il limite), le altre seguono le spunte.
+      let nextAreas = planQuestionAreas(savedAreas, areaIdsInput, areas, areasClear);
       // (RB-1, P1) Una domanda a scelta: le opzioni (con il loro id: rinominare tiene le risposte), il tipo, «Altro» e il
       // massimo. (Privacy) Con una risposta inviata il tipo, ogni opzione, «Altro» e le aree restano, e il massimo non
       // scende: lo stesso rifiuto qualunque sia la risposta.

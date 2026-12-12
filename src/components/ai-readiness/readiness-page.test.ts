@@ -805,6 +805,7 @@ test("(RB-2) the areas of a question: a saved area no longer in the list stays (
   assert.ok(inputs.some((tag) => tag.includes('type="checkbox"') && tag.includes('value="area00000"') && tag.includes('checked=""')));
   assert.ok(visibleText(partly).includes("Alcune aree di questa domanda non sono più nell'elenco: restano salvate finché non togli il limite."));
   assert.ok(visibleText(partly).includes("Togli il limite"));
+  assert.ok(!partly.includes('name="areasClear"'), "«Togli il limite» non ancora toccato: nessun segno");
   // Solo aree eliminate: per ora non la vede chi comincia adesso; mai «tutti» di nascosto.
   const gone = await questionForm({ op: "edit", question: withGone(["areaelim001"]), areas });
   assert.ok(visibleText(gone).includes("Le aree di questa domanda non sono più nell'elenco: per ora non la vede chi comincia adesso."));

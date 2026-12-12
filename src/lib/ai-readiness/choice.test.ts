@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as XLSX from "xlsx";
 import { AI_READINESS_SYSTEM_TEMPLATE } from "./default-template.ts";
 import {
+  AREAS_CLEAR_FIELD,
   CHOICE_OTHER,
   LEVEL_LABEL_MAX,
   canLimitByArea,
@@ -452,18 +453,25 @@ test("(RB-2, P5) who sees a question limited to areas: those in one of its areas
   assert.ok(finance.sections.length === onlyLimited.sections.length - 1);
   assert.ok(filterTemplateForArea(onlyLimited, VENDITE, AREAS).questions.some((q) => q.id === Qcrm.id));
   assert.equal(filterTemplateForArea(template, FINANZA, { ...AREAS, enabled: false }), template, "spente: lo stesso questionario");
-  // Le aree dal modulo: le salvate che il modulo rimanda, poi quelle dell'elenco nel suo ordine; senza il campo restano
-  // quelle salvate. Un id né salvato né dell'elenco non entra.
+  // Le aree dal modulo: le aree dell'elenco seguono le spunte (le salvate al loro posto, poi le nuove nell'ordine
+  // dell'elenco); senza il campo restano quelle salvate. Un id né salvato né dell'elenco non entra.
   assert.deepEqual(planQuestionAreas([VENDITE], [LOGISTICA, "inventata", VENDITE], AREAS), [VENDITE, LOGISTICA]);
   assert.deepEqual(planQuestionAreas([VENDITE, "area9999"], null, AREAS), [VENDITE, "area9999"]);
+  assert.deepEqual(planQuestionAreas([VENDITE, "area9999"], null, AREAS, true), [VENDITE, "area9999"], "senza il campo niente cambia");
   assert.deepEqual(planQuestionAreas([VENDITE], [], AREAS), [], "nessuna spunta: tutti");
-  // Un'area eliminata dall'elenco resta, finché il modulo la rimanda (nascosta): correggere il testo non toglie il
-  // limite. [eliminata, Vendite] resta [eliminata, Vendite]; solo [eliminata] resta [eliminata], mai «tutti».
+  // Un'area eliminata dall'elenco resta: la tiene il server, qualunque cosa mandi il modulo (correggere il testo non toglie
+  // il limite, e un client che non rimanda gli id nascosti non fa passare la domanda a tutti), finché non arriva «Togli
+  // il limite». [eliminata, Vendite] resta [eliminata, Vendite]; solo [eliminata] resta [eliminata], mai «tutti».
   assert.deepEqual(planQuestionAreas(["area9999", VENDITE], ["area9999", VENDITE], AREAS), ["area9999", VENDITE]);
+  assert.deepEqual(planQuestionAreas(["area9999", VENDITE], [VENDITE], AREAS), ["area9999", VENDITE], "senza l'id nascosto");
   assert.deepEqual(planQuestionAreas(["area9999"], ["area9999"], AREAS), ["area9999"]);
+  assert.deepEqual(planQuestionAreas(["area9999"], [], AREAS), ["area9999"], "un modulo che non rimanda niente: mai «tutti»");
+  assert.deepEqual(planQuestionAreas(["area9999", VENDITE], [], AREAS), ["area9999"], "le aree dell'elenco seguono le spunte");
   assert.deepEqual(planQuestionAreas(["area9999", VENDITE], ["area9999", VENDITE, FINANZA], AREAS), ["area9999", VENDITE, FINANZA]);
-  assert.deepEqual(planQuestionAreas(["area9999", VENDITE], [], AREAS), [], "«Togli il limite»: il modulo non rimanda niente");
+  assert.deepEqual(planQuestionAreas(["area9999", VENDITE], [], AREAS, true), [], "«Togli il limite»: la vedono tutti");
+  assert.deepEqual(planQuestionAreas(["area9999", VENDITE], ["area9999", FINANZA], AREAS, true), [FINANZA], "«Togli il limite», poi una spunta");
   assert.deepEqual(planQuestionAreas([], ["area9999"], AREAS), [], "un id mai salvato e non dell'elenco non entra");
+  assert.equal(AREAS_CLEAR_FIELD, "areasClear");
   assert.equal(sameAreaIds([VENDITE, FINANZA], [FINANZA, VENDITE]), true);
   assert.equal(sameAreaIds([VENDITE], undefined), false);
   assert.equal(questionAreasLabel([VENDITE, LOGISTICA], AREAS), "solo per Vendite, Logistica");
