@@ -311,7 +311,9 @@ test("(P1, owner's decision 12/12/2026: «più lasco») with submitted answers: 
   assert.deepEqual(toSingle(true), { ok: false, error: CH.errors.typeLocked, field: "answerType" });
   assert.equal(CH.errors.typeLocked, "La domanda ha già delle risposte: resta una scelta multipla. Per una scelta singola si può aggiungere una domanda nuova al posto di questa.");
   // La nota del modulo di una domanda con risposte.
-  assert.equal(CH.answered, "Ci sono già risposte e restano salvate: un'opzione tolta, o «Altro» spento, smette di contare nei risultati. «Al massimo» vale per le risposte nuove; una scelta multipla non torna singola.");
+  assert.equal(CH.answered(true), "Ci sono già risposte e restano salvate: la scelta di un'opzione tolta, o di «Altro» mentre è spento, smette di contare; chi l'ha fatta resta fra chi ha risposto. «Al massimo» vale per le risposte nuove; una scelta multipla non torna singola.");
+  assert.equal(CH.answered(false), "Ci sono già risposte e restano salvate: la scelta di un'opzione tolta, o di «Altro» mentre è spento, smette di contare; chi l'ha fatta resta fra chi ha risposto. Se diventa multipla, non torna singola.");
+  assert.doesNotMatch(CH.answered(false), /Al massimo/, "una singola non ha massimo");
   // I blocchi di prima non ci sono più (le opzioni, «Altro», il massimo e le aree fermi con una risposta).
   for (const gone of ["optionsLocked", "otherLocked", "maxLowered", "maxAdded", "emptyKept"]) assert.equal(gone in CH.errors, false, gone);
   for (const gone of ["locked", "keptOption", "maxHintLocked"]) assert.equal(gone in CH, false, gone);
@@ -793,6 +795,10 @@ test("(RB-1, owner's decision 12/12/2026) «Risposte singole»: an option remove
   const kept = [sent(0, answer(Qcrm, CHOICE_OTHER, "Un programma nostro")), sent(1, answer(Qtools, ["opttool00001", "opttool00002"]))];
   assert.deepEqual(singles(trimmed, kept), ["Altro: Un programma nostro", "Opzione tolta, Traduttore"]);
   assert.equal(READINESS_TEXT.files.removedOption, "Opzione tolta");
+  // Più opzioni tolte nella stessa risposta: «Opzione tolta» una volta sola.
+  const twoGone = { ...template, questions: template.questions.map((q) => (q.id === Qtools.id ? { ...q, options: q.options!.filter((o) => o.value === "opttool00003") } : q)) };
+  assert.deepEqual(singles(twoGone, [sent(0, answer(Qtools, ["opttool00001", "opttool00002", "opttool00003"]))]), ["Opzione tolta, Riassunti"]);
+  assert.deepEqual(singles(removedBoth, [sent(0, answer(Qtools, ["opttool00001", "opttool00002"]))]), ["Opzione tolta"]);
   const all = JSON.stringify([...singles(removedBoth), ...singles(trimmed, kept)]);
   assert.ok(!all.includes(CHOICE_OTHER) && !/opt(?:tool|crm)\d/.test(all), all);
   // Una domanda del modello tolta (non aggiunta): il valore di sempre, come prima.

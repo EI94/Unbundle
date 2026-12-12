@@ -776,8 +776,8 @@ test("(owner's decision 12/12/2026: «più lasco») the edit form of a choice qu
   assert.ok(removers.every((tag) => !/\sdisabled=/.test(tag)), removers.join("\n"));
   assert.ok(!tagsOf(html, "button").some((tag) => /aria-label="L(?:'|&#x27;)opzione/.test(tag)), "nessuna opzione «resta»");
   // La nota, letta con il tipo.
-  const note = "Ci sono già risposte e restano salvate: un'opzione tolta, o «Altro» spento, smette di contare nei risultati. «Al massimo» vale per le risposte nuove; una scelta multipla non torna singola.";
-  assert.ok(visibleText(html).includes(note));
+  const note = "Ci sono già risposte e restano salvate: la scelta di un'opzione tolta, o di «Altro» mentre è spento, smette di contare; chi l'ha fatta resta fra chi ha risposto.";
+  assert.ok(visibleText(html).includes(`${note} «Al massimo» vale per le risposte nuove; una scelta multipla non torna singola.`));
   assert.match(html, /<p id="([^"]+)-risposte" class="text-xs text-muted-foreground" data-testid="question-answered-note">/);
   const select = tagsOf(html, "select").find((tag) => tag.includes('name="answerType"'))!;
   assert.match(select, /aria-describedby="[^"]+-risposte"/);
@@ -798,7 +798,8 @@ test("(owner's decision 12/12/2026: «più lasco») the edit form of a choice qu
   const single = applyTemplateOverrides(template, { choices: [{ ...CHOICE_Q, answerType: "single_choice", maxChoices: undefined }] }).questions.find((q) => q.id === CHOICE_Q.id)!;
   const singleHtml = await questionForm({ op: "edit", question: single, areas, answered: true });
   assert.ok(!tagsOf(singleHtml, "option").some((tag) => tag.includes("disabled")));
-  assert.ok(visibleText(singleHtml).includes(note));
+  assert.ok(visibleText(singleHtml).includes(`${note} Se diventa multipla, non torna singola.`), "una singola: senza «Al massimo»");
+  assert.ok(!visibleText(singleHtml).includes("Al massimo"));
   // Senza risposte: nessuna nota, nessuna voce spenta.
   const free = await questionForm({ op: "edit", question, areas, answered: false });
   assert.ok(!free.includes("question-answered-note") && !tagsOf(free, "option").some((tag) => tag.includes("disabled")));

@@ -550,7 +550,7 @@ export function QuestionForm({
           </select>
           {withAnswers ? (
             <p id={`${id}-risposte`} className="text-xs text-muted-foreground" data-testid="question-answered-note">
-              {CH.answered}
+              {CH.answered(type === "multi_choice")}
             </p>
           ) : null}
           <FieldError id={`${id}-tipo-errore`} text={errors?.answerType} />

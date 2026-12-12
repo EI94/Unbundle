@@ -124,14 +124,15 @@ function otherValue(answer: AiReadinessAnswer) {
 /**
  * (RB-1) Le scelte di una domanda a scelta aggiunta come sono state inviate, con i testi delle opzioni di adesso, mai i
  * loro id. (Decisione del titolare, 12/12/2026) Un'opzione tolta dopo le risposte, o tutta la domanda tolta, non ha più
- * un testo: «Opzione tolta». «Altro» si legge con il testo scritto, anche se adesso è spento: è la risposta com'è
- * salvata, e il suo testo segue la regola delle risposte libere (sta solo in questo foglio, che c'è solo quando la privacy
- * lo permette).
+ * un testo: «Opzione tolta», una volta sola anche per più opzioni tolte. «Altro» si legge con il testo scritto, anche se
+ * adesso è spento: è la risposta com'è salvata, e il suo testo segue la regola delle risposte libere (sta solo in questo
+ * foglio, che c'è solo quando la privacy lo permette).
  */
 function choiceAnswerValue(answer: AiReadinessAnswer, question?: AiReadinessQuestion) {
   const labels = new Map((question?.options ?? []).map((option) => [option.value, option.label]));
-  const values = [...new Set((Array.isArray(answer.value) ? answer.value : [answer.value]).filter((value): value is string => typeof value === "string" && value !== ""))];
-  return values.map((value) => (value === CHOICE_OTHER ? otherValue(answer) : (labels.get(value) ?? F.removedOption))).join(", ");
+  const values = (Array.isArray(answer.value) ? answer.value : [answer.value]).filter((value): value is string => typeof value === "string" && value !== "");
+  // I testi senza doppioni: le opzioni di adesso hanno testi diversi, quindi a ripetersi sarebbe solo «Opzione tolta».
+  return [...new Set(values.map((value) => (value === CHOICE_OTHER ? otherValue(answer) : (labels.get(value) ?? F.removedOption))))].join(", ");
 }
 
 function answerValue(answer: AiReadinessAnswer, question?: AiReadinessQuestion) {

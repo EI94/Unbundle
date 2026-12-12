@@ -415,10 +415,12 @@ export const READINESS_TEXT = Object.freeze({
       counted: "a scelta",
       /**
        * (Decisione del titolare, 12/12/2026: «più lasco») La nota di una domanda con risposte inviate: che cosa succede alle
-       * risposte quando la si cambia.
+       * risposte quando la si cambia. «Al massimo» solo per la multipla (`multiple`).
        */
-      answered:
-        "Ci sono già risposte e restano salvate: un'opzione tolta, o «Altro» spento, smette di contare nei risultati. «Al massimo» vale per le risposte nuove; una scelta multipla non torna singola.",
+      answered: (multiple: boolean) =>
+        `Ci sono già risposte e restano salvate: la scelta di un'opzione tolta, o di «Altro» mentre è spento, smette di contare; chi l'ha fatta resta fra chi ha risposto. ${
+          multiple ? "«Al massimo» vale per le risposte nuove; una scelta multipla non torna singola." : "Se diventa multipla, non torna singola."
+        }`,
       errors: Object.freeze({
         tooFew: (n: number) => `Scrivi almeno ${n} opzioni.`,
         tooMany: (n: number) => `Al massimo ${n} opzioni.`,
