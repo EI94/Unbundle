@@ -608,7 +608,10 @@ test("per beneficio: «Tieni la nostra» su una voce, «Sì» non ha niente da t
   const waiting = await panelOf(card);
   assert.equal(waiting.referent?.state, "in_attesa");
   assert.equal(waiting.referent?.check?.benefits ?? null, null, "prima di «Invia» al team arriva solo che la richiesta c'è");
-  const json = JSON.stringify(waiting);
+  // Gli id e le date non contano: un uuid a caso contiene «3500» una volta ogni tanto. Si cercano i testi e i numeri della bozza.
+  const json = JSON.stringify(waiting)
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "")
+    .replace(/"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z"/g, '""');
   for (const token of ["RK-COMMENTO-4471", "Solo a fine mese", "3.500", "3500"]) assert.ok(!json.includes(token), token);
   pok(await pub.submitReferentAnswers(links.get(draft)!, {}, new Date()) as never, "invia");
   const sent = await panelOf(card);
