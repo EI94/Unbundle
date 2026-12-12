@@ -248,10 +248,10 @@ test("(P6) «Cambia area» after the answer: refused when only the counts of a q
   assert.deepEqual(await db.moveRespondentArea({ assessmentId: A, respondentId: venditeRisposte[3].id, unit: "Vendite" }), { ok: true }, "e di nuovo indietro");
   // Chi non ha risposto alla domanda si sposta: la domanda per tutti non cambia mai con le aree.
   assert.deepEqual(await db.moveRespondentArea({ assessmentId: A, respondentId: trasversaleRisposta.id, unit: "Logistica" }), { ok: true });
-  // Il menu di «Cambia area» lo sa già (privacy: senza dire perché, il motivo è uno solo).
+  // Il menu di «Cambia area» lo sa già, e dice perché: i conteggi della domanda.
   const fresh = (await db.readMoveState(A))!;
-  const blocked = rules.blockedMoveChoices(fresh.people, fresh.config, fresh.threshold, fresh.questions);
-  assert.deepEqual(blocked.get(venditeRisposte[0].id), [rules.AREA_TRANSVERSAL, rules.areaChoice(L)]);
+  const blocked = rules.blockedMoves(fresh.people, fresh.config, fresh.threshold, fresh.questions);
+  assert.deepEqual(blocked.get(venditeRisposte[0].id), { choices: [rules.AREA_TRANSVERSAL, rules.areaChoice(L)], why: "choice" });
   // Una lettura vecchia non scrive: le domande sono nell'impronta.
   await air.setAssessmentTemplateOverrides(A, overridesWith([V, F], { "ad-frequency": { label: "Quanto spesso usi l'AI per lavoro?" } }));
   assert.equal(await db.writeRespondentMove({ assessmentId: A, respondentId: vendita.id, unit: "Vendite", fingerprint: fresh.fingerprint }), false);
@@ -281,8 +281,8 @@ test("(P6) a question's areas and the areas switch: the same check and the same 
   const off = await setAreas(false);
   assert.deepEqual(off, { ok: false, reason: "reveals", people: 1, question: CRM });
   assert.equal((await config()).enabled, true);
-  // (Privacy) Lo stesso testo del punteggio di un'area, senza quante persone né quale gruppo.
-  assert.equal(rules.AREA_ERRORS.revealsChange("options", false), "Ora non si può: si capirebbero le risposte di singole persone. Le aree predefinite restano accese per questa rilevazione.");
+  // Il messaggio dice quale gruppo e per quante persone (decisione del titolare, 12/12/2026: i messaggi spiegano).
+  assert.equal(rules.AREA_ERRORS.revealsChange("options", 1, false, true), "Ora non si può: i conteggi di una domanda a scelta cambierebbero solo per questa persona e si capirebbe che cosa ha scelto. Le aree predefinite restano accese per questa rilevazione.");
   // Nessuna risposta si è persa.
   assert.equal(Number((await q(`SELECT count(*)::int AS n FROM ai_readiness_responses WHERE assessment_id = $1 AND status = 'submitted'`, [A]))[0].n), 8);
 });

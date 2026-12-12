@@ -17,13 +17,14 @@ const SELECT = "h-11 w-full min-w-0 rounded-lg border border-input bg-background
  * Il campo di «Cambia area»: spente, l'area si scrive; accese, un'area dell'elenco o «Trasversale (nessuna area)».
  * (Decisione del titolare: si blocca quando rivela) Per chi ha già risposto, le scelte che renderebbero riconoscibili le
  * sue risposte («Trasversale» compresa) restano nel menu ma spente, «(non ora)», con il motivo sotto; il server
- * ricontrolla comunque, con le risposte di quel momento. (Privacy) Il motivo è uno solo, qualunque sia il gruppo (il
- * punteggio di un'area o i conteggi di una domanda a scelta): non dice a che cosa la persona ha risposto.
+ * ricontrolla comunque, con le risposte di quel momento. Il motivo dice quale gruppo cambierebbe (decisione del
+ * titolare, 12/12/2026): il punteggio di un'area, i conteggi di una domanda a scelta (`why`) o tutti e due.
  */
 export function ChangeAreaField({
   fieldId,
   areas,
   blocked,
+  why,
   value,
   error,
   onChange,
@@ -32,6 +33,8 @@ export function ChangeAreaField({
   areas: readonly ReadinessArea[] | null;
   /** Le scelte (`area:<id>`, `trasversale`) che ora renderebbero riconoscibili le risposte della persona. */
   blocked: readonly string[];
+  /** (P6) Perché: senza, il punteggio di un'area; `choice` i conteggi di una domanda a scelta; `both` tutti e due. */
+  why?: "choice" | "both";
   value: string;
   error: string | null;
   onChange: (value: string) => void;
@@ -68,7 +71,7 @@ export function ChangeAreaField({
       )}
       {showReason ? (
         <p id={reasonId} className="text-xs text-muted-foreground" data-testid="change-area-reason">
-          {AREA_ERRORS.reveals}
+          {why === "choice" ? AREA_ERRORS.revealsChoice : why === "both" ? AREA_ERRORS.revealsBoth : AREA_ERRORS.reveals}
         </p>
       ) : null}
       {error ? (
@@ -94,7 +97,7 @@ export function ChangeAreaDialog({
 }: {
   workspaceId: string;
   assessmentId: string;
-  person: { id: string; title: string; area: { choice: string; blocked?: readonly string[] } };
+  person: { id: string; title: string; area: { choice: string; blocked?: readonly string[]; why?: "choice" | "both" } };
   /** Le aree predefinite, se accese; null: si scrive. */
   areas: readonly ReadinessArea[] | null;
   onClose: () => void;
@@ -125,7 +128,7 @@ export function ChangeAreaDialog({
         });
       }}
     >
-      <ChangeAreaField fieldId={fieldId} areas={areas} blocked={person.area.blocked ?? []} value={value} error={error} onChange={setValue} />
+      <ChangeAreaField fieldId={fieldId} areas={areas} blocked={person.area.blocked ?? []} why={person.area.why} value={value} error={error} onChange={setValue} />
     </ConfirmDialog>
   );
 }

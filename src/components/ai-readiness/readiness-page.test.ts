@@ -128,6 +128,8 @@ interface Scenario {
   choices?: AiReadinessChoiceResult[];
   /** (RB-1) Le risposte di ogni questionario inviato (le stesse per tutti). */
   submittedAnswers?: unknown[];
+  /** (P6) Le domande a scelta del controllo, con le loro aree: chi ha risposto conta in tutte. */
+  moveQuestions?: Array<{ id: string; areaIds: string[] }>;
 }
 
 function setUp(s: Scenario = {}) {
@@ -191,7 +193,8 @@ function setUp(s: Scenario = {}) {
     }),
     listAreaPeople: async () => people.map((p, i) => ({ unit: p.organizationUnit, submitted: i < responses, invited: Boolean(p.email) })),
     readMoveState: async () => ({
-      people: people.map((p, i) => ({ id: p.id, unit: p.organizationUnit, answered: i < responses })),
+      people: people.map((p, i) => ({ id: p.id, unit: p.organizationUnit, answered: i < responses, ...(i < responses && s.moveQuestions ? { choices: s.moveQuestions.map((q) => q.id) } : {}) })),
+      questions: s.moveQuestions ?? [],
       threshold: assessment.aggregationThreshold,
       config: s.areas
         ? { enabled: s.areas.enabled, allowOther: s.areas.allowOther ?? false, list: s.areas.list.map((name, i) => ({ id: `area0000${i}`, name })), transversal: s.areas.transversal ?? [] }
@@ -582,7 +585,7 @@ test("(owner's rule) «Cambia area»: choices that would reveal the score of som
   assert.match(field, /<option value="area:area00001" disabled="">Amministrazione \(non ora\)<\/option>/);
   assert.match(field, /<option value="trasversale" disabled="">Trasversale \(nessuna area\) \(non ora\)<\/option>/);
   assert.match(field, /<option value="area:area00000" selected="">Vendite<\/option>/);
-  assert.ok(visibleText(field).includes("Ora non si può: si capirebbero le risposte di una persona. Si può spostare chi non ha ancora risposto."));
+  assert.ok(visibleText(field).includes("Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Si può spostare chi non ha ancora risposto."));
   assert.match(field, /aria-describedby="campo-motivo"/);
   const free = renderToStaticMarkup(react.createElement(ChangeAreaField, { fieldId: "campo", areas, blocked: [], value: "area:area00000", error: null, onChange: () => undefined }));
   assert.ok(!/<option[^>]*disabled/.test(free) && !free.includes("change-area-reason"), "niente di spento, nessun motivo");
@@ -668,22 +671,25 @@ test("(RB-1, RB-2) «Domande»: an added choice question says its type, that it 
   assert.ok(!off.includes("solo per Vendite"));
 });
 
-test("(P6, privacy) «Cambia area»: one reason whatever group would reveal, never which question nor how many", async () => {
+test("(P6, owner's decision 12/12/2026) «Cambia area»: when the counts of a choice question would reveal, the reason says so", async () => {
   const { ChangeAreaField } = (await import(app("src/components/ai-readiness/change-area-dialog.tsx"))) as { ChangeAreaField: unknown };
   const react = (await import("react")) as unknown as { createElement: (type: unknown, props: unknown) => unknown };
   const areas = [{ id: "area00000", name: "Vendite" }, { id: "area00001", name: "Amministrazione" }];
-  // Il campo non prende più un perché (prima «choice» o «both»: il motivo diceva che la persona aveva risposto a una
-  // domanda a scelta). Anche se qualcuno lo passasse, il motivo resta uno.
-  const field = (extra: Record<string, unknown> = {}) => visibleText(renderToStaticMarkup(react.createElement(ChangeAreaField, { fieldId: "campo", areas, blocked: ["trasversale"], value: "area:area00000", error: null, onChange: () => undefined, ...extra })));
-  for (const text of [field(), field({ why: "choice" }), field({ why: "both" })]) {
-    assert.ok(text.includes("Ora non si può: si capirebbero le risposte di una persona. Si può spostare chi non ha ancora risposto."), text);
-    assert.doesNotMatch(text, /domanda a scelta|conteggi|punteggio/);
-  }
-  // Il payload della pagina: le scelte spente, mai un perché.
+  const field = (why?: "choice" | "both") => visibleText(renderToStaticMarkup(react.createElement(ChangeAreaField, { fieldId: "campo", areas, blocked: ["trasversale"], why, value: "area:area00000", error: null, onChange: () => undefined })));
+  assert.ok(field("choice").includes("Ora non si può: i conteggi di una domanda a scelta cambierebbero solo per questa persona e si capirebbe che cosa ha scelto. Si può spostare chi non ha ancora risposto."));
+  assert.ok(field("both").includes("Ora non si può: il punteggio di un'area o i conteggi di una domanda a scelta cambierebbero solo per questa persona, e si capirebbe la sua risposta."));
+  assert.ok(field().includes("Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo."));
+  // Il payload della pagina: le scelte spente e, quando a rivelare sono solo i punteggi delle aree, nessun perché.
   setUp({ responses: 12, people: 12, areas: { enabled: true, list: ["Vendite", "Amministrazione"] } });
   const json = await serverPayload(await page.default({ params: Promise.resolve({ workspaceId: WS }), searchParams: Promise.resolve({ assessment: AS, scheda: "raccolta" }) }));
   assert.match(json, /"blocked":\[/);
-  assert.doesNotMatch(json, /"area":\{[^}]*"why"/);
+  assert.doesNotMatch(json, /"area":\{[^}]*"why"/, "solo il punteggio delle aree: il motivo di sempre");
+  // Vendite 3 e Amministrazione 3 (nessuna si vede, soglia 5), una domanda per tutte e due con 6 risposte e una per
+  // tutti: uscire dalle aree della prima (6 → 5) si rifiuta, per la domanda; passare all'altra delle sue aree va.
+  const both = { id: "custom-crm00001", areaIds: ["area00000", "area00001"] };
+  setUp({ responses: 6, people: 6, areas: { enabled: true, list: ["Vendite", "Amministrazione", "Logistica"] }, moveQuestions: [both, { id: "custom-tools001", areaIds: [] }] });
+  const choiceJson = await serverPayload(await page.default({ params: Promise.resolve({ workspaceId: WS }), searchParams: Promise.resolve({ assessment: AS, scheda: "raccolta" }) }));
+  assert.match(choiceJson, /"choice":"area:area00000","blocked":\["trasversale","area:area00002"\],"why":"choice"/, choiceJson);
 });
 
 test("(RB-1) the respondent form: radios for a single choice, checkboxes for a multiple one with its maximum, «Altro» with a labelled field", async () => {

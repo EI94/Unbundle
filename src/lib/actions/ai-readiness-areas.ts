@@ -68,9 +68,9 @@ async function apply(workspaceId: string, assessmentId: string, m: Extract<Manag
   if (!written.ok) {
     // (Decisione del titolare: si blocca quando rivela) Il controllo unico della scrittura: il motivo, e che cosa si può fare
     // invece, dove si è agito (l'interruttore, il nome, la destinazione, l'abbinamento).
-    // (P6) A rivelare possono essere anche i conteggi di una domanda a scelta limitata ad alcune aree. (Privacy) Un testo
-    // solo, senza quante persone né quale gruppo.
-    const message = written.reason === "reveals" ? AREA_ERRORS.revealsChange(plan.op, plan.after.enabled) : AREA_ERRORS.changed;
+    // (P6) A rivelare possono essere anche i conteggi di una domanda a scelta limitata ad alcune aree. Il messaggio dice
+    // quale gruppo e per quante persone (decisione del titolare, 12/12/2026: i messaggi spiegano).
+    const message = written.reason === "reveals" ? AREA_ERRORS.revealsChange(plan.op, written.people, plan.after.enabled, Boolean(written.question)) : AREA_ERRORS.changed;
     const field = plan.op === "match" || plan.op === "new_from_unmatched" || plan.op === "transversal" ? "resolve" : plan.op.startsWith("delete") ? "destination" : plan.op === "rename" ? "name" : "areas";
     return fail(message, { [field]: message });
   }
@@ -153,8 +153,8 @@ export async function changeRespondentAreaAction(workspaceId: string, assessment
   // si decide con le risposte di adesso e si ricontrolla nella scrittura.
   const moved = await moveRespondentArea({ assessmentId, respondentId: String(respondentId ?? ""), unit: plan.unit });
   if (!moved.ok) {
-    // (Privacy) Lo stesso motivo qualunque sia il gruppo che rivelerebbe: il punteggio di un'area o una domanda a scelta.
-    const message = moved.reason === "reveals" ? AREA_ERRORS.reveals : moved.reason === "changed" ? AREA_ERRORS.retry : AREA_ERRORS.person;
+    // (P6) Il motivo dice quale gruppo cambierebbe: il punteggio di un'area o i conteggi di una domanda a scelta.
+    const message = moved.reason === "reveals" ? (moved.question ? AREA_ERRORS.revealsChoice : AREA_ERRORS.reveals) : moved.reason === "changed" ? AREA_ERRORS.retry : AREA_ERRORS.person;
     return fail(message, { area: message });
   }
   await recompute(assessmentId);

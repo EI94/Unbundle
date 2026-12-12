@@ -446,6 +446,12 @@ export const READINESS_TEXT = Object.freeze({
         cleared: "Senza limite: quando salvi, la vedono tutti.",
         only: (names: string) => `solo per ${names}`,
         nobody: "per nessuna area dell'elenco",
+        /**
+         * (P6) Cambiare le aree di una domanda, quando i suoi conteggi cambierebbero per poche persone: quante (decisione del
+         * titolare, 12/12/2026: i messaggi spiegano).
+         */
+        reveals: (people: number) =>
+          `Ora non si può: i conteggi di questa domanda cambierebbero solo per ${people === 1 ? "una persona" : `${formatCount(people)} persone`} e si capirebbe che cosa ${people === 1 ? "ha" : "hanno"} scelto. Le aree della domanda restano quelle di adesso.`,
         /** (Privacy) Le scale entrano nel punteggio dell'azienda: valgono per tutti. */
         notHere: "Solo le domande aggiunte a scelta o a risposta libera possono valere per alcune aree: le scale entrano nel punteggio e valgono per tutti.",
         changed: "Le risposte o le domande sono cambiate nel frattempo: riprova.",

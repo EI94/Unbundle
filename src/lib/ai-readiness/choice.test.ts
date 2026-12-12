@@ -38,7 +38,7 @@ import {
   storedChoiceOptions,
   stripInvisible,
 } from "./choice.ts";
-import { AREA_ERRORS, AREA_TRANSVERSAL, areaChoice, blockedMoveChoices, normalizeAreaName, regroupingReveals, respondentMoveCheck, type ChoiceScope, type MovePerson, type ReadinessAreasConfig } from "./areas.ts";
+import { AREA_ERRORS, AREA_TRANSVERSAL, areaChoice, blockedMoveChoices, blockedMoves, normalizeAreaName, regroupingReveals, respondentMoveCheck, type ChoiceScope, type MovePerson, type ReadinessAreasConfig } from "./areas.ts";
 import { CHOICE_QUESTIONS_KEY, applyTemplateOverrides, filterTemplateDefinition, templateOverridesFromScoringConfig, templateOverridesStorage, type AiReadinessCustomQuestion } from "./template-scope.ts";
 import { scoreResponse } from "./scoring.ts";
 import { draftPrefillFromResponse, normalizeDraftPayload } from "./draft.ts";
@@ -621,14 +621,14 @@ test("(P6) switching the areas, and changing a question's areas, pass the same c
   const widen = { people: finance, unitAfter: same, before: AREAS, after: AREAS, threshold: 5, questions: { before: [crmScope], after: [wider] } };
   assert.deepEqual(regroupingReveals(widen), { ok: true }, "con le opzioni di prima entrerebbero in 6: 5 → 11");
   assert.deepEqual(regroupingReveals({ ...widen, choicesAfter: (p) => (p.id.startsWith("x") ? [] : p.choices) }), { ok: false, people: 1, question: Qcrm.id }, "5 → 6");
-  // (Privacy) I messaggi: lo stesso testo del punteggio di un'area, senza quante persone né quale gruppo (prima «i
-  // conteggi di una domanda a scelta … queste 3 persone»: diceva che la persona aveva risposto a quella domanda, e quante).
-  assert.equal(AREA_ERRORS.revealsChange("options"), "Ora non si può: si capirebbero le risposte di singole persone. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
-  assert.equal(AREA_ERRORS.revealsChange("question"), "Ora non si può: si capirebbero le risposte di singole persone. Le aree della domanda restano quelle di adesso.");
-  assert.ok(AREA_ERRORS.revealsChange("match").startsWith("Ora non si può: si capirebbero le risposte di singole persone."));
+  // I messaggi dicono quale gruppo e per quante persone (decisione del titolare, 12/12/2026: i messaggi spiegano).
+  assert.equal(AREA_ERRORS.revealsChange("options", 1, true, true), "Ora non si può: i conteggi di una domanda a scelta cambierebbero solo per questa persona e si capirebbe che cosa ha scelto. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
+  assert.ok(AREA_ERRORS.revealsChange("match", 3, true, true).startsWith("Ora non si può: i conteggi di una domanda a scelta cambierebbero solo per queste 3 persone e si capirebbe che cosa hanno scelto."));
+  assert.equal(CH.areas.reveals(2), "Ora non si può: i conteggi di questa domanda cambierebbero solo per 2 persone e si capirebbe che cosa hanno scelto. Le aree della domanda restano quelle di adesso.");
+  assert.equal(CH.areas.reveals(1), "Ora non si può: i conteggi di questa domanda cambierebbero solo per una persona e si capirebbe che cosa ha scelto. Le aree della domanda restano quelle di adesso.");
 });
 
-test("(P6) the «Cambia area» menu agrees with the one check, person by person and choice by choice, with one reason", () => {
+test("(P6) the «Cambia area» menu agrees with the one check, person by person and choice by choice, and says why", () => {
   const both: ChoiceScope = { id: Qcrm.id, areaIds: [VENDITE, FINANZA] };
   const questions = [both, openScope];
   // Vendite 4 e Finanza 2 hanno risposto alla domanda (6, la soglia è 5); Logistica `logistica` risposte; Ufficio da
@@ -652,19 +652,19 @@ test("(P6) the «Cambia area» menu agrees with the one check, person by person 
     }
   }
   // Nessuna area si vede: solo la domanda. Chi esce dalle sue aree (6 → 5) no; chi resta dentro sì.
-  const quiet = blockedMoveChoices(group(4), AREAS, 5, questions);
-  assert.deepEqual(quiet.get("f0"), ["trasversale", "area:area0002"], "da Finanza: verso Vendite sì");
-  assert.deepEqual(quiet.get("u0"), ["area:area0000", "area:area0001"], "da «Da abbinare» dentro la domanda (6 → 7) no");
+  const quiet = blockedMoves(group(4), AREAS, 5, questions);
+  assert.deepEqual(quiet.get("f0"), { choices: ["trasversale", "area:area0002"], why: "choice" }, "da Finanza: verso Vendite sì");
+  assert.deepEqual(quiet.get("u0"), { choices: ["area:area0000", "area:area0001"], why: "choice" }, "da «Da abbinare» dentro la domanda (6 → 7) no");
   assert.equal(quiet.has("l0"), false, "una domanda per tutti non cambia mai");
   assert.equal(quiet.has("q0"), false, "chi non ha risposto si sposta sempre");
   // Logistica 6 si vede: chi esce da Logistica (6 → 5), per il punteggio; chi da Finanza va in Logistica, per tutti e due.
-  const loud = blockedMoveChoices(group(6), AREAS, 5, questions);
-  assert.deepEqual(loud.get("l0"), ["trasversale", "area:area0000", "area:area0001"]);
-  assert.deepEqual(loud.get("f0"), ["trasversale", "area:area0002"]);
-  // (Privacy) Un motivo solo, lo stesso del punteggio di un'area: il menu non dice se la persona ha risposto a una domanda
-  // a scelta (prima tre motivi: «il punteggio», «i conteggi di una domanda a scelta», «tutti e due»).
-  assert.equal(AREA_ERRORS.reveals, "Ora non si può: si capirebbero le risposte di una persona. Si può spostare chi non ha ancora risposto.");
-  assert.equal("revealsChoice" in AREA_ERRORS || "revealsBoth" in AREA_ERRORS, false);
+  const loud = blockedMoves(group(6), AREAS, 5, questions);
+  assert.deepEqual(loud.get("l0"), { choices: ["trasversale", "area:area0000", "area:area0001"], why: "score" });
+  assert.deepEqual(loud.get("f0"), { choices: ["trasversale", "area:area0002"], why: "both" });
+  // Il motivo dice quale gruppo cambierebbe (decisione del titolare, 12/12/2026: i messaggi spiegano).
+  assert.equal(AREA_ERRORS.revealsChoice, "Ora non si può: i conteggi di una domanda a scelta cambierebbero solo per questa persona e si capirebbe che cosa ha scelto. Si può spostare chi non ha ancora risposto.");
+  assert.equal(AREA_ERRORS.revealsBoth, "Ora non si può: il punteggio di un'area o i conteggi di una domanda a scelta cambierebbero solo per questa persona, e si capirebbe la sua risposta. Si può spostare chi non ha ancora risposto.");
+  assert.deepEqual(blockedMoveChoices(group(6), AREAS, 5, questions), new Map([...loud].map(([id, b]) => [id, b.choices])));
   // Senza domande, il menu di prima: solo i punteggi delle aree.
   assert.deepEqual(blockedMoveChoices(group(6), AREAS, 5).get("f0"), ["area:area0002"], "senza la domanda: solo Logistica, che si vede");
   assert.deepEqual(blockedMoveChoices(group(6), AREAS, 5).get("l0"), ["trasversale", "area:area0000", "area:area0001"]);

@@ -49,7 +49,6 @@ import { expectedRespondentsOf, trackLabel } from "@/lib/ai-readiness/dashboard-
 import { READINESS_TEXT } from "@/lib/ai-readiness/dashboard-text";
 import {
   AREAS_CONFIG_KEY,
-  AREA_ERRORS,
   areasActive,
   areasConfigOf,
   areasConfigValue,
@@ -797,11 +796,11 @@ export async function customizeAssessmentQuestionAction(
   };
   if (limitsChanged) {
     // (RB-2, P6) Cambiare le aree di una domanda cambia chi entra nei conteggi delle domande a scelta: passa dal controllo
-    // unico dei raggruppamenti e dalla sua scrittura, con le domande ancora come sono state lette. (Privacy) Il rifiuto
-    // non dice né quante persone né quale gruppo.
+    // unico dei raggruppamenti e dalla sua scrittura, con le domande ancora come sono state lette, anche con risposte
+    // inviate. Il rifiuto dice per quante persone cambierebbero i conteggi (decisione del titolare, 12/12/2026).
     const written = await writeQuestionOverrides({ assessmentId, before: savedOverrides, after: nextOverrides, unanswered });
     if (!written.ok) {
-      const message = written.reason === "reveals" ? AREA_ERRORS.revealsChange("question") : CH.areas.changed;
+      const message = written.reason === "reveals" ? CH.areas.reveals(written.people) : CH.areas.changed;
       return errorState(message, { areaIds: message });
     }
   } else {
