@@ -45,12 +45,13 @@ export function rankingStructuredOutputMode(modelId: string): "auto" | "outputFo
 
 /**
  * Impostazioni della chiamata generateObject del ranking (oltre a modello, schema e prompt), e con
- * `task` della proposta del filo con il referente: quelle della riga del compito in src/lib/ai/models.ts.
+ * `task` della proposta del filo con il referente o dello smistatore di Slack: quelle della riga del compito in
+ * src/lib/ai/models.ts.
  * Il limite dei token vale per tutti (con il ragionamento adattivo dei modelli recenti il ragionamento
  * conta nel limite). Lo sforzo esplicito solo sui modelli recenti: un 3.x o 4.x messo in
  * PORTFOLIO_RANKING_MODEL resta come prima (Sonnet 4.5 e Haiku 4.5 rispondono 400 allo sforzo).
  */
-export function portfolioRankingCallSettings(modelId: string, task: "portfolioRanking" | "referentFollowUp" = "portfolioRanking") {
+export function portfolioRankingCallSettings(modelId: string, task: "portfolioRanking" | "referentFollowUp" | "slackTriage" = "portfolioRanking") {
   const structuredOutputMode = rankingStructuredOutputMode(modelId);
   const { maxOutputTokens, providerOptions } = claudeCallSettings(task);
   return {

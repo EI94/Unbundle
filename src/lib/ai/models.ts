@@ -106,6 +106,13 @@ export const CLAUDE_TASKS = {
   contextBrief: { effort: "low", maxOutputTokens: 16_000, fallbacks: true },
   /** «Chiedi al contesto»: una risposta breve dai brani trovati, con le fonti. */
   contextAsk: { effort: "low", maxOutputTokens: 16_000, fallbacks: true },
+  /**
+   * (8.1b, Slack) Lo smistatore di «Proponi come compito»: da un messaggio, lo use case, l'area e il compito che c'è già,
+   * scelti dagli elenchi. Un modello piccolo, `claude-haiku-5-5` (o USE_CASE_SLACK_TRIAGE_MODEL): impostazioni lette da
+   * slackTriageCallSettings (src/lib/use-cases/factory/slack-triage.ts). `low`: classificare. Senza ripiego: Claude Haiku
+   * 5.5 non ha il ripiego lato server (con `fallbacks` un rifiuto resta un rifiuto, un elenco di modelli è un 400).
+   */
+  slackTriage: { effort: "low", maxOutputTokens: 16_000, fallbacks: false },
 } as const satisfies Record<string, ClaudeTaskSettings>;
 
 export type ClaudeTask = keyof typeof CLAUDE_TASKS;
