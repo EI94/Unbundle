@@ -281,6 +281,11 @@ test("(P1, privacy) with one submitted answer: the type, every option, «Altro»
   assert.equal(max(2, "").ok && !("maxChoices" in max(2, "")), true, "togliere");
   assert.equal((max(2, "2") as { maxChoices?: number }).maxChoices, 2, "lasciare");
   assert.deepEqual(max(2, "1"), { ok: false, error: CH.errors.maxLowered(2), field: "maxChoices" });
+  // Le parole: come l'aiuto del campo («si può alzare o lasciare vuoto, non abbassare»).
+  assert.equal(CH.errors.maxLowered(2), "La domanda ha già delle risposte: «Al massimo» si può alzare o lasciare vuoto, non abbassare sotto 2.");
+  assert.ok(CH.maxHintLocked.endsWith("si può alzare o lasciare vuoto, non abbassare."));
+  assert.equal(READINESS_TEXT.questions.helpTooLong(500), "L'aiuto può avere al massimo 500 caratteri.");
+  assert.equal(READINESS_TEXT.questions.labelTooLong(300), "Al massimo 300 caratteri.");
   assert.deepEqual(max(undefined, "2"), { ok: false, error: CH.errors.maxAdded, field: "maxChoices" });
   assert.equal((max(2, "1", false) as { maxChoices?: number }).maxChoices, 1, "senza risposte si abbassa");
   // Le aree, con risposte, non cambiano: due cambi che passano il controllo uno per uno ({Vendite, Finanza} → {Logistica}

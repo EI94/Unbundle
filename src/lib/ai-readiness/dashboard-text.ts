@@ -433,7 +433,8 @@ export const READINESS_TEXT = Object.freeze({
         optionsLocked: "La domanda ha già delle risposte: le opzioni restano, si possono rinominare e se ne possono aggiungere. Per toglierne una si può aggiungere una domanda nuova al posto di questa.",
         otherLocked: "La domanda ha già delle risposte: «Altro (specificare)» resta. Per toglierlo si può aggiungere una domanda nuova al posto di questa.",
         maxRange: (n: number) => `«Al massimo» va da 1 a ${n}.`,
-        maxLowered: (n: number) => `La domanda ha già delle risposte: «Al massimo» si può alzare o lasciare vuoto, non scendere sotto ${n}.`,
+        /** Come `maxHintLocked`: «si può alzare o lasciare vuoto, non abbassare». */
+        maxLowered: (n: number) => `La domanda ha già delle risposte: «Al massimo» si può alzare o lasciare vuoto, non abbassare sotto ${n}.`,
         maxAdded: "La domanda ha già delle risposte, date senza un massimo: «Al massimo» resta vuoto.",
       }),
       /** (RB-2, P5) Per alcune aree: solo con le aree predefinite; spente, il limite resta ma non vale. */
@@ -461,7 +462,7 @@ export const READINESS_TEXT = Object.freeze({
     /** (Igiene dei dati) Le domande cambiate da un altro salvataggio, i limiti del testo e delle domande aggiunte. */
     changed: "Le domande sono cambiate nel frattempo: riprova.",
     labelTooLong: (n: number) => `Al massimo ${formatCount(n)} caratteri.`,
-    helpTooLong: (n: number) => `L'aiuto ha al massimo ${formatCount(n)} caratteri.`,
+    helpTooLong: (n: number) => `L'aiuto può avere al massimo ${formatCount(n)} caratteri.`,
     tooManyAdded: (n: number) => `Al massimo ${formatCount(n)} domande aggiunte: per aggiungerne un'altra, togline una.`,
   }),
   /**
