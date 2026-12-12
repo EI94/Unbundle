@@ -595,3 +595,45 @@ test("(8.0d-2, gara) «Togli» mentre la persona accetta un altro invito: nessun
   assert.equal(await team.joinCaseOnlyDossier(exec, { workspaceId: ids.wsA, userId: ids.y1, useCaseId: ids.ucA1, lsDomains: [LS] }), "senza_dossier", "e nessuna riga nel dossier di A1");
 });
 
+test("(8.0d-2) la riga tolta da un caso solo revoca gli inviti di quel caso, non quelli degli altri; con l'ultimo caso, tutti", opts, async () => {
+  const { acceptWorkspaceInvitation } = await import("../../db/queries/workspace-collaboration.ts");
+  const accept = (token: string) => acceptWorkspaceInvitation({ token, userId: ids.y2, userEmail: EMAIL.y2, emailVerified: true });
+  // y2 costruisce A1 e A2 (due inviti accettati, le righe nei due dossier); ha ancora aperti un invito per A1 (rimandato
+  // dal responsabile) e uno per A3, di un altro responsabile, che con A1 non c'entra.
+  for (const useCaseId of [ids.ucA2, ids.ucA1]) {
+    const created = await invite(EMAIL.y2, useCaseId);
+    assert.ok(created.ok, created.ok ? "" : created.code);
+    if (!created.ok) return;
+    assert.equal((await accept(created.value.token)).ok, true);
+    assert.equal(await team.joinCaseOnlyDossier(exec, { workspaceId: ids.wsA, userId: ids.y2, useCaseId, lsDomains: [LS] }), "aggiunto");
+  }
+  const sameCase = await invite(EMAIL.y2, ids.ucA1);
+  const otherCase = await invite(EMAIL.y2, ids.ucA3, { by: "lead2" });
+  assert.ok(sameCase.ok && otherCase.ok, JSON.stringify([code(sameCase), code(otherCase)]));
+  if (!sameCase.ok || !otherCase.ok) return;
+  const removeRow = async (caseId: string) => {
+    const user = await ucCases.loadUserContext(exec, ids.lead, [LS]);
+    assert.ok(user);
+    const roles = await ucCases.loadCaseRoles(exec, caseId, user, [LS]);
+    return team.removeCaseMemberReleasingTasks(
+      exec,
+      { workspaceId: ids.wsA, caseId, actor: { type: "utente", userId: ids.lead, roles: roles.effective }, user, lsDomains: [LS] },
+      { userId: ids.y2, role: "osservatore" },
+    );
+  };
+  // Fuori da A1: resta in A2 e nel workspace. Si revoca l'invito per A1 (non la riporta in A1), non quello per A3.
+  const left = await removeRow(ids.caseA1);
+  assert.ok(left.ok, left.ok ? "" : left.message);
+  assert.equal(await membership("y2"), "esterno_caso");
+  assert.deepEqual(await grants("y2"), [ids.ucA2]);
+  assert.deepEqual(await liveInvites(EMAIL.y2), [otherCase.value.invitationId], "l'invito per A3 resta aperto");
+  assert.deepEqual(await accept(sameCase.value.token), { ok: false, reason: "revoked" }, "il link vecchio per A1 non la riporta dentro");
+  // Fuori da A2, l'ultimo caso: esce dal workspace, e ogni suo invito ancora aperto si revoca (come «Togli» e Persone).
+  const out = await removeRow(ids.caseA2);
+  assert.ok(out.ok, out.ok ? "" : out.message);
+  assert.equal(await membership("y2"), null);
+  assert.deepEqual(await grants("y2"), []);
+  assert.deepEqual(await liveInvites(EMAIL.y2), []);
+  assert.deepEqual(await accept(otherCase.value.token), { ok: false, reason: "revoked" });
+  assert.equal(await membership("y2"), null);
+});
