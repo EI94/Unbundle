@@ -31,6 +31,8 @@
  * (0044) `migrazione0044`: la sonda della 0044 (le email dell'AI Readiness: la scelta della persona e la coda), come la 0043.
  * (0045) `migrazione0045`: la sonda della 0045 (rilascio 8.3a «Esercizio»: la chiave dell'agente, lo stato, lo storico, le
  * impostazioni, le sintesi, gli allarmi, i giudizi, la ricetta nel progetto e gli otto tipi della campanella), come la 0044.
+ * (0046) `migrazione0046`: la sonda della 0046 (rilascio 8.3b «Valore e ricette»: la misura del mese, le proposte di
+ * miglioramento, il cambio da USD a euro del «Programma» e i due tipi della campanella), come la 0045.
  */
 import { parseLsDomains } from "../../src/lib/uc/lateral-space.ts";
 import { done, scopeQuery, stopped, type AdminCommand } from "../../src/lib/use-cases/admin/cli.ts";
@@ -59,6 +61,7 @@ import { CI_KEYS_PROBE_SQL } from "../../src/lib/db/use-case-hub-ci-keys-ddl.ts"
 import { CASE_ONLY_PROBE_SQL } from "../../src/lib/db/use-case-hub-case-only-ddl.ts";
 import { AIR_EMAIL_PROBE_SQL } from "../../src/lib/db/ai-readiness-email-ddl.ts";
 import { ESERCIZIO_PROBE_SQL } from "../../src/lib/db/use-case-hub-esercizio-ddl.ts";
+import { VALORE_PROBE_SQL } from "../../src/lib/db/use-case-hub-valore-ddl.ts";
 import { cast, toStatement, ucSql } from "../../src/lib/uc/sql/statement.ts";
 import { declarerRecipientsSql } from "../../src/lib/use-cases/case-alerts/sql.ts";
 import { clientNoticesEnabled } from "../../src/lib/use-cases/client-notices.ts";
@@ -157,6 +160,7 @@ export const command: AdminCommand = {
     const m0043 = (await ctx.db.read(`SELECT ${CASE_ONLY_PROBE_SQL} AS ok`))[0]?.ok === true;
     const m0044 = (await ctx.db.read(`SELECT ${AIR_EMAIL_PROBE_SQL} AS ok`))[0]?.ok === true;
     const m0045 = (await ctx.db.read(`SELECT ${ESERCIZIO_PROBE_SQL} AS ok`))[0]?.ok === true;
+    const m0046 = (await ctx.db.read(`SELECT ${VALORE_PROBE_SQL} AS ok`))[0]?.ok === true;
     const lsDomains = parseLsDomains(ctx.lsEmailDomains);
     const declarers = new Map<string, boolean>();
     for (const ws of perWorkspace) {
@@ -213,6 +217,7 @@ export const command: AdminCommand = {
       migrazione0043: m0043,
       migrazione0044: m0044,
       migrazione0045: m0045,
+      migrazione0046: m0046,
     };
     return result.green ? done(output) : stopped(output);
   },

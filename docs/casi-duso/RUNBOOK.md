@@ -1124,3 +1124,61 @@ Restano come prima: il controllo «si blocca quando rivela» per ogni raggruppam
 - le aree della domanda, con risposte: quella salvata resta spuntata e spenta, la riga dice «Ci sono già risposte: le aree si possono solo aggiungere.»; aggiungere un'area va (con poche risposte nessun gruppo si vede); con abbastanza risposte di prova, un'aggiunta che porterebbe dentro poche persone si rifiuta con «i conteggi di questa domanda cambierebbero solo per N persone …»;
 - «Cambia area» della persona che ha risposto, verso un'area fuori dalla domanda: con almeno una risposta in più della soglia nelle aree della domanda la scelta è spenta, «(non ora)», e il motivo dice «i conteggi di una domanda a scelta …»;
 - il testo di «Altro» non compare né nei risultati né nei file senza le risposte singole, e nel foglio «Risposte singole» non ci sono bozze.
+
+### 10.31 Rilascio 8.3b: «Valore e ricette» (0046)
+
+Specifica: `docs/rilascio-8/RILASCIO-8.3-SPEC.md` (§2.6, §2.7, §3, §4.3, §5); il contratto dei pacchetti B2-B5: `docs/rilascio-8/RILASCIO-8.3b-CONTRATTO.md`. La 8.3b prende la 0046 e `ENSURE_VERSION` 40: la 8.3a ha preso la 0045 e il 39.
+
+Ogni mese l'agente al lavoro porta al «Programma» il **valore misurato**: Unbundle prepara la misura del mese dalle esecuzioni (il lavoro fatto da solo e quello controllato), il referente la conferma dal link in due tocchi («Sì», «Di meno», «Di più», «Non so»), e dal primo mese confermato il valore misurato (la media dei mesi confermati negli ultimi 3, per 12) prende il posto della stima nella card, quindi in Panoramica e nel «Programma». Il mantenimento di uno use case in uso è il più alto tra la stima e il costo misurato delle esecuzioni. Nell'Agent Factory il pannello «Ricette» dice i passi, gli use case e le misure per ricetta; la coda della fabbrica ha le proposte di miglioramento (le PR `migliora/…` o con l'etichetta «miglioramento»), le ricette nuove da approvare e i casi con una ricetta vecchia.
+
+**Che cosa cambia:** lo scrivono i pacchetti B2-B5 e lo completa B6 (prove, revisioni, browser), come §10.29. Le regole che non cambiano: si misura lo use case, mai le persone (nessuna colonna sulla persona nelle tabelle nuove, nessuna lettura per persona); al referente solo «caso d'uso»; le proposte non si uniscono mai da sole e le approva una persona di Lateral Space diversa da chi le ha aperte (su GitHub, con la protezione di main); il cambio da USD a euro lo scrive solo Lateral Space.
+
+**Migrazione 0046 (la applica l'app, al primo avvio dopo il deploy):**
+
+1. `ENSURE_VERSION` 40. Al primo avvio a freddo il self-heal trova falsa la sonda della 0046 e applica gli stessi statement di `drizzle/0046_valore_e_ricette.sql` (`VALORE_DDL`), in una transazione con l'advisory lock del file e `lock_timeout` 3s: si ferma se mancano la 0045, la 0029 o la 0024; poi le due tabelle nuove con le loro chiavi esterne (`use_case_value_measures`, la misura del mese, una riga per use case, mese e beneficio, accanto alla richiesta al referente; `factory_improvements`, le proposte, una per PR) e i loro indici; poi `program_settings.usd_eur_rate` con il suo vincolo cercato per nome; per ultimo, sotto il lock della 0025, i tipi `misura` e `miglioramento` della campanella. Solo aggiunte: niente dati scritti.
+2. Il self-heal della 0046 non parte da un'anteprima (`VERCEL_ENV=preview`): le anteprime usano il database di produzione. Un self-heal che non riesce non ferma l'app e riprova al massimo ogni 5 minuti.
+3. Subito dopo il deploy: aprire una pagina, poi `use-case-admin doctor` deve dire `migrazione0046: true` (oppure, in sola lettura, `SELECT <VALORE_PROBE_SQL>` da `src/lib/db/use-case-hub-valore-ddl.ts` dà `true`).
+4. Se la sonda resta `false` (nel log «0046 self-heal failed…»): niente misura del mese, niente valore misurato, niente pannello «Ricette» né proposte; il resto dell'app funziona come prima. Solo allora, a mano: `psql --no-psqlrc --single-transaction --set=ON_ERROR_STOP=1 -f drizzle/0046_valore_e_ricette.sql`. Mai drizzle-kit, mai `db:push`.
+5. Prima del deploy: un restore point su Neon (la 0046 è additiva).
+
+**Ritorno indietro:**
+
+1. Prima di premere il Promote, si revocano le richieste vive che portano **solo** la misura (nessuna domanda, nessuna conferma): il codice di prima mostrerebbe al referente una pagina senza niente da fare. Un solo statement, si può rilanciare (la seconda volta non trova niente): i link revocati, le e-mail e i promemoria in coda annullati, le misure ancora da rispondere segnate `senza_risposta` (il mese resta stimato; dopo il ritorno in avanti «Chiedi di nuovo»). Le richieste con anche domande o la conferma restano vive: il codice di prima mostra quelle.
+
+```sql
+DO $$
+DECLARE
+  ids uuid[];
+BEGIN
+  PERFORM set_config('lock_timeout', '3s', true);
+  WITH revoked AS (
+    UPDATE use_case_referent_requests r SET status = 'revocata', revoked_at = now(), revoked_reason = 'revisore', version = r.version + 1
+     WHERE r.status = 'inviata'
+       AND EXISTS (SELECT 1 FROM use_case_value_measures m WHERE m.request_id = r.id)
+       AND NOT EXISTS (SELECT 1 FROM use_case_referent_request_items i WHERE i.request_id = r.id)
+       AND NOT EXISTS (SELECT 1 FROM use_case_referent_checks k WHERE k.request_id = r.id)
+    RETURNING r.id
+  )
+  SELECT coalesce(array_agg(id), '{}'::uuid[]) INTO ids FROM revoked;
+  UPDATE use_case_referent_tokens SET revoked_at = now() WHERE request_id = ANY (ids) AND revoked_at IS NULL;
+  UPDATE use_case_referent_emails SET status = 'annullata', cancel_reason = 'revocata', lease_until = NULL, updated_at = now()
+   WHERE request_id = ANY (ids) AND status IN ('in_coda', 'errore');
+  UPDATE use_case_referent_email_items SET state = 'tolta', drop_reason = 'revocata' WHERE request_id = ANY (ids) AND state = 'in_coda';
+  UPDATE use_case_referent_emails e SET status = 'annullata', cancel_reason = 'nessuna_voce', lease_until = NULL, updated_at = now()
+   WHERE e.template = 'promemoria' AND e.status IN ('in_coda', 'errore')
+     AND NOT EXISTS (SELECT 1 FROM use_case_referent_email_items x WHERE x.email_id = e.id AND x.state = 'in_coda')
+     AND EXISTS (SELECT 1 FROM use_case_referent_email_items y WHERE y.email_id = e.id AND y.request_id = ANY (ids));
+  UPDATE use_case_value_measures SET status = 'senza_risposta', updated_at = now() WHERE request_id = ANY (ids) AND status = 'proposta';
+  RAISE NOTICE 'valore: % richieste con la sola misura revocate', cardinality(ids);
+END $$;
+```
+
+2. Poi (e di nuovo subito dopo il Promote) la campanella, che il codice di prima non sa scrivere:
+
+```sql
+DELETE FROM use_case_notifications WHERE kind IN ('misura', 'miglioramento');
+```
+
+3. Promote del deploy di prima, un passo su Vercel. Le tabelle e la colonna restano: il codice di prima non le legge. Le card tornano alle stime; il «Programma» torna a contare come «misurato» solo la realizzazione.
+
+**Variabili:** nessuna nuova su Vercel. `vercel.json` ha il ramo `feat/rilascio-8-3b` e i rami dei pacchetti (`feat/8-3b-misura`, `feat/8-3b-valore`, `feat/8-3b-ricette`, `feat/8-3b-miglioramenti`) senza anteprime.

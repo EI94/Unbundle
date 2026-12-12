@@ -206,10 +206,10 @@ test("la sonda copre ogni tabella, indice, vincolo con nome, colonna della ricet
 });
 
 test("il self-heal: dopo la 0044, mai da un'anteprima, non fatale, riprova dopo 5 minuti, nella sonda; ENSURE_VERSION 39", () => {
-  assert.equal(Number(ensureSchema.match(/const ENSURE_VERSION = (\d+);/)?.[1]), 39);
+  // (8.3b) La 0046 porta ENSURE_VERSION a 40 e viene dopo: qui «almeno 39» e «dopo la 0044».
+  assert.ok(Number(ensureSchema.match(/const ENSURE_VERSION = (\d+);/)?.[1]) >= 39, "ENSURE_VERSION almeno 39");
   const runOnce = topLevelFunction(ensureSchema, "async function runOnce(): Promise<void> {");
   assert.ok(runOnce.indexOf("await runAirEmailDdlSafely();") < runOnce.indexOf("await runEsercizioDdlSafely();"), "dopo la 0044");
-  assert.ok(runOnce.trimEnd().endsWith("await runEsercizioDdlSafely();\n}"), "per ultima");
   const safely = topLevelFunction(ensureSchema, "async function runEsercizioDdlSafely(): Promise<void> {");
   assert.match(safely, /if \(process\.env\.VERCEL_ENV === "preview"\) return;/);
   assert.match(safely, /esercizioDdlFailedAt = Date\.now\(\);/);

@@ -46,7 +46,12 @@
       "feat/9b-riepilogo": false,
       "feat/9b-persone": false,
       "feat/casi-senza-ai": false,
-      "feat/rilascio-8-3a": false
+      "feat/rilascio-8-3a": false,
+      "feat/rilascio-8-3b": false,
+      "feat/8-3b-misura": false,
+      "feat/8-3b-valore": false,
+      "feat/8-3b-ricette": false,
+      "feat/8-3b-miglioramenti": false
     }
   }
 }
