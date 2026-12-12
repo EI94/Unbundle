@@ -11,6 +11,9 @@ import { getDraftById, getSlackInstallationByTeamId } from "@/lib/db/queries/sla
 import { tryBuildPortfolioShareUrl } from "@/lib/portfolio/share-link";
 import { getWorkspaceById } from "@/lib/db/queries/workspaces";
 import { chooseSlackContributionTeam, resolveSlackTenantContext } from "@/lib/slack/use-case-agent-utils";
+import { parseProposeTaskAction } from "@/lib/slack/propose-task-message";
+import { handleProposeTaskAction } from "@/lib/slack/propose-task";
+import { proposeTaskDeps } from "@/lib/slack/propose-task-deps";
 
 export const maxDuration = 60;
 
@@ -24,6 +27,7 @@ function getAppBaseUrl(): string | null {
 
 type SlackBlockActionPayload = {
   type: string;
+  callback_id?: string;
   user?: { id?: string; team_id?: string };
   team?: { id?: string };
   channel?: { id?: string };
@@ -188,6 +192,19 @@ export async function POST(request: Request) {
         console.error("[slack/interactivity] handleBlockActions:", e)
       )
     );
+  }
+
+  // (8.1b) «Proponi come compito», la scorciatoia sul messaggio: si risponde subito (Slack vuole il 200 entro 3 secondi),
+  // il lavoro e il messaggio effimero dopo la risposta. Un'altra scorciatoia, o un payload incompleto, non fa niente.
+  if (payload.type === "message_action") {
+    const action = parseProposeTaskAction(payload);
+    if (action) {
+      after(() =>
+        handleProposeTaskAction(action, proposeTaskDeps()).catch((e) =>
+          console.error("[slack/interactivity] proponi_compito:", e instanceof Error ? e.name : "errore")
+        )
+      );
+    }
   }
 
   return new Response("", { status: 200 });
