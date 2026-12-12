@@ -120,6 +120,9 @@ function applyPayloadToForm(form: HTMLFormElement, payload: AiReadinessDraftPayl
       continue;
     }
     if (form.querySelector(`input[type=checkbox][name="${CSS.escape(name)}"]`)) continue;
+    // Un valore che nessun tondo ha (un'opzione tolta mentre la pagina era aperta): resta senza scelta. Prima finiva nel
+    // primo tondo della domanda, che poi mandava l'opzione tolta, e l'invio chiedeva di ricaricare la pagina ogni volta.
+    if (form.querySelector(`input[type=radio][name="${CSS.escape(name)}"]`)) continue;
     const field = form.querySelector<HTMLInputElement | HTMLTextAreaElement>(
       `textarea[name="${CSS.escape(name)}"], input[name="${CSS.escape(name)}"]`
     );

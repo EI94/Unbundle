@@ -807,9 +807,10 @@ export async function customizeAssessmentQuestionAction(
     }
   } else {
     // Ogni altro salvataggio: solo se le domande sono ancora quelle lette all'inizio (lo stesso confronto) e, per le domande
-    // a scelta di `unanswered`, se nessuno ha ancora risposto («Le domande sono cambiate nel frattempo: riprova.»).
+    // a scelta di `unanswered`, se nessuno ha ancora risposto («Le domande sono cambiate nel frattempo: riprova.»; con
+    // `unanswered` può essere arrivata una risposta, e lo dice: «Le risposte o le domande sono cambiate…»).
     const saved = await saveQuestionOverrides({ assessmentId, before: savedOverrides, after: nextOverrides, unanswered });
-    if (!saved.ok) return errorState(Q.changed);
+    if (!saved.ok) return errorState(unanswered.length > 0 ? CH.areas.changed : Q.changed);
   }
 
   const submitted = submittedResponses.length;

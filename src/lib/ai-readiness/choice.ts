@@ -93,6 +93,15 @@ export function cleanQuestionText(text: string): string {
   return stripInvisible(text).trim();
 }
 
+/**
+ * (Igiene dei dati) Al massimo `max` unità di un testo, senza spezzare un carattere fatto di due (un'emoji): una metà sola
+ * il JSON la scrive come `\ud83d` e Postgres rifiuta il `jsonb`, cioè il salvataggio fallirebbe.
+ */
+export function capText(text: string, max: number): string {
+  const cut = text.slice(0, max);
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
+
 /** (Igiene dei dati) Un livello di una scala: al massimo 160 caratteri. */
 export const LEVEL_LABEL_MAX = 160;
 
@@ -102,7 +111,7 @@ export const LEVEL_LABEL_MAX = 160;
  * sempre); solo alcuni: null (si scrivono tutti o nessuno). Un livello fatto solo di caratteri che non si vedono è vuoto.
  */
 export function levelLabelsFrom(values: readonly unknown[]): Array<{ value: number; label: string }> | null | undefined {
-  const labels = [0, 1, 2, 3, 4].map((i) => (typeof values[i] === "string" ? cleanQuestionText(values[i] as string).slice(0, LEVEL_LABEL_MAX) : ""));
+  const labels = [0, 1, 2, 3, 4].map((i) => (typeof values[i] === "string" ? capText(cleanQuestionText(values[i] as string), LEVEL_LABEL_MAX) : ""));
   if (labels.every((label) => label.length === 0)) return undefined;
   if (labels.some((label) => label.length === 0)) return null;
   return labels.map((label, i) => ({ value: i + 1, label }));
@@ -130,7 +139,7 @@ export function storedChoiceOptions(raw: unknown): ChoiceOption[] {
     if (!item || typeof item !== "object" || options.length >= CHOICE_OPTIONS_MAX) continue;
     const { id, label } = item as Record<string, unknown>;
     if (typeof id !== "string" || !ID.test(id) || ids.has(id) || typeof label !== "string") continue;
-    const clean = cleanOptionLabel(label).slice(0, CHOICE_OPTION_MAX);
+    const clean = capText(cleanOptionLabel(label), CHOICE_OPTION_MAX);
     if (!clean) continue;
     ids.add(id);
     options.push({ id, label: clean });
@@ -202,7 +211,7 @@ export function chosenValues(question: Pick<AiReadinessQuestion, "answerType" | 
 
 /** Il testo di «Altro» com'è salvato: una riga, al massimo 500 caratteri, senza caratteri che non si vedono. */
 export function cleanOtherText(raw: unknown): string {
-  return typeof raw === "string" ? stripInvisible(raw).replace(/\s+/g, " ").trim().slice(0, CHOICE_OTHER_MAX) : "";
+  return typeof raw === "string" ? capText(stripInvisible(raw).replace(/\s+/g, " ").trim(), CHOICE_OTHER_MAX) : "";
 }
 
 /** `single`: più scelte in una scelta singola (era una scelta multipla quando la pagina si è aperta). */

@@ -4,9 +4,12 @@ import * as XLSX from "xlsx";
 import { AI_READINESS_SYSTEM_TEMPLATE } from "./default-template.ts";
 import {
   AREAS_CLEAR_FIELD,
+  CHOICE_OPTION_MAX,
   CHOICE_OTHER,
+  CHOICE_OTHER_MAX,
   LEVEL_LABEL_MAX,
   canLimitByArea,
+  capText,
   choiceAnswered,
   choiceNeedsNoAnswers,
   choiceResults,
@@ -239,6 +242,27 @@ test("(data hygiene) invisible characters: also the braille blank, the tag chara
   assert.equal(levelLabelsFrom(["\u2800", "\u200b", " ", "\u{E0020}", null]), undefined, "fatti solo di caratteri che non si vedono: vuoti");
   assert.equal(levelLabelsFrom(["Uno", "\u2800", "Tre", "Quattro", "Cinque"]), null, "uno vuoto a vederlo: tutti o nessuno");
   assert.equal(levelLabelsFrom(["x".repeat(200), "b", "c", "d", "e"])?.[0].label.length, 160);
+});
+
+test("(data hygiene) a cut never splits an emoji: no half character reaches the saved JSON (Postgres would refuse the jsonb)", () => {
+  const half = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  assert.equal(capText("ab😀", 3), "ab", "the emoji that does not fit goes whole");
+  assert.equal(capText("ab😀", 4), "ab😀");
+  assert.equal(capText("abc", 10), "abc");
+  const level = "a".repeat(LEVEL_LABEL_MAX - 1) + "😀" + "b";
+  const levels = levelLabelsFrom([level, level, level, level, level]);
+  assert.ok(levels, "five levels");
+  for (const { label } of levels ?? []) {
+    assert.equal(label, "a".repeat(LEVEL_LABEL_MAX - 1));
+    assert.doesNotMatch(label, half);
+  }
+  const other = cleanOtherText("x".repeat(CHOICE_OTHER_MAX - 1) + "😀 e poi");
+  assert.equal(other, "x".repeat(CHOICE_OTHER_MAX - 1));
+  assert.doesNotMatch(other, half);
+  const [option] = storedChoiceOptions([{ id: "opt000000001", label: "o".repeat(CHOICE_OPTION_MAX - 1) + "😀" }]);
+  assert.equal(option?.label, "o".repeat(CHOICE_OPTION_MAX - 1));
+  assert.doesNotMatch(option?.label ?? "", half);
+  assert.equal(capText("o".repeat(CHOICE_OPTION_MAX - 2) + "😀", CHOICE_OPTION_MAX), "o".repeat(CHOICE_OPTION_MAX - 2) + "😀", "an emoji that fits stays");
 });
 
 test("(P1, privacy) with one submitted answer: the type, every option, «Altro» and the areas stay, the maximum never goes down; the refusal never says which option was chosen", () => {
