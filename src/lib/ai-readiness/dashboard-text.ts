@@ -446,6 +446,13 @@ export const READINESS_TEXT = Object.freeze({
         partlyGone: "Alcune aree di questa domanda non sono più nell'elenco: restano salvate finché non togli il limite.",
         clear: "Togli il limite",
         cleared: "Senza limite: quando salvi, la vedono tutti.",
+        /**
+         * (Revisione della privacy, 12/12/2026) Una domanda a scelta con risposte: le aree si possono solo aggiungere (o
+         * togliere il limite); restringerle e riallargarle farebbe capire la scelta di una persona.
+         */
+        widenOnly: "Ci sono già risposte: le aree si possono solo aggiungere.",
+        everyoneStays: "Ci sono già risposte: la vedono tutti, e resta così.",
+        narrowed: "La domanda ha già delle risposte: le sue aree si possono solo aggiungere. Per toglierne una si può aggiungere una domanda nuova al posto di questa.",
         only: (names: string) => `solo per ${names}`,
         nobody: "per nessuna area dell'elenco",
         /**

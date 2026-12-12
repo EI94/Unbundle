@@ -619,16 +619,19 @@ export async function customizeAssessmentQuestionAction(
   const edited = { ...(overrides.edited ?? {}) };
   // (RB-1) Le domande aggiunte, scale, libere e a scelta insieme: si dividono di nuovo quando si salvano.
   let added = [...(overrides.added ?? []), ...(overrides.choices ?? [])].map((question) => ({ ...question }));
-  // (RB-2) Le aree di una domanda aggiunta: il campo c'è solo con le aree accese; senza, restano quelle salvate. Le aree
-  // salvate tolte dall'elenco restano finché il modulo non manda «Togli il limite» (`planQuestionAreas`).
+  // (RB-2) Le aree di una domanda aggiunta: il campo c'è solo con le aree accese; senza, restano quelle salvate, qualunque
+  // cosa mandi il modulo (con le aree spente il controllo vede tutti in ogni domanda: un limite cambiato lì e poi le aree
+  // riaccese salterebbero il controllo). Le aree salvate tolte dall'elenco restano finché il modulo non manda «Togli il
+  // limite» (`planQuestionAreas`).
   const areas = areasConfigOf(bundle.assessment.scoringConfig);
-  const areaIdsInput = formData.has("areasShown") ? selectedStrings(formData, "areaIds") : null;
+  const areaIdsInput = areasActive(areas) && formData.has("areasShown") ? selectedStrings(formData, "areaIds") : null;
   const areasClear = formData.get(AREAS_CLEAR_FIELD) === "1";
   let limitsChanged = false;
   // (RB-1) Le risposte inviate: con una risposta a una domanda a scelta, una multipla non torna singola (`planChoice`).
   const submittedResponses = (await listResponsesByAssessment(assessmentId)).filter((r) => r.status === "submitted");
   // (Gare) Le domande a scelta il cui cambio conta su «nessuna risposta inviata» (`choiceNeedsNoAnswers`: da multipla a
-  // singola): la scrittura lo ricontrolla nella stessa istruzione, perché le risposte sono lette una volta sola, qui.
+  // singola, aree che si restringono): la scrittura lo ricontrolla nella stessa istruzione, perché le risposte sono lette
+  // una volta sola, qui.
   const unanswered: string[] = [];
   const choiceInput = (type: ChoiceType) => ({
     type,
@@ -691,13 +694,15 @@ export async function customizeAssessmentQuestionAction(
       let nextAreas = planQuestionAreas(savedAreas, areaIdsInput, areas, areasClear);
       // (RB-1, P1) Una domanda a scelta: le opzioni (con il loro id: rinominare tiene le risposte), il tipo, «Altro» e il
       // massimo. (Decisione del titolare, 12/12/2026: «più lasco») Anche con risposte inviate si cambia tutto, tranne da
-      // multipla a singola; le risposte restano salvate e una scelta che la domanda non ha più smette di contare.
+      // multipla a singola e le aree che si restringono (si possono solo allargare: revisione della privacy); le risposte
+      // restano salvate e una scelta che la domanda non ha più smette di contare nella riga della sua opzione.
       if (isChoiceType(custom.answerType)) {
         const asked = formString(formData, "answerType");
         const decision = {
           existing: { type: custom.answerType, options: storedChoiceOptions(custom.options) },
           input: choiceInput(isChoiceType(asked) ? asked : custom.answerType),
           answered: choiceAnswered(custom.id, submittedResponses),
+          areas: { saved: savedAreas, next: nextAreas, listed: areas.list.map((area) => area.id) },
         };
         const plan = planChoice(decision);
         if (!plan.ok) return errorState(plan.error, { [plan.field]: plan.error });

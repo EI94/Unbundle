@@ -356,6 +356,21 @@ export function sameAreaIds(a: readonly string[] | undefined, b: readonly string
   return x.size === y.size && [...x].every((id) => y.has(id));
 }
 
+/**
+ * (Revisione della privacy, 12/12/2026) Le aree di una domanda si restringono: da tutti (nessun limite) a un limite, o un
+ * limite che perde un'area dell'elenco (`listed`). Toglierne una che non è più nell'elenco no: non comprende nessuno
+ * («Togli il limite»), e passare a tutti è il cambio più largo. Con risposte inviate a una domanda a scelta restringere si
+ * rifiuta (`planChoice`): restringere e poi riallargare, anche passando da un gruppo sotto la soglia, farebbe due
+ * letture che differiscono per una persona nota (tutti → {Vendite} → un'area vuota → {Vendite, Direzione}: la
+ * differenza è la scelta di chi sta, da solo, in Direzione), e un controllo fra due letture alla volta non lo vede.
+ */
+export function narrowsAreas(saved: readonly string[], next: readonly string[], listed: readonly string[]): boolean {
+  if (next.length === 0) return false;
+  if (saved.length === 0) return true;
+  const inList = new Set(listed);
+  return saved.some((id) => inList.has(id) && !next.includes(id));
+}
+
 /** Le parole delle aree di una domanda: «solo per Sales, Finance»; con le aree spente o senza limiti, null. */
 export function questionAreasLabel(areaIds: readonly string[] | undefined, cfg: ReadinessAreasConfig | null | undefined): string | null {
   if (!areasActive(cfg) || !areaIds?.length) return null;
@@ -418,6 +433,11 @@ function multiToSingle(i: { existing: { type: ChoiceType } | null; input: { type
   return i.existing?.type === "multi_choice" && i.input.type === "single_choice";
 }
 
+/** Le aree di una domanda che si restringono (`narrowsAreas`), se il piano le conosce. */
+function narrows(i: { areas?: { saved: readonly string[]; next: readonly string[]; listed: readonly string[] } }): boolean {
+  return Boolean(i.areas && narrowsAreas(i.areas.saved, i.areas.next, i.areas.listed));
+}
+
 /**
  * P1: una domanda a scelta nuova (`existing` null) o modificata. Le righe con l'id di un'opzione che c'era la tengono
  * (rinominarla tiene le sue risposte); le altre nascono con un id nuovo. Con «Altro (specificare)» nessuna opzione si
@@ -426,20 +446,24 @@ function multiToSingle(i: { existing: { type: ChoiceType } | null; input: { type
  * «Al massimo» si alza, si abbassa, nasce o si toglie, e la singola diventa multipla. Le risposte inviate restano salvate
  * com'erano: la scelta di un'opzione tolta, o di «Altro» mentre è spento, non conta più nella riga della sua opzione
  * (`chosenValues`; riacceso, «Altro» torna a contare), e chi l'aveva fatta resta fra chi ha risposto (`hasChoice`); «Al
- * massimo» vale per le risposte nuove. Solo da multipla a singola si rifiuta,
- * con risposte: una risposta con più scelte non entrerebbe in una scelta singola (integrità dei dati). Le aree della
- * domanda non sono di questo piano: passano dal controllo unico dei raggruppamenti (`writeQuestionOverrides`).
+ * massimo» vale per le risposte nuove. Con risposte si rifiutano solo due cambi: da multipla a singola (una risposta con
+ * più scelte non entrerebbe in una scelta singola: integrità dei dati) e le aree che si restringono (`areas`,
+ * `narrowsAreas`: si possono solo allargare, o togliere il limite). Ogni cambio delle aree passa poi dal controllo unico
+ * dei raggruppamenti (`writeQuestionOverrides`).
  */
 export function planChoice(i: {
   existing: { type: ChoiceType; options: readonly ChoiceOption[] } | null;
   input: ChoiceInput;
   answered: boolean;
+  /** Le aree della domanda: le salvate, quelle dopo il salvataggio e gli id dell'elenco. */
+  areas?: { saved: readonly string[]; next: readonly string[]; listed: readonly string[] };
   newId?: () => string;
 }): ChoicePlan {
   const E = C.errors;
   const newId = i.newId ?? newOptionId;
   const existing = i.existing;
   if (existing && i.answered && multiToSingle(i)) return { ok: false, error: E.typeLocked, field: "answerType" };
+  if (existing && i.answered && narrows(i)) return { ok: false, error: C.areas.narrowed, field: "areaIds" };
   const known = new Map((existing?.options ?? []).map((option) => [option.id, option]));
   const used = new Set<string>();
   const keys = new Set<string>();
@@ -477,14 +501,14 @@ export function planChoice(i: {
 }
 
 /**
- * (Gare) Il solo cambio di una domanda a scelta che conta su «nessuna risposta inviata»: da multipla a singola, deciso
- * senza risposte (con risposte `planChoice` lo rifiuta). La sua scrittura deve trovare la domanda ancora senza risposte
- * inviate (`unanswered` di `saveQuestionOverrides` e `writeQuestionOverrides`): una prima risposta arrivata dopo la
- * lettura la fa riprovare, e riprovando il modulo dice che la domanda resta multipla. Ogni altro cambio va anche con
- * risposte, e non ne ha bisogno.
+ * (Gare) I cambi di una domanda a scelta che contano su «nessuna risposta inviata»: da multipla a singola e le aree che
+ * si restringono (`narrowsAreas`), decisi senza risposte (con risposte `planChoice` li rifiuta). La loro scrittura deve
+ * trovare la domanda ancora senza risposte inviate (`unanswered` di `saveQuestionOverrides` e `writeQuestionOverrides`):
+ * una prima risposta arrivata dopo la lettura la fa riprovare, e riprovando il modulo dice che cosa non si può fare.
+ * Ogni altro cambio va anche con risposte, e non ne ha bisogno.
  */
 export function choiceNeedsNoAnswers(i: Parameters<typeof planChoice>[0]): boolean {
-  return i.existing !== null && !i.answered && multiToSingle(i);
+  return i.existing !== null && !i.answered && (multiToSingle(i) || narrows(i));
 }
 
 // ── P3: i conteggi ───────────────────────────────────────────────────────────────────────────────────────────────────

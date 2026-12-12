@@ -838,6 +838,42 @@ test("(RB-2) the areas of a question: a saved area no longer in the list stays (
   assert.match(tagsOf(addForm, "input").find((tag) => tag.includes('name="description"'))!, /maxLength="500"/);
 });
 
+test("(privacy review 12/12/2026) the areas of a choice question with answers only widen: the saved areas stay ticked and off (sent hidden), «Togli il limite» makes it for everyone, for everyone nothing can be ticked; free text is not limited this way", async () => {
+  const areas = { active: true, list: [{ id: "area00000", name: "Vendite" }, { id: "area00001", name: "Finanza" }, { id: "area00002", name: "Logistica" }] };
+  const withAreas = (areaIds?: string[]) => applyTemplateOverrides(template, { choices: [{ ...CHOICE_Q, areaIds }] }).questions.find((q) => q.id === CHOICE_Q.id)!;
+  const boxesOf = (html: string) => tagsOf(html, "input").filter((tag) => tag.includes('type="checkbox"') && /value="area0000\d"/.test(tag));
+  const html = await questionForm({ op: "edit", question: withAreas(["area00000"]), areas, answered: true });
+  const boxes = boxesOf(html);
+  const vendite = boxes.find((tag) => tag.includes('value="area00000"'))!;
+  assert.match(vendite, /checked=""/);
+  assert.match(vendite, /disabled=""/);
+  assert.doesNotMatch(vendite, /name="areaIds"/, "una casella spenta non si manda");
+  assert.ok(tagsOf(html, "input").some((tag) => tag.includes('type="hidden"') && tag.includes('name="areaIds"') && tag.includes('value="area00000"')), "Vendite viaggia nascosta");
+  for (const id of ["area00001", "area00002"]) {
+    const tag = boxes.find((t) => t.includes(`value="${id}"`))!;
+    assert.doesNotMatch(tag, /disabled|checked/, id);
+    assert.match(tag, /name="areaIds"/, "le altre si aggiungono");
+  }
+  const text = visibleText(html);
+  assert.ok(text.includes("Ci sono già risposte: le aree si possono solo aggiungere."));
+  assert.ok(text.includes("Togli il limite"), "la vedono tutti: il cambio più largo");
+  assert.ok(!text.includes("Senza spunte la vedono tutti"), "togliere le spunte non è più la strada");
+  // Per tutti: nessuna area si spunta, e niente «Togli il limite».
+  const everyone = await questionForm({ op: "edit", question: withAreas(), areas, answered: true });
+  const off = boxesOf(everyone);
+  assert.equal(off.length, 3);
+  assert.ok(off.every((tag) => tag.includes('disabled=""') && !tag.includes("checked")), off.join("\n"));
+  assert.ok(visibleText(everyone).includes("Ci sono già risposte: la vedono tutti, e resta così."));
+  assert.ok(!visibleText(everyone).includes("Togli il limite"));
+  // Senza risposte: come prima.
+  const free = await questionForm({ op: "edit", question: withAreas(["area00000"]), areas, answered: false });
+  assert.ok(!boxesOf(free).some((tag) => tag.includes("disabled")));
+  assert.ok(visibleText(free).includes("Senza spunte la vedono tutti."));
+  // Una risposta libera con risposte: niente di questo (non ha conteggi).
+  const freeText = applyTemplateOverrides(template, { added: [{ id: "custom-testo001", sectionId: "adoption-usage", label: "Che cosa ti servirebbe?", answerType: "text", areaIds: ["area00000"] }] }).questions.find((q) => q.id === "custom-testo001")!;
+  assert.ok(!boxesOf(await questionForm({ op: "edit", question: freeText, areas, answered: true })).some((tag) => tag.includes("disabled")));
+});
+
 test("(RB-1, accessibility) the respondent form: the «max reached» line is always in the accessibility tree and is announced again; the whole «Altro» row is a 44 px target; the page says which questions it shows", async () => {
   const added: AiReadinessCustomQuestion[] = [
     { id: "custom-crm00001", sectionId: "adoption-usage", label: "Quale strumento usi per i clienti?", answerType: "single_choice", options: [{ id: "optcrm000001", label: "Foglio di calcolo" }, { id: "optcrm000002", label: "Gestionale" }], allowOther: true },

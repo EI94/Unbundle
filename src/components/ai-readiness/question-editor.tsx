@@ -384,14 +384,15 @@ function OptionsField({ idBase, initial, error }: { idBase: string; initial: Rea
 /**
  * (RB-2, P5) «Solo per alcune aree», solo con le aree accese: le aree dell'elenco da spuntare; nessuna spunta, la vedono
  * tutti. Spente, il campo non c'è e i limiti salvati restano (lo si dice). `areasShown` dice al server che il campo c'era.
- * Anche con risposte inviate le aree si cambiano: il server passa dal controllo unico dei raggruppamenti, e se il cambio
- * renderebbe riconoscibili le scelte di qualcuno lo dice accanto al campo.
+ * Ogni cambio passa dal controllo unico dei raggruppamenti, e se renderebbe riconoscibili le scelte di qualcuno il server
+ * lo dice accanto al campo. (Revisione della privacy) Una domanda a scelta con risposte (`widenOnly`): le aree si possono
+ * solo aggiungere.
  */
-function AreasField({ idBase, question, areas, error }: { idBase: string; question?: AiReadinessQuestion; areas: QuestionAreasView; error?: string }) {
+function AreasField({ idBase, question, areas, widenOnly = false, error }: { idBase: string; question?: AiReadinessQuestion; areas: QuestionAreasView; widenOnly?: boolean; error?: string }) {
   if (!areas) return null;
   const offNote = question ? areasOffNote(question, areas) : null;
   if (!areas.active) return offNote ? <p className="text-xs text-muted-foreground">{offNote}</p> : null;
-  return <AreasChoice idBase={idBase} saved={question?.areaIds ?? []} list={areas.list} error={error} />;
+  return <AreasChoice idBase={idBase} saved={question?.areaIds ?? []} list={areas.list} widenOnly={widenOnly} error={error} />;
 }
 
 /**
@@ -399,50 +400,62 @@ function AreasField({ idBase, question, areas, error }: { idBase: string; questi
  * il testo non toglie un limite, e una domanda per un'area eliminata non passa a tutti senza volerlo. Il modulo le
  * rimanda anche, nascoste, come prima. «Togli il limite» toglie le spunte e manda il segno esplicito (`AREAS_CLEAR_FIELD`):
  * quando si salva, la vedono tutti.
+ *
+ * (Revisione della privacy, `widenOnly`: una domanda a scelta con risposte) Le aree si possono solo aggiungere: quelle
+ * salvate restano spuntate e spente, e viaggiano nascoste (una casella spenta non si manda); se la vedono tutti, nessuna
+ * si spunta. «Togli il limite» c'è anche qui: la vedono tutti, il cambio più largo. Il server lo ricontrolla comunque.
  */
-function AreasChoice({ idBase, saved, list, error }: { idBase: string; saved: readonly string[]; list: ReadonlyArray<{ id: string; name: string }>; error?: string }) {
+function AreasChoice({ idBase, saved, list, widenOnly = false, error }: { idBase: string; saved: readonly string[]; list: ReadonlyArray<{ id: string; name: string }>; widenOnly?: boolean; error?: string }) {
   const listed = new Set(list.map((area) => area.id));
   const gone = saved.filter((id) => !listed.has(id));
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set(saved.filter((id) => listed.has(id))));
   const [cleared, setCleared] = useState(false);
   const kept = cleared ? [] : gone;
+  // Con risposte: le aree salvate dell'elenco restano (spente); per tutti (o dopo «Togli il limite») nessuna si spunta.
+  const fixed = widenOnly && !cleared ? saved.filter((id) => listed.has(id)) : [];
+  const everyone = widenOnly && (saved.length === 0 || cleared);
   const errorId = `${idBase}-aree-errore`;
-  const hint = kept.length ? (kept.length === saved.length ? CH.areas.gone : CH.areas.partlyGone) : cleared && checked.size === 0 ? CH.areas.cleared : CH.areas.hint;
+  const main = kept.length ? (kept.length === saved.length ? CH.areas.gone : CH.areas.partlyGone) : cleared && checked.size === 0 ? CH.areas.cleared : widenOnly ? null : CH.areas.hint;
+  const rule = widenOnly && !cleared ? (saved.length ? CH.areas.widenOnly : CH.areas.everyoneStays) : null;
   return (
     <fieldset className="grid gap-1" aria-describedby={[`${idBase}-aree-aiuto`, error ? errorId : null].filter(Boolean).join(" ")}>
       <input type="hidden" name="areasShown" value="1" />
       {cleared ? <input type="hidden" name={AREAS_CLEAR_FIELD} value="1" /> : null}
-      {kept.map((id) => (
+      {[...kept, ...fixed].map((id) => (
         <input key={id} type="hidden" name="areaIds" value={id} />
       ))}
       <legend className="mb-1 text-sm font-medium">{CH.areas.legend}</legend>
       <p id={`${idBase}-aree-aiuto`} className="text-xs text-muted-foreground" data-testid="question-areas-hint">
-        {hint}
+        {[main, rule].filter(Boolean).join(" ")}
       </p>
       <div className="grid gap-x-4 sm:grid-cols-2">
-        {list.map((area) => (
-          <label key={area.id} className="flex min-h-11 items-center gap-2 text-sm sm:min-h-9">
-            <input
-              type="checkbox"
-              name="areaIds"
-              value={area.id}
-              checked={checked.has(area.id)}
-              onChange={(event) => {
-                const on = event.currentTarget.checked;
-                setChecked((current) => {
-                  const next = new Set(current);
-                  if (on) next.add(area.id);
-                  else next.delete(area.id);
-                  return next;
-                });
-              }}
-              className="size-4 shrink-0"
-            />
-            <span className="min-w-0 break-words">{area.name}</span>
-          </label>
-        ))}
+        {list.map((area) => {
+          const locked = fixed.includes(area.id);
+          return (
+            <label key={area.id} className="flex min-h-11 items-center gap-2 text-sm sm:min-h-9">
+              <input
+                type="checkbox"
+                name={locked ? undefined : "areaIds"}
+                value={area.id}
+                checked={checked.has(area.id)}
+                disabled={locked || everyone}
+                onChange={(event) => {
+                  const on = event.currentTarget.checked;
+                  setChecked((current) => {
+                    const next = new Set(current);
+                    if (on) next.add(area.id);
+                    else next.delete(area.id);
+                    return next;
+                  });
+                }}
+                className="size-4 shrink-0"
+              />
+              <span className="min-w-0 break-words">{area.name}</span>
+            </label>
+          );
+        })}
       </div>
-      {kept.length ? (
+      {kept.length || fixed.length ? (
         <div>
           <Button
             type="button"
@@ -612,7 +625,7 @@ export function QuestionForm({
           {Q.requiredField}
         </label>
       ) : null}
-      {showAreas ? <AreasField idBase={id} question={question} areas={areas} error={errors?.areaIds} /> : <FieldError id={`${id}-aree-errore`} text={errors?.areaIds} />}
+      {showAreas ? <AreasField idBase={id} question={question} areas={areas} widenOnly={withAnswers} error={errors?.areaIds} /> : <FieldError id={`${id}-aree-errore`} text={errors?.areaIds} />}
       <div className="flex gap-2">
         <Button type="submit" variant="outline" className="min-h-11 sm:min-h-8" disabled={pending}>
           {op === "add" ? Q.addSubmit : Q.save}

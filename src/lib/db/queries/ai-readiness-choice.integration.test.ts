@@ -470,3 +470,87 @@ test("(owner's decision 12/12/2026, privacy review B1 B2) with answers: «Altro�
   assert.equal((await q(`SELECT count(*)::int AS n FROM ai_readiness_responses WHERE assessment_id = $1 AND answers::text LIKE '%optcanale001%'`, [H]))[0].n, 5);
   await q(`DELETE FROM ai_readiness_assessments WHERE id = $1`, [H]);
 });
+
+test("(privacy review 12/12/2026) with answers a choice question's areas only widen: the differencing steps stop at the narrowing, widening still goes through the check, deleted areas can be cleared, a narrowing decided before the first answer does not write after it", opts, async () => {
+  const template = await air.ensureAiReadinessSystemTemplate();
+  const [VE, MA, DI, AC, GONE] = ["vend", "mark", "dire", "acqu", "gone"].map((x) => `${x}${suffix}00`);
+  const areas = { enabled: true, allowOther: false, list: [{ id: VE, name: "Vendite" }, { id: MA, name: "Marketing" }, { id: DI, name: "Direzione" }, { id: AC, name: "Acquisti" }], transversal: [] };
+  const listed = areas.list.map((area) => area.id);
+  const question = (id: string, areaIds?: string[]): AiReadinessCustomQuestion => ({
+    id,
+    sectionId: "adoption-usage",
+    label: `Quale strumento preferisci? (${id})`,
+    answerType: "single_choice",
+    options: [{ id: "optstrum0001", label: "Posta" }, { id: "optstrum0002", label: "Chat" }],
+    ...(areaIds ? { areaIds } : {}),
+  });
+  const TUTTI = "custom-tutti001";
+  const VEND = "custom-vend0001";
+  const ELIM = "custom-elim0001";
+  const NUOVA = "custom-nuova002";
+  const H = (
+    await air.createAiReadinessAssessment({
+      organizationId: ids.org,
+      workspaceId: ids.ws,
+      templateId: template.id,
+      name: "Rilevazione delle aree che si allargano",
+      status: "open",
+      aggregationThreshold: 5,
+      scoringConfig: { version: "ai-readiness-core-1", areas, ...storage({ removed: [], edited: {}, added: [], choices: [question(TUTTI), question(VEND, [VE]), question(ELIM, [GONE, VE]), question(NUOVA, [VE])] }) },
+    })
+  ).id;
+  const sent = (questionId: string) => ({ questionId, value: "optstrum0001", answerType: "single_choice", sectionId: "adoption-usage", pillarId: "adoption", answeredAt: "2026-12-12T10:00:00.000Z" });
+  // Vendite 6, Marketing 5 e l'amministratore delegato, da solo in Direzione: tutti hanno risposto a TUTTI, VEND ed ELIM;
+  // a NUOVA ancora nessuno.
+  const answers = [sent(TUTTI), sent(VEND), sent(ELIM)];
+  for (let n = 0; n < 6; n++) await person("Vendite", { assessment: H, answers });
+  for (let n = 0; n < 5; n++) await person("Marketing", { assessment: H, answers });
+  await person("Direzione", { assessment: H, answers });
+  const current = async () => (await saved(H)).choiceQuestions as AiReadinessCustomQuestion[];
+  // La decisione dell'azione, sulle risposte salvate: il piano e se conta su «nessuna risposta inviata».
+  const decide = async (id: string, next: string[]) => {
+    const found = (await current()).find((x) => x.id === id)!;
+    const options = choice.storedChoiceOptions(found.options);
+    const responses = (await air.listResponsesByAssessment(H)).filter((r) => r.status === "submitted");
+    const decision = {
+      existing: { type: found.answerType as "single_choice" | "multi_choice", options },
+      input: { type: "single_choice" as const, rows: options.map((o) => ({ id: o.id, label: o.label })), allowOther: false, maxChoices: "" },
+      answered: choice.choiceAnswered(id, responses),
+      areas: { saved: choice.storedAreaIds(found.areaIds), next, listed },
+    };
+    return { plan: choice.planChoice(decision), unanswered: choice.choiceNeedsNoAnswers(decision) ? [id] : [] };
+  };
+  const narrowing = (decided: { plan: ReturnType<typeof choice.planChoice> }) => !decided.plan.ok && decided.plan.field === "areaIds";
+  const write = async (id: string, next: string[], unanswered: string[] = [], before?: Awaited<ReturnType<typeof saved>>) =>
+    db.writeQuestionOverrides({ assessmentId: H, before: before ?? (await saved(H)), after: { removed: [], edited: {}, added: [], choices: (await current()).map((x) => (x.id === id ? { ...x, areaIds: next } : x)) }, unanswered });
+  // Il caso della revisione, tre salvataggi: (1) da tutti a {Vendite}, (2) ad Acquisti (vuota), (3) a {Vendite,
+  // Direzione}. Si ferma al primo: con risposte restringere si rifiuta.
+  assert.ok(narrowing(await decide(TUTTI, [VE])), "(1) da tutti a un limite");
+  // La catena attraverso letture che si vedono: {Vendite} → {Vendite, Marketing} → {Marketing, Direzione}.
+  const wider = await decide(VEND, [VE, MA]);
+  assert.deepEqual([wider.plan.ok, wider.unanswered], [true, []]);
+  assert.ok((await write(VEND, [VE, MA])).ok, "6 → 11: allargare passa dal controllo, e va");
+  assert.ok(narrowing(await decide(VEND, [MA, DI])), "togliere Vendite: rifiutato");
+  assert.ok(narrowing(await decide(VEND, [AC])), "verso un'area vuota: rifiutato");
+  // Allargare resta bloccato dal controllo, come prima, quando cambierebbe per poche persone: con Direzione 11 → 12, e
+  // lo stesso togliendo il limite.
+  for (const next of [[VE, MA, DI], []]) {
+    assert.equal((await decide(VEND, next)).plan.ok, true);
+    assert.deepEqual(await write(VEND, next), { ok: false, reason: "reveals", people: 1, question: VEND });
+  }
+  // Un'area tolta dall'elenco non comprende nessuno: «Togli il limite» la toglie anche con risposte.
+  const cleared = await decide(ELIM, [VE]);
+  assert.deepEqual([cleared.plan.ok, cleared.unanswered], [true, []]);
+  assert.ok((await write(ELIM, [VE])).ok);
+  assert.deepEqual((await current()).find((x) => x.id === ELIM)?.areaIds, [VE]);
+  // Le gare: restringere NUOVA deciso su «nessuna risposta inviata»; nel frattempo arriva la prima risposta: niente
+  // scritto, e riprovando il piano lo rifiuta.
+  const early = await decide(NUOVA, [MA]);
+  assert.deepEqual([early.plan.ok, early.unanswered], [true, [NUOVA]]);
+  const before = await saved(H);
+  await person("Vendite", { assessment: H, answers: [sent(NUOVA)] });
+  assert.deepEqual(await write(NUOVA, [MA], early.unanswered, before), { ok: false, reason: "changed" });
+  assert.deepEqual(await saved(H), before, "niente scritto");
+  assert.ok(narrowing(await decide(NUOVA, [MA])));
+  await q(`DELETE FROM ai_readiness_assessments WHERE id = $1`, [H]);
+});

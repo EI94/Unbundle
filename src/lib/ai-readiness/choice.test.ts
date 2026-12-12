@@ -25,6 +25,7 @@ import {
   isOtherLabel,
   isScoredQuestion,
   levelLabelsFrom,
+  narrowsAreas,
   optionRowsFrom,
   planChoice,
   planQuestionAreas,
@@ -625,14 +626,16 @@ test("(P6) switching the areas, and changing a question's areas, pass the same c
   // A parità vince l'area: il messaggio resta quello del punteggio.
   const tie = [...many("v", "Vendite", 6, [Qcrm.id])];
   assert.deepEqual(regroupingReveals({ people: tie, unitAfter: (p) => (p.id === "v0" ? "Finanza" : p.unit), before: AREAS, after: AREAS, threshold: 5, questions: { before: [crmScope], after: [crmScope] } }), { ok: false, people: 1 });
-  // (Decisione del titolare, 12/12/2026) Con risposte le aree di una domanda cambiano, sempre da qui. Il rischio residuo
-  // dei due passi: {Vendite, Finanza} → {Logistica} → {Vendite} vanno uno per uno (ogni volta una parte non si vede),
-  // mentre il cambio diretto si rifiuta: la differenza è la persona di Finanza.
+  // Il controllo fra due letture da solo lascia passare due passi che insieme rivelano: {Vendite, Finanza} → {Logistica}
+  // → {Vendite} vanno uno per uno (ogni volta una parte non si vede), mentre il cambio diretto si rifiuta: la differenza
+  // è la persona di Finanza. Per questo, con risposte, le aree di una domanda a scelta si possono solo allargare
+  // (`planChoice`, il test qui sotto): il primo passo toglie Vendite e Finanza, e si ferma lì.
   const pair: ChoiceScope = { id: Qcrm.id, areaIds: [VENDITE, FINANZA] };
   const logistics: ChoiceScope = { id: Qcrm.id, areaIds: [LOGISTICA] };
   const step = (from: ChoiceScope, to: ChoiceScope) => regroupingReveals({ people: group, unitAfter: same, before: AREAS, after: AREAS, threshold: 5, questions: { before: [from], after: [to] } });
   assert.deepEqual([step(pair, logistics), step(logistics, crmScope)], [{ ok: true }, { ok: true }], "due passi: ognuno va");
   assert.deepEqual(step(pair, crmScope), { ok: false, people: 1, question: Qcrm.id }, "in un passo solo si rifiuta");
+  assert.equal(narrowsAreas([VENDITE, FINANZA], [LOGISTICA], AREAS.list.map((a) => a.id)), true, "con risposte, già il primo passo si rifiuta");
   // (Revisione della privacy, B2) Le persone dei gruppi delle domande sono chi ha risposto, qualunque siano adesso le
   // opzioni e «Altro» (`answeredChoiceIds` sulle scelte salvate): v0 ha scelto solo «Altro», v1 solo un'opzione poi
   // tolta, e restano nel gruppo. Togliere un'opzione o spegnere «Altro», anche nello stesso salvataggio che allarga le
@@ -653,6 +656,55 @@ test("(P6) switching the areas, and changing a question's areas, pass the same c
   assert.ok(AREA_ERRORS.revealsChange("match", 3, true, true).startsWith("Ora non si può: i conteggi di una domanda a scelta cambierebbero solo per queste 3 persone e si capirebbe che cosa hanno scelto."));
   assert.equal(CH.areas.reveals(2), "Ora non si può: i conteggi di questa domanda cambierebbero solo per 2 persone e si capirebbe che cosa hanno scelto. Le aree della domanda restano quelle di adesso.");
   assert.equal(CH.areas.reveals(1), "Ora non si può: i conteggi di questa domanda cambierebbero solo per una persona e si capirebbe che cosa ha scelto. Le aree della domanda restano quelle di adesso.");
+});
+
+test("(privacy review 12/12/2026) with answers a choice question's areas only widen: the 3-save differencing and the multi-step chain stop at the narrowing step; widening and clearing deleted areas still go", () => {
+  const board = cfg(["Vendite", "Marketing", "Direzione", "Acquisti"]);
+  const [VEN, MAR, DIR, ACQ] = board.list.map((a) => a.id);
+  const listed = board.list.map((a) => a.id);
+  const options = storedChoiceOptions(crm.options);
+  const existing = { type: "single_choice" as const, options };
+  const input = { type: "single_choice" as const, rows: options.map((o) => ({ id: o.id, label: o.label })), allowOther: true, maxChoices: "" };
+  const save = (saved: string[], next: string[], answered = true) => planChoice({ existing, input, answered, areas: { saved, next, listed } });
+  const refused = { ok: false, error: CH.areas.narrowed, field: "areaIds" };
+  // Il caso della revisione: una domanda a cui hanno risposto tutti (Vendite 6, Marketing 5) e l'amministratore delegato,
+  // da solo in Direzione. Tre salvataggi, ognuno passa il controllo fra due letture: (1) a {Vendite} (12 → 6), (2) ad
+  // Acquisti, vuota (dopo, sotto la soglia: nessun confronto), (3) a {Vendite, Direzione} (prima, sotto la soglia); la
+  // lettura (1) e la (3) differiscono per lui.
+  const people = [...many("v", "Vendite", 6, [Qcrm.id]), ...many("m", "Marketing", 5, [Qcrm.id]), ...many("d", "Direzione", 1, [Qcrm.id])];
+  const scope = (areaIds: string[]): ChoiceScope => ({ id: Qcrm.id, areaIds });
+  const step = (from: string[], to: string[]) => regroupingReveals({ people, unitAfter: (p) => p.unit, before: board, after: board, threshold: 5, questions: { before: [scope(from)], after: [scope(to)] } });
+  assert.deepEqual([step([], [VEN]), step([VEN], [ACQ]), step([ACQ], [VEN, DIR])], [{ ok: true }, { ok: true }, { ok: true }], "il controllo da solo li lascia passare");
+  // Con risposte si ferma al primo passo, e anche al secondo: sono restringimenti.
+  assert.deepEqual(save([], [VEN]), refused, "(1) da tutti a un limite");
+  assert.deepEqual(save([VEN], [ACQ]), refused, "(2) verso un'altra area");
+  // La catena attraverso letture che si vedono: {Vendite} → {Vendite, Marketing} → {Marketing, Direzione}. Il primo passo
+  // allarga (e passa dal controllo: 6 → 11), il secondo toglie Vendite: rifiutato.
+  assert.equal(save([VEN], [VEN, MAR]).ok, true);
+  assert.deepEqual(step([VEN], [VEN, MAR]), { ok: true });
+  assert.deepEqual(save([VEN, MAR], [MAR, DIR]), refused);
+  // Allargare resta permesso, e bloccato dal controllo come prima quando cambierebbe per poche persone: 11 → 12.
+  assert.equal(save([VEN, MAR], [VEN, MAR, DIR]).ok, true);
+  assert.deepEqual(step([VEN, MAR], [VEN, MAR, DIR]), { ok: false, people: 1, question: Qcrm.id });
+  // Togliere il limite (tutti) è il cambio più largo; lo stesso elenco in un altro ordine non è un cambio.
+  assert.equal(save([VEN], []).ok, true);
+  assert.equal(save([], []).ok, true);
+  assert.equal(save([VEN, MAR], [MAR, VEN]).ok, true);
+  // Un'area che non è più nell'elenco non comprende nessuno: «Togli il limite» la toglie anche con risposte.
+  assert.equal(save(["area9999", VEN], [VEN]).ok, true);
+  assert.equal(save(["area9999"], [MAR]).ok, true, "da nessuno a Marketing: si allarga");
+  // Senza risposte si cambia tutto; ma restringere conta su «nessuna risposta inviata», e la scrittura lo ricontrolla.
+  assert.equal(save([VEN], [MAR], false).ok, true);
+  const needs = (saved: string[], next: string[]) => choiceNeedsNoAnswers({ existing, input, answered: false, areas: { saved, next, listed } });
+  assert.deepEqual([needs([VEN], [MAR]), needs([], [VEN]), needs([VEN], [VEN, MAR]), needs([VEN], []), needs(["area9999", VEN], [VEN])], [true, true, false, false, false]);
+  assert.deepEqual(
+    [narrowsAreas([], [], listed), narrowsAreas([], [VEN], listed), narrowsAreas([VEN], [], listed), narrowsAreas([VEN], [VEN, MAR], listed), narrowsAreas([VEN, MAR], [VEN], listed), narrowsAreas(["area9999"], [MAR], listed)],
+    [false, true, false, false, true, false],
+  );
+  // Le parole: il rifiuto, e le righe del modulo.
+  assert.equal(CH.areas.narrowed, "La domanda ha già delle risposte: le sue aree si possono solo aggiungere. Per toglierne una si può aggiungere una domanda nuova al posto di questa.");
+  assert.equal(CH.areas.widenOnly, "Ci sono già risposte: le aree si possono solo aggiungere.");
+  assert.equal(CH.areas.everyoneStays, "Ci sono già risposte: la vedono tutti, e resta così.");
 });
 
 test("(P6) the «Cambia area» menu agrees with the one check, person by person and choice by choice, and says why", () => {
