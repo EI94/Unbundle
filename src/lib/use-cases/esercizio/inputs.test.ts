@@ -195,11 +195,14 @@ test("la ricetta del progetto: chiave, versione, nome, passi; null per nessuna; 
   assert.match(message(parseRecipe({ ...recipe, passi: [] })), /^ricetta\.passi:/);
   assert.match(message(parseRecipe({ ...recipe, extra: 1 })), /^ricetta:/);
   // (Ricette, modello 1.12.0) Le regole del modello: niente «*/» né i caratteri che la shell legge tra le virgolette doppie.
-  for (const text of ["Leggi la $(richiesta)", "Leggi la `richiesta`", 'Leggi la "richiesta"', "Leggi la richiesta\\", "Leggi */ la richiesta"]) {
-    assert.match(message(parseRecipe({ ...recipe, nome: text })), /^ricetta\.nome: niente/, text);
-    assert.match(message(parseRecipe({ ...recipe, passi: [{ titolo: text, fisso: true }] })), /^ricetta\.passi\[0\]\.titolo: niente/, text);
+  const SHELL = /: niente `, \$, " e \\ \(per le parole tra virgolette, «…»\)\.$/;
+  const CLOSES = /: niente «\*\/»\.$/;
+  for (const [text, re] of [["Leggi la $(richiesta)", SHELL], ["Leggi la `richiesta`", SHELL], ['Leggi la "richiesta"', SHELL], ["Leggi la richiesta\\", SHELL], ["Leggi */ la richiesta", CLOSES]] as const) {
+    assert.match(message(parseRecipe({ ...recipe, nome: text })), new RegExp(`^ricetta\\.nome${re.source}`), text);
+    assert.match(message(parseRecipe({ ...recipe, passi: [{ titolo: text, fisso: true }] })), new RegExp(`^ricetta\\.passi\\[0\\]\\.titolo${re.source}`), text);
   }
-  assert.ok(parseRecipe({ ...recipe, nome: "Rispondi alla «richiesta» del cliente", passi: [{ titolo: "Leggi l'allegato (PDF)", fisso: true }] }).ok);
+  // Un asterisco o una barra da soli vanno bene, come le virgolette «…» e l'apostrofo.
+  assert.ok(parseRecipe({ ...recipe, nome: "Rispondi alla «richiesta» del cliente", passi: [{ titolo: "Leggi l'allegato (PDF) * 2 / 3", fisso: true }] }).ok);
   assert.deepEqual(recipeFromRow({ key: "rispondi", version: "2", name: "Rispondi", steps: [{ titolo: "Leggi", fisso: true }, { titolo: "" }, "x"] }), { key: "rispondi", version: 2, name: "Rispondi", steps: [{ titolo: "Leggi", fisso: true }] });
   assert.equal(recipeFromRow({ key: null, version: null, name: null, steps: null }), null);
 });

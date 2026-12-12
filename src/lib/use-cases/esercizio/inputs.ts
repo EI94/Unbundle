@@ -521,9 +521,11 @@ export interface ProjectRecipe {
 
 /**
  * (Ricette, modello 1.12.0) Le stesse regole dei testi della ricetta nel modello (`strumenti/lib/ricette.mjs`): oltre a
- * quelle di `teamLine`, niente asterisco e barra (i titoli entrano nei commenti del codice del caso) e niente `, $, " e \
- * (la shell li legge anche tra le virgolette doppie). Il nome e i passi tornano alla CLI con `setup <ID>`: un testo che
- * arriva da Unbundle non diventa mai un comando.
+ * quelle di `teamLine`, niente asterisco seguito da barra, che chiude un commento (i titoli entrano nei commenti del codice
+ * del caso; un asterisco o una barra da soli vanno bene), e niente `, $, " e \ (la shell li legge anche tra le virgolette
+ * doppie). Così il nome e i passi della ricetta, che tornano alla CLI con `setup <ID>`, non diventano mai un comando. Le
+ * altre scelte del progetto non hanno questa regola: le protegge quella della skill «imposta» (`"$(cat <file>)"`).
+ * Vale quando la ricetta si scrive: `recipeFromRow` non ricontrolla quelle già salvate.
  */
 const RECIPE_SHELL_CHARS = /[`$"\\]/;
 function recipeLine(v: unknown, max: number, label: string): Parsed<string | null> {
