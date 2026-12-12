@@ -5,22 +5,25 @@
  * - **RB-1 «Scelta singola» e «Scelta multipla»** (P1, P2): le opzioni le scrive chi gestisce la rilevazione, da 2 a 20,
  *   ognuna al massimo 120 caratteri, nessun doppione a parte maiuscole e minuscole, ognuna con un id fisso: rinominarla
  *   tiene le sue risposte. «Altro (specificare)» e, per la multipla, «al massimo N scelte» sono facoltativi. Fuori da
- *   ogni punteggio (`unscored`). Con le risposte il tipo non cambia e un'opzione scelta non si toglie; sotto la soglia
- *   nessuna opzione si toglie, perché il rifiuto direbbe quale è stata scelta.
- * - **RB-2** (P5): con le aree predefinite accese, una domanda aggiunta (di ogni tipo) può valere solo per alcune aree: la
- *   vede chi sta in una di quelle aree quando comincia (`areaAtStart`, scritta alla prima risposta salvata); «Trasversale»
- *   e «Da abbinare» no. Con le aree spente i limiti restano salvati ma non valgono: la vedono tutti.
+ *   ogni punteggio (`unscored`). (Privacy) Con una risposta inviata il tipo, ogni opzione, «Altro» e le aree restano, e il
+ *   massimo si alza o si toglie, mai si abbassa: il rifiuto dipende solo da «ci sono risposte», mai da quale opzione è
+ *   stata scelta. Rinominare e aggiungere si può sempre.
+ * - **RB-2** (P5): con le aree predefinite accese, una domanda aggiunta a scelta o a risposta libera può valere solo per
+ *   alcune aree: la vede chi sta in una di quelle aree quando comincia (`areaAtStart`, scritta alla prima risposta
+ *   salvata); «Trasversale» e «Da abbinare» no. Con le aree spente i limiti restano salvati ma non valgono: la vedono
+ *   tutti. (Privacy) Le scale no: entrano nei punteggi dell'azienda, e una scala per un'area sola li farebbe con le
+ *   risposte di quell'area, senza soglia. Una scala vale sempre per tutti.
  * - **I conteggi** (P3, P4): per opzione, con la percentuale sulle persone che hanno risposto, solo dalla soglia k della
- *   rilevazione; sotto, solo quante persone hanno risposto. Nessuna lettura per area. Una domanda limitata conta chi sta
- *   adesso nelle sue aree (`inChoiceScope`): per questo i suoi conteggi sono un gruppo del controllo unico dei
- *   raggruppamenti (P6, `regroupingReveals`). I testi di «Altro» qui non ci sono mai.
+ *   rilevazione; sotto, «sotto soglia», nemmeno quante persone hanno risposto. Nessuna lettura per area. Una domanda
+ *   limitata conta chi sta adesso nelle sue aree (`inChoiceScope`): per questo i suoi conteggi sono un gruppo del
+ *   controllo unico dei raggruppamenti (P6, `regroupingReveals`). I testi di «Altro» qui non ci sono mai.
  *
  * Modulo puro: lo usano il server, i componenti e i test.
  */
 import { areasActive, inChoiceScope, placeArea, type ChoiceScope, type ReadinessAreasConfig } from "./areas.ts";
 import { READINESS_TEXT } from "./dashboard-text.ts";
 import type { AiReadinessChoiceResult, AiReadinessQuestion, AiReadinessTemplateDefinition } from "./types";
-import type { AiReadinessCustomQuestion, AiReadinessTemplateOverrides } from "./template-scope.ts";
+import type { AiReadinessCustomQuestion } from "./template-scope.ts";
 
 /** P1: da 2 a 20 opzioni, ognuna al massimo 120 caratteri. */
 export const CHOICE_OPTIONS_MIN = 2;
@@ -30,6 +33,11 @@ export const CHOICE_OPTION_MAX = 120;
 export const CHOICE_OTHER = "__altro__";
 /** Il testo di «Altro»: al massimo 500 caratteri. */
 export const CHOICE_OTHER_MAX = 500;
+/** (Igiene dei dati) Al massimo 60 domande aggiunte per rilevazione (scale, libere e a scelta insieme). */
+export const ADDED_QUESTIONS_MAX = 60;
+/** (Igiene dei dati) Il testo di una domanda, al massimo 300 caratteri; il suo aiuto, al massimo 500. */
+export const QUESTION_LABEL_MAX = 300;
+export const QUESTION_HELP_MAX = 500;
 /** Il campo del testo di «Altro» nel questionario: `question__<id>__altro`. */
 export const CHOICE_OTHER_SUFFIX = "__altro";
 /** (RB-2) La chiave di `question_scope` con l'area di quando la persona ha cominciato. */
@@ -59,12 +67,36 @@ export interface ChoiceOption {
   label: string;
 }
 
-/** Il testo di un'opzione come si scrive: senza spazi in più. */
+/**
+ * (Igiene dei dati) I caratteri che non si vedono: quelli che girano il verso del testo (bidi: U+202A-U+202E,
+ * U+2066-U+2069, U+200E, U+200F, U+061C), quelli a larghezza zero (U+200B-U+200D, U+2060-U+2064, U+FEFF), il trattino
+ * morbido e i riempitivi che sembrano spazi vuoti. Con loro due opzioni uguali a vederle sarebbero diverse, o un testo
+ * si leggerebbe al contrario nei risultati e nei file.
+ */
+const INVISIBLE = /[\u00AD\u061C\u115F\u1160\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\u3164\uFEFF\uFFA0]/g;
+
+/** Un testo scritto da una persona, senza i caratteri che non si vedono (`INVISIBLE`). */
+export function stripInvisible(text: string): string {
+  return text.replace(INVISIBLE, "");
+}
+
+/** Il testo di un'opzione come si scrive: senza spazi in più e senza caratteri che non si vedono. */
 export function cleanOptionLabel(label: string): string {
-  return label.replace(/\s+/g, " ").trim();
+  return stripInvisible(label).replace(/\s+/g, " ").trim();
+}
+
+/** Il testo o l'aiuto di una domanda, come si salva: senza caratteri che non si vedono e senza spazi ai bordi. */
+export function cleanQuestionText(text: string): string {
+  return stripInvisible(text).trim();
 }
 
 const optionKey = (label: string) => cleanOptionLabel(label).toLowerCase();
+
+/** «Altro», «ALTRO», «Altro (specificare)»: un'opzione che fa il lavoro di «Altro (specificare)». */
+export function isOtherLabel(label: string): boolean {
+  const letters = optionKey(label).replace(/[^\p{L}]/gu, "");
+  return letters === "altro" || letters === "altrospecificare";
+}
 
 /** Un id fisso per un'opzione nuova: 12 caratteri, minuscole e cifre. */
 export function newOptionId(random: () => string = () => crypto.randomUUID()): string {
@@ -118,16 +150,14 @@ export function addedChoiceQuestion(custom: AiReadinessCustomQuestion): Pick<AiR
   };
 }
 
-/** (P6) Le domande a scelta aggiunte di una rilevazione, per il controllo unico: le loro aree e le loro opzioni. */
-export function choiceScopesOf(overrides: AiReadinessTemplateOverrides): Array<ChoiceScope & { question: Pick<AiReadinessQuestion, "answerType" | "options" | "allowOther"> }> {
-  const removed = new Set(overrides.removed ?? []);
-  const scopes: Array<ChoiceScope & { question: Pick<AiReadinessQuestion, "answerType" | "options" | "allowOther"> }> = [];
-  for (const custom of [...(overrides.added ?? []), ...(overrides.choices ?? [])]) {
-    if (!custom || typeof custom.id !== "string" || removed.has(custom.id)) continue;
-    const question = addedChoiceQuestion(custom);
-    if (question) scopes.push({ id: custom.id, areaIds: question.areaIds ?? [], question });
-  }
-  return scopes;
+/**
+ * (P6) Le domande a scelta aggiunte di una rilevazione, per il controllo unico: le loro aree e le loro opzioni. Dal
+ * questionario com'è dopo le modifiche (`applyTemplateOverrides` sui pilastri inclusi): le stesse domande che contano i
+ * risultati, quindi niente che `applyTemplateOverrides` salta (una sezione fuori dai pilastri inclusi, un testo vuoto,
+ * una domanda rimossa o salvata male).
+ */
+export function choiceScopesOf(definition: Pick<AiReadinessTemplateDefinition, "questions">): Array<ChoiceScope & { question: Pick<AiReadinessQuestion, "answerType" | "options" | "allowOther"> }> {
+  return definition.questions.filter(isAddedChoice).map((question) => ({ id: question.id, areaIds: [...(question.areaIds ?? [])], question }));
 }
 
 // ── Le risposte ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -152,9 +182,9 @@ export function chosenValues(question: Pick<AiReadinessQuestion, "answerType" | 
   return question.answerType === "single_choice" ? chosen.slice(0, 1) : chosen;
 }
 
-/** Il testo di «Altro» com'è salvato: una riga, al massimo 500 caratteri. */
+/** Il testo di «Altro» com'è salvato: una riga, al massimo 500 caratteri, senza caratteri che non si vedono. */
 export function cleanOtherText(raw: unknown): string {
-  return typeof raw === "string" ? raw.replace(/\s+/g, " ").trim().slice(0, CHOICE_OTHER_MAX) : "";
+  return typeof raw === "string" ? stripInvisible(raw).replace(/\s+/g, " ").trim().slice(0, CHOICE_OTHER_MAX) : "";
 }
 
 export type ChoiceAnswerError = "invalid" | "tooMany" | "otherMissing";
@@ -220,11 +250,12 @@ export function questionVisibleTo(question: { areaIds?: readonly string[] }, are
 
 /**
  * (RB-2) Il questionario di una persona: senza le domande limitate ad aree che non sono la sua. Una sezione o un'area di
- * punteggio rimaste senza domande escono, come per le sezioni del link.
+ * punteggio rimaste senza domande escono, come per le sezioni del link. (Privacy) Solo le domande fuori dal punteggio si
+ * limitano: una domanda che entra nel punteggio la vedono tutti, anche con un limite salvato.
  */
 export function filterTemplateForArea(definition: AiReadinessTemplateDefinition, areaId: string | null, cfg: ReadinessAreasConfig | null | undefined): AiReadinessTemplateDefinition {
   if (!areasActive(cfg)) return definition;
-  const questions = definition.questions.filter((question) => questionVisibleTo(question, areaId, cfg));
+  const questions = definition.questions.filter((question) => isScoredQuestion(question) || questionVisibleTo(question, areaId, cfg));
   if (questions.length === definition.questions.length) return definition;
   const sectionsBefore = new Set(definition.questions.map((q) => q.sectionId));
   const sectionsAfter = new Set(questions.map((q) => q.sectionId));
@@ -238,11 +269,18 @@ export function filterTemplateForArea(definition: AiReadinessTemplateDefinition,
   };
 }
 
-/** (RB-2) Le aree di una domanda dal modulo: solo aree dell'elenco, nel suo ordine. null: il campo non c'era, restano quelle salvate. */
+/**
+ * (RB-2) Le aree di una domanda dal modulo. null: il campo non c'era, restano quelle salvate. Le aree salvate che il
+ * modulo rimanda restano, nel loro ordine, anche quelle che non sono più nell'elenco (il modulo le porta nascoste: un
+ * limite non sparisce perché si è corretto il testo, e una domanda per un'area eliminata non passa a tutti); poi le aree
+ * dell'elenco spuntate adesso, nel suo ordine. Un id che non è né salvato né nell'elenco non entra. Nessuna area: tutti
+ * (lo si sceglie togliendo le spunte, o con «Togli il limite»).
+ */
 export function planQuestionAreas(saved: readonly string[], input: readonly string[] | null, cfg: ReadinessAreasConfig): string[] {
   if (input === null) return [...saved];
   const wanted = new Set(input);
-  return cfg.list.filter((area) => wanted.has(area.id)).map((area) => area.id);
+  const kept = saved.filter((id) => wanted.has(id));
+  return [...kept, ...cfg.list.filter((area) => wanted.has(area.id) && !kept.includes(area.id)).map((area) => area.id)];
 }
 
 /** Due elenchi di aree uguali, a parte l'ordine. */
@@ -272,39 +310,16 @@ export function optionRowsFrom(ids: readonly unknown[], labels: readonly unknown
   return labels.map((label, i) => ({ id: typeof ids[i] === "string" ? (ids[i] as string) : "", label: typeof label === "string" ? label : "" }));
 }
 
-/** Le risposte inviate a una domanda a scelta, in tutte le aree: quante persone, per opzione e per «Altro». */
-export interface ChoiceAnswerCounts {
-  total: number;
-  byOption: ReadonlyMap<string, number>;
-  other: number;
-}
-
-export function choiceAnswerCounts(question: Pick<AiReadinessQuestion, "id" | "answerType" | "options" | "allowOther">, responses: ReadonlyArray<{ answers: unknown }>): ChoiceAnswerCounts {
-  let total = 0;
-  let other = 0;
-  const byOption = new Map<string, number>();
-  for (const response of responses) {
-    const chosen = chosenValues(question, answerFor(response.answers, question.id)?.value);
-    if (!chosen.length) continue;
-    total++;
-    for (const value of chosen) {
-      if (value === CHOICE_OTHER) other++;
-      else byOption.set(value, (byOption.get(value) ?? 0) + 1);
-    }
-  }
-  return { total, byOption, other };
-}
-
 /**
- * Che cosa resta fermo con le risposte già inviate: il tipo, e le scelte che non si possono togliere (id delle opzioni e
- * `CHOICE_OTHER`). Dalla soglia, quelle scelte almeno una volta (i conteggi si vedono già nei risultati); sotto la soglia,
- * tutte: un rifiuto solo per alcune direbbe quali sono state scelte.
+ * (Privacy) Una domanda ha già almeno una risposta inviata: in un questionario inviato c'è una scelta per lei, qualunque
+ * sia (anche un'opzione che la domanda non ha più) e in qualunque area. È l'unica cosa che decide che cosa resta fermo
+ * nella domanda (`planChoice`) e che arriva al modulo di chi gestisce: mai quali opzioni sono state scelte.
  */
-export function choiceLocks(counts: ChoiceAnswerCounts, threshold: number, options: readonly { value: string }[], allowOther: boolean): { typeLocked: boolean; locked: string[] } {
-  if (counts.total === 0) return { typeLocked: false, locked: [] };
-  const all = [...options.map((option) => option.value), ...(allowOther ? [CHOICE_OTHER] : [])];
-  if (counts.total < Math.max(1, threshold)) return { typeLocked: true, locked: all };
-  return { typeLocked: true, locked: all.filter((v) => (v === CHOICE_OTHER ? counts.other : (counts.byOption.get(v) ?? 0)) > 0) };
+export function choiceAnswered(questionId: string, responses: ReadonlyArray<{ answers: unknown }>): boolean {
+  return responses.some((response) => {
+    const value = answerFor(response.answers, questionId)?.value;
+    return (typeof value === "string" && value.trim() !== "") || (Array.isArray(value) && value.some((v) => typeof v === "string" && v.trim() !== ""));
+  });
 }
 
 export interface ChoiceInput {
@@ -321,20 +336,22 @@ export type ChoicePlan =
 
 /**
  * P1: una domanda a scelta nuova (`existing` null) o modificata. Le righe con l'id di un'opzione che c'era la tengono
- * (rinominarla tiene le sue risposte); le altre nascono con un id nuovo. Con risposte: il tipo non cambia; un'opzione o
- * «Altro» bloccati (`choiceLocks`) non si tolgono, e si dice che cosa si può fare invece.
+ * (rinominarla tiene le sue risposte); le altre nascono con un id nuovo. Con «Altro (specificare)» nessuna opzione si
+ * chiama «Altro». (Privacy) Con una risposta inviata (`answered`): il tipo non cambia, nessuna opzione e nemmeno «Altro»
+ * si toglie, il massimo si alza o si toglie ma non si abbassa; si rinomina e si aggiunge. Il rifiuto è lo stesso per
+ * ogni opzione: dipende solo da «ci sono risposte», mai da quali opzioni sono state scelte.
  */
 export function planChoice(i: {
-  existing: { type: ChoiceType; options: readonly ChoiceOption[]; allowOther: boolean } | null;
+  existing: { type: ChoiceType; options: readonly ChoiceOption[]; allowOther: boolean; maxChoices?: number } | null;
   input: ChoiceInput;
-  answers: ChoiceAnswerCounts;
-  threshold: number;
+  answered: boolean;
   newId?: () => string;
 }): ChoicePlan {
   const E = C.errors;
   const newId = i.newId ?? newOptionId;
   const existing = i.existing;
-  if (existing && existing.type !== i.input.type && i.answers.total > 0) return { ok: false, error: E.typeLocked, field: "answerType" };
+  const locked = Boolean(existing && i.answered);
+  if (existing && existing.type !== i.input.type && locked) return { ok: false, error: E.typeLocked, field: "answerType" };
   const known = new Map((existing?.options ?? []).map((option) => [option.id, option]));
   const used = new Set<string>();
   const keys = new Set<string>();
@@ -343,12 +360,14 @@ export function planChoice(i: {
     const label = cleanOptionLabel(row.label);
     const kept = known.has(row.id) && !used.has(row.id);
     if (!label) {
-      if (kept) return { ok: false, error: E.empty, field: "options" };
+      // Svuotata: si scrive, o (senza risposte) si toglie.
+      if (kept) return { ok: false, error: locked ? E.emptyKept : E.empty, field: "options" };
       continue;
     }
     if (label.length > CHOICE_OPTION_MAX) return { ok: false, error: E.tooLong(CHOICE_OPTION_MAX), field: "options" };
     const key = optionKey(label);
     if (keys.has(key)) return { ok: false, error: E.duplicate(label), field: "options" };
+    if (i.input.allowOther && isOtherLabel(label)) return { ok: false, error: E.otherClash(label), field: "options" };
     keys.add(key);
     let id = kept ? row.id : newId();
     while (!ID.test(id) || used.has(id) || (!kept && known.has(id))) id = newId();
@@ -357,12 +376,9 @@ export function planChoice(i: {
   }
   if (options.length < CHOICE_OPTIONS_MIN) return { ok: false, error: E.tooFew(CHOICE_OPTIONS_MIN), field: "options" };
   if (options.length > CHOICE_OPTIONS_MAX) return { ok: false, error: E.tooMany(CHOICE_OPTIONS_MAX), field: "options" };
-  if (existing && i.answers.total > 0) {
-    const locks = new Set(choiceLocks(i.answers, i.threshold, existing.options.map((o) => ({ value: o.id })), existing.allowOther).locked);
-    const gone = existing.options.filter((option) => !used.has(option.id) && locks.has(option.id));
-    const below = i.answers.total < Math.max(1, i.threshold);
-    if (gone.length) return { ok: false, error: below ? E.optionsLocked : E.optionLocked(gone[0].label), field: "options" };
-    if (existing.allowOther && !i.input.allowOther && locks.has(CHOICE_OTHER)) return { ok: false, error: below ? E.optionsLocked : E.otherLocked, field: "allowOther" };
+  if (existing && locked) {
+    if (existing.options.some((option) => !used.has(option.id))) return { ok: false, error: E.optionsLocked, field: "options" };
+    if (existing.allowOther && !i.input.allowOther) return { ok: false, error: E.otherLocked, field: "allowOther" };
   }
   let maxChoices: number | undefined;
   const rawMax = i.input.maxChoices.trim();
@@ -372,15 +388,21 @@ export function planChoice(i: {
     if (!Number.isInteger(n) || n < 1 || n > choosable) return { ok: false, error: E.maxRange(choosable), field: "maxChoices" };
     maxChoices = n;
   }
+  // Con risposte il massimo non scende: un massimo nuovo dove non c'era, o più basso, lascerebbe fuori scelte già fatte.
+  if (existing && locked && maxChoices !== undefined && (existing.maxChoices === undefined || maxChoices < existing.maxChoices)) {
+    return { ok: false, error: existing.maxChoices === undefined ? E.maxAdded : E.maxLowered(existing.maxChoices), field: "maxChoices" };
+  }
   return { ok: true, type: i.input.type, options, allowOther: i.input.allowOther, ...(maxChoices ? { maxChoices } : {}) };
 }
 
 // ── P3: i conteggi ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * (P3, P4) I risultati delle domande a scelta aggiunte: per ognuna chi ha risposto nelle sue aree (le persone di adesso,
- * `inChoiceScope`) e, dalla soglia, il conteggio e la percentuale di ogni opzione e di «Altro» (sulle persone che hanno
- * risposto: nella multipla la somma può passare 100). Sotto la soglia mai i conteggi per opzione. Mai i testi di «Altro».
+ * (P3, P4) I risultati delle domande a scelta aggiunte: per ognuna, dalla soglia, quante persone hanno risposto nelle sue
+ * aree (le persone di adesso, `inChoiceScope`) e il conteggio e la percentuale di ogni opzione e di «Altro» (sulle
+ * persone che hanno risposto: nella multipla la somma può passare 100). (Privacy) Sotto la soglia niente: né i conteggi
+ * per opzione né quante persone hanno risposto (`answered` null), che per una domanda limitata ad aree piccole direbbe
+ * chi ha partecipato. Mai i testi di «Altro».
  */
 export function choiceResults(i: {
   questions: readonly AiReadinessQuestion[];
@@ -415,7 +437,7 @@ export function choiceResults(i: {
       multiple: question.answerType === "multi_choice",
       limited,
       areas: limited && active ? active.list.filter((area) => limits.includes(area.id)).map((area) => area.name) : [],
-      answered,
+      answered: visible ? answered : null,
       visible,
       options: visible ? (question.options ?? []).map((option) => ({ id: option.value, label: option.label, count: counts.get(option.value) ?? 0, percent: percent(counts.get(option.value) ?? 0) })) : null,
       other: visible && question.allowOther ? { count: other, percent: percent(other) } : null,

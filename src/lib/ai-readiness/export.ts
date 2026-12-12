@@ -35,6 +35,8 @@ type ExportRespondent = {
 type ExportResponse = {
   respondentId: string;
   pseudonymousId: string;
+  /** Solo `submitted` entra nei file: una bozza non è una risposta (l'informativa si accetta all'invio). */
+  status: string;
   answers: unknown[];
   derivedScores: unknown;
   submittedAt: Date | null;
@@ -139,15 +141,16 @@ function choiceOnly(choice: AiReadinessChoiceResult): string | null {
 
 /**
  * (RB-1, P7) Il foglio «Domande a scelta»: per ogni domanda, dalla soglia, una riga per opzione (e «Altro») con il
- * conteggio e la percentuale sulle persone che hanno risposto; sotto la soglia una riga sola, «sotto soglia». Mai i
- * testi di «Altro».
+ * conteggio e la percentuale sulle persone che hanno risposto; sotto la soglia una riga sola, «sotto soglia», senza
+ * nemmeno quante risposte (privacy). Mai i testi di «Altro».
  */
 function choiceRows(payload: AiReadinessExportPayload): Array<Record<string, string | number>> {
   const { columns: C } = F.excel;
   const threshold = payload.assessment.aggregationThreshold;
   return (payload.dashboard.choices ?? []).flatMap((choice): Array<Record<string, string | number>> => {
-    const base = { [C.question]: choice.label, [C.onlyFor]: choiceOnly(choice) ?? "", [C.questionAnswers]: choice.answered };
-    if (!choice.visible || !choice.options) return [{ ...base, [C.option]: READINESS_TEXT.results.choiceBelow(threshold), [C.count]: "", [C.percent]: "" }];
+    const shown = choice.visible && choice.options && choice.answered !== null;
+    const base = { [C.question]: choice.label, [C.onlyFor]: choiceOnly(choice) ?? "", [C.questionAnswers]: shown ? (choice.answered ?? "") : "" };
+    if (!shown || !choice.options) return [{ ...base, [C.option]: READINESS_TEXT.results.choiceBelow(threshold), [C.count]: "", [C.percent]: "" }];
     return [
       ...choice.options.map((option) => ({ ...base, [C.option]: option.label, [C.count]: option.count, [C.percent]: option.percent })),
       ...(choice.other ? [{ ...base, [C.option]: F.other, [C.count]: choice.other.count, [C.percent]: choice.other.percent }] : []),
@@ -168,13 +171,13 @@ function choicePdfLines(payload: AiReadinessExportPayload): string[] {
     "",
     T.choices,
     ...choices.flatMap((choice) =>
-      choice.visible && choice.options
+      choice.visible && choice.options && choice.answered !== null
         ? [
             T.choiceHead(choice.label, choice.answered, only(choice)),
             ...choice.options.map((option) => T.choiceOption(option.label, option.count, option.percent)),
             ...(choice.other ? [T.choiceOption(F.other, choice.other.count, choice.other.percent)] : []),
           ]
-        : [T.choiceBelow(choice.label, choice.answered, threshold, only(choice))],
+        : [T.choiceBelow(choice.label, threshold, only(choice))],
     ),
   ];
 }
@@ -230,7 +233,9 @@ export function buildAiReadinessExcelBuffer(payload: AiReadinessExportPayload) {
       [C.weakest]: "",
     })),
   ];
-  const rawRows = payload.responses.flatMap((response) => {
+  // «Risposte singole»: solo i questionari inviati. Una bozza non è una risposta: chi risponde accetta l'informativa
+  // all'invio, e fino ad allora può cambiare tutto o non inviare mai.
+  const rawRows = payload.responses.filter((response) => response.status === "submitted").flatMap((response) => {
     const respondent = payload.respondents.find((item) => item.id === response.respondentId);
     return (response.answers as AiReadinessAnswer[]).map((answer) => {
       const question = payload.template.questions.find((item) => item.id === answer.questionId);

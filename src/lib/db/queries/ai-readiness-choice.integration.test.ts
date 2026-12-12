@@ -22,6 +22,7 @@ const L = `logistica${suffix}`;
 const CRM = "custom-crm00001";
 const TOOLS = "custom-tools001";
 const SCALA = "custom-scala001";
+const TESTO = "custom-testo001";
 let q: (text: string, params?: unknown[]) => Promise<Row[]>;
 let storage: typeof import("../../ai-readiness/template-scope.ts").templateOverridesStorage;
 let air: typeof import("./ai-readiness.ts");
@@ -56,7 +57,9 @@ const added: AiReadinessCustomQuestion[] = [
     ],
     maxChoices: 2,
   },
+  // (Privacy) Una scala con un limite salvato (prima si poteva mettere): non vale, la vedono tutti.
   { id: SCALA, sectionId: "adoption-usage", label: "Quanto ti serve l'AI ogni settimana?", answerType: "scale", areaIds: [F] },
+  { id: TESTO, sectionId: "adoption-usage", label: "Che cosa ti servirebbe per usarla di più?", answerType: "text", areaIds: [F] },
 ];
 
 before(async () => {
@@ -108,7 +111,7 @@ const answer = (questionId: string, value: string | string[], other?: string) =>
   questionId,
   value,
   ...(other ? { other } : {}),
-  answerType: questionId === TOOLS ? "multi_choice" : questionId === CRM ? "single_choice" : "scale",
+  answerType: questionId === TOOLS ? "multi_choice" : questionId === CRM ? "single_choice" : questionId === TESTO ? "text" : "scale",
   sectionId: "adoption-usage",
   pillarId: "adoption",
   answeredAt: "2026-12-11T10:00:00.000Z",
@@ -155,7 +158,8 @@ async function setAreas(enabled: boolean) {
 /** Le domande con le aree di CRM cambiate, come le scrive l'azione: le scelte a parte. */
 function overridesWith(crmAreaIds: string[], edited: AiReadinessTemplateOverrides["edited"] = {}): AiReadinessTemplateOverrides {
   const all = added.map((x) => (x.id === CRM ? { ...x, areaIds: crmAreaIds } : x));
-  return { removed: [], edited, added: all.filter((x) => x.answerType === "scale"), choices: all.filter((x) => x.answerType !== "scale") };
+  const choiceType = (x: AiReadinessCustomQuestion) => x.answerType === "single_choice" || x.answerType === "multi_choice";
+  return { removed: [], edited, added: all.filter((x) => !choiceType(x)), choices: all.filter(choiceType) };
 }
 
 let vendita: { id: string; hash: string };
@@ -165,34 +169,35 @@ test("(RB-2, P5) a person's questionnaire: the questions of their area, never «
   const finanza = await person("finanza ");
   const trasversale = await person(null);
   const libera = await person("Ufficio");
-  assert.deepEqual(await sees(vendita.hash), [CRM, TOOLS]);
+  // (Privacy) La scala la vedono tutti, anche con un limite salvato: entra nel punteggio dell'azienda.
+  assert.deepEqual(await sees(vendita.hash), [SCALA, CRM, TOOLS]);
   // Le scelte, salvate a parte, vengono dopo le altre domande aggiunte della sezione.
-  assert.deepEqual(await sees(finanza.hash), [SCALA, CRM, TOOLS], "anche una scala per una sola area");
-  assert.deepEqual(await sees(trasversale.hash), [TOOLS], "«Trasversale» vede solo le domande per tutti");
-  assert.deepEqual(await sees(libera.hash), [TOOLS], "«Da abbinare» anche");
+  assert.deepEqual(await sees(finanza.hash), [SCALA, TESTO, CRM, TOOLS], "anche una risposta libera per una sola area");
+  assert.deepEqual(await sees(trasversale.hash), [SCALA, TOOLS], "«Trasversale» vede solo le domande per tutti");
+  assert.deepEqual(await sees(libera.hash), [SCALA, TOOLS], "«Da abbinare» anche");
 
   // Alla prima risposta salvata l'area si ferma: chi poi cambia area tiene le sue domande; una volta sola.
   await air.snapshotRespondentStartArea(vendita.id, V);
   assert.deepEqual(await scopeOf(vendita.id), { areaAtStart: V });
   assert.deepEqual(await db.moveRespondentArea({ assessmentId: A, respondentId: vendita.id, unit: "Logistica" }), { ok: true }, "prima della risposta lo spostamento va sempre");
   assert.equal(await unitOf(vendita.id), "Logistica");
-  assert.deepEqual(await sees(vendita.hash), [CRM, TOOLS], "le domande di Vendite, con cui ha cominciato");
+  assert.deepEqual(await sees(vendita.hash), [SCALA, CRM, TOOLS], "le domande di Vendite, con cui ha cominciato");
   await air.snapshotRespondentStartArea(vendita.id, L);
   assert.deepEqual(await scopeOf(vendita.id), { areaAtStart: V }, "mai sopra");
   // Le altre chiavi dell'ambito restano (le sezioni del link); «nessuna area» è null.
   const ristretta = await person("Finanza", { scope: { sectionIds: ["adoption-usage"] } });
   await air.snapshotRespondentStartArea(ristretta.id, null);
   assert.deepEqual(await scopeOf(ristretta.id), { sectionIds: ["adoption-usage"], areaAtStart: null });
-  assert.deepEqual(await sees(ristretta.hash), [TOOLS], "ha cominciato senza area: niente domande per Finanza");
+  assert.deepEqual(await sees(ristretta.hash), [SCALA, TOOLS], "ha cominciato senza area: niente domande per Finanza");
   const found = (await air.getRespondentByInviteTokenHash(ristretta.hash))!.templateDefinition;
   assert.ok(found.sections.every((s) => s.id === "adoption-usage"), "le sezioni del link restano quelle");
 
   // Spente: i limiti restano salvati ma non valgono, tutti vedono tutto; riaccese, valgono di nuovo.
   assert.ok((await setAreas(false)).ok);
-  assert.deepEqual(await sees(libera.hash), [SCALA, CRM, TOOLS]);
+  assert.deepEqual(await sees(libera.hash), [SCALA, TESTO, CRM, TOOLS]);
   assert.deepEqual(await crmAreas(), [V, F], "il limite resta salvato");
   assert.ok((await setAreas(true)).ok);
-  assert.deepEqual(await sees(libera.hash), [TOOLS]);
+  assert.deepEqual(await sees(libera.hash), [SCALA, TOOLS]);
 });
 
 let venditeRisposte: Array<{ id: string; hash: string }> = [];
@@ -206,7 +211,8 @@ test("(RB-1, P3, P4) the results: counts per option only from the threshold; a l
   logistica = await person("Logistica", { answers: [answer(CRM, "optcrm000002")] });
   let d = (await air.getAiReadinessDashboard(A))!;
   const crm = () => d.choices!.find((x) => x.id === CRM)!;
-  assert.deepEqual([crm().answered, crm().visible, crm().options, crm().other], [4, false, null, null], "sotto la soglia: solo quante persone");
+  // (Privacy) Sotto la soglia niente, nemmeno quante persone (prima 4).
+  assert.deepEqual([crm().answered, crm().visible, crm().options, crm().other], [null, false, null, null], "sotto la soglia: niente");
   assert.deepEqual([crm().limited, crm().areas], [true, ["Vendite", "Finanza"]]);
   await person("Finanza", { answers: [answer(CRM, choice.CHOICE_OTHER, "Un programma riservato"), answer(TOOLS, ["opttool00001", "opttool00002"])] });
   trasversaleRisposta = await person(null, { answers: [answer(TOOLS, ["opttool00003"])] });
@@ -241,10 +247,10 @@ test("(P6) «Cambia area» after the answer: refused when only the counts of a q
   assert.deepEqual(await db.moveRespondentArea({ assessmentId: A, respondentId: venditeRisposte[3].id, unit: "Vendite" }), { ok: true }, "e di nuovo indietro");
   // Chi non ha risposto alla domanda si sposta: la domanda per tutti non cambia mai con le aree.
   assert.deepEqual(await db.moveRespondentArea({ assessmentId: A, respondentId: trasversaleRisposta.id, unit: "Logistica" }), { ok: true });
-  // Il menu di «Cambia area» lo sa già, con il perché.
+  // Il menu di «Cambia area» lo sa già (privacy: senza dire perché, il motivo è uno solo).
   const fresh = (await db.readMoveState(A))!;
-  const blocked = rules.blockedMoves(fresh.people, fresh.config, fresh.threshold, fresh.questions);
-  assert.deepEqual(blocked.get(venditeRisposte[0].id), { choices: [rules.AREA_TRANSVERSAL, rules.areaChoice(L)], why: "choice" });
+  const blocked = rules.blockedMoveChoices(fresh.people, fresh.config, fresh.threshold, fresh.questions);
+  assert.deepEqual(blocked.get(venditeRisposte[0].id), [rules.AREA_TRANSVERSAL, rules.areaChoice(L)]);
   // Una lettura vecchia non scrive: le domande sono nell'impronta.
   await air.setAssessmentTemplateOverrides(A, overridesWith([V, F], { "ad-frequency": { label: "Quanto spesso usi l'AI per lavoro?" } }));
   assert.equal(await db.writeRespondentMove({ assessmentId: A, respondentId: vendita.id, unit: "Vendite", fingerprint: fresh.fingerprint }), false);
@@ -261,9 +267,11 @@ test("(P6) a question's areas and the areas switch: the same check and the same 
   assert.deepEqual(await crmAreas(), [V]);
   const stored = (await air.getAssessmentBundleById(A))!.assessment.scoringConfig as Record<string, unknown>;
   assert.equal(stored.expectedRespondents, 30);
-  assert.deepEqual((stored.templateOverrides as { added: Array<{ id: string }> }).added.map((x) => x.id), [SCALA], "le scelte non stanno fra le aggiunte");
+  assert.deepEqual((stored.templateOverrides as { added: Array<{ id: string }> }).added.map((x) => x.id), [SCALA, TESTO], "le scelte non stanno fra le aggiunte");
   assert.equal(rules.areasConfigOf(stored).list.length, 3, "le aree restano");
-  assert.equal((await air.getAiReadinessDashboard(A))!.choices!.find((x) => x.id === CRM)!.answered, 4);
+  // Le persone di Vendite sono 4, sotto la soglia: la domanda non si vede più (privacy: nemmeno quante, prima 4).
+  const narrowed = (await air.getAiReadinessDashboard(A))!.choices!.find((x) => x.id === CRM)!;
+  assert.deepEqual([narrowed.answered, narrowed.visible], [null, false]);
   // Dalla lettura di prima: le domande sono cambiate, niente scritto.
   assert.deepEqual(await db.writeQuestionOverrides({ assessmentId: A, before: raw, after: overridesWith([V, F]) }), { ok: false, reason: "changed" });
   // Di nuovo Vendite e Finanza (4 → 6: prima non si vedeva), dalla lettura giusta.
@@ -272,7 +280,57 @@ test("(P6) a question's areas and the areas switch: the same check and the same 
   const off = await setAreas(false);
   assert.deepEqual(off, { ok: false, reason: "reveals", people: 1, question: CRM });
   assert.equal((await config()).enabled, true);
-  assert.equal(rules.AREA_ERRORS.revealsChange("options", 1, false, true), "Ora non si può: i conteggi di una domanda a scelta cambierebbero solo per questa persona e si capirebbe che cosa ha scelto. Le aree predefinite restano accese per questa rilevazione.");
+  // (Privacy) Lo stesso testo del punteggio di un'area, senza quante persone né quale gruppo.
+  assert.equal(rules.AREA_ERRORS.revealsChange("options", false), "Ora non si può: si capirebbero le risposte di singole persone. Le aree predefinite restano accese per questa rilevazione.");
   // Nessuna risposta si è persa.
   assert.equal(Number((await q(`SELECT count(*)::int AS n FROM ai_readiness_responses WHERE assessment_id = $1 AND status = 'submitted'`, [A]))[0].n), 8);
+});
+
+test("(privacy) every question save is a compare-and-set on the stored questions: a stale reading writes nothing, the other keys stay", opts, async () => {
+  const raw = await saved();
+  const label = "Quanto spesso usi l'AI per lavoro, di solito?";
+  // Due salvataggi letti insieme: il primo scrive, il secondo (con le domande di prima) non scrive niente.
+  const first = await db.saveQuestionOverrides({ assessmentId: A, before: raw, after: overridesWith([V, F], { "ad-frequency": { label } }) });
+  assert.deepEqual(first, { ok: true });
+  const afterFirst = await saved();
+  const second = await db.saveQuestionOverrides({ assessmentId: A, before: raw, after: { ...overridesWith([V, F]), removed: ["ad-frequency"] } });
+  assert.deepEqual(second, { ok: false, reason: "changed" }, "le domande sono cambiate nel frattempo");
+  assert.deepEqual(await saved(), afterFirst, "niente scritto: la modifica del primo resta");
+  assert.equal(((afterFirst.templateOverrides as { edited: Record<string, { label?: string }> }).edited["ad-frequency"])?.label, label);
+  // Le scelte restano nella loro chiave, le altre chiavi della rilevazione restano.
+  const stored = (await air.getAssessmentBundleById(A))!.assessment.scoringConfig as Record<string, unknown>;
+  assert.deepEqual((stored.choiceQuestions as Array<{ id: string }>).map((x) => x.id), [CRM, TOOLS]);
+  assert.equal(stored.expectedRespondents, 30);
+  assert.equal(rules.areasConfigOf(stored).list.length, 3);
+  // La scrittura del controllo unico usa lo stesso confronto: dalla lettura vecchia, niente.
+  assert.deepEqual(await db.writeQuestionOverrides({ assessmentId: A, before: raw, after: overridesWith([V]) }), { ok: false, reason: "changed" });
+  // Dalla lettura giusta si scrive; e si torna come prima.
+  assert.deepEqual(await db.saveQuestionOverrides({ assessmentId: A, before: afterFirst, after: overridesWith([V, F]) }), { ok: true });
+  assert.deepEqual(((await saved()).templateOverrides as { edited: Record<string, unknown> }).edited, {});
+  // Una rilevazione che non c'è: niente.
+  assert.deepEqual(await db.saveQuestionOverrides({ assessmentId: randomUUID(), before: raw, after: overridesWith([V, F]) }), { ok: false, reason: "changed" });
+});
+
+test("(P6) the check counts only the choice questions the results count: never one in a section outside the included pillars", opts, async () => {
+  const template = await air.ensureAiReadinessSystemTemplate();
+  const areas = { enabled: true, allowOther: false, list: [{ id: V, name: "Vendite" }, { id: F, name: "Finanza" }], transversal: [] };
+  const make = async (includedPillars: string[]) =>
+    (
+      await air.createAiReadinessAssessment({
+        organizationId: ids.org,
+        workspaceId: ids.ws,
+        templateId: template.id,
+        name: "Rilevazione con pilastri scelti",
+        status: "open",
+        aggregationThreshold: 5,
+        scoringConfig: { version: "ai-readiness-core-1", includedPillars, areas, ...storage(overridesWith([V, F])) },
+      })
+    ).id;
+  // «adoption-usage» è del pilastro «adoption»: fuori dai pilastri inclusi, le sue domande non ci sono.
+  const without = await make(["technology"]);
+  const withIt = await make(["technology", "adoption"]);
+  assert.deepEqual((await db.readMoveState(without))!.questions, [], "fuori dai pilastri inclusi: nessuna domanda a scelta");
+  assert.equal((await air.getAiReadinessDashboard(without))!.choices, undefined, "e i risultati non le contano");
+  assert.deepEqual((await db.readMoveState(withIt))!.questions, [{ id: CRM, areaIds: [V, F] }, { id: TOOLS, areaIds: [] }]);
+  await q(`DELETE FROM ai_readiness_assessments WHERE id = ANY($1::uuid[])`, [[without, withIt]]);
 });

@@ -137,7 +137,8 @@ export const READINESS_TEXT = Object.freeze({
     choiceMultiple: "Scelta multipla, più risposte per persona",
     choiceOther: "Altro",
     choiceCount: (count: number, percent: number) => `${formatCount(count)} · ${percent} %`,
-    choiceBelow: (t: number) => `sotto soglia: servono ${formatCount(t)} risposte`,
+    /** (Privacy) Sotto la soglia nemmeno quante risposte: solo la soglia. */
+    choiceBelow: (t: number) => (t === 1 ? "sotto soglia: serve 1 risposta" : `sotto soglia: servono ${formatCount(t)} risposte`),
   }),
   collection: Object.freeze({
     linkTitle: "Link per tutti",
@@ -399,29 +400,39 @@ export const READINESS_TEXT = Object.freeze({
       option: (n: number) => `Opzione ${n}`,
       addOption: "Aggiungi un'opzione",
       removeOption: (n: number) => `Togli l'opzione ${n}`,
-      keptOption: (n: number) => `L'opzione ${n} ha già delle risposte: resta`,
+      /** (Privacy) Con una risposta inviata ogni opzione resta: lo stesso per tutte, mai «questa è stata scelta». */
+      keptOption: (n: number) => `L'opzione ${n} resta: la domanda ha già delle risposte`,
       other: "Aggiungi «Altro (specificare)»",
       otherHint: "Chi lo sceglie scrive la sua risposta: quei testi si leggono come le risposte libere, mai nei risultati.",
       otherLabel: "Altro (specificare)",
       max: "Al massimo quante scelte (facoltativo)",
       maxHint: "Vuoto: nessun limite.",
+      /** (Privacy) Con una risposta inviata il massimo si alza o si toglie, mai si abbassa. */
+      maxHintLocked: "Vuoto: nessun limite. Con delle risposte si può alzare o lasciare vuoto, non abbassare.",
       maxShort: (n: number) => `al massimo ${n} ${n === 1 ? "scelta" : "scelte"}`,
       unscored: "non entra nel punteggio",
       /** Nei file delle domande: «12 domande a punteggio + 2 a scelta + 3 aperte». */
       counted: "a scelta",
-      locked: "Ci sono già risposte: il tipo resta questo e le opzioni già scelte restano. Si possono rinominare.",
-      lockedBelow: "Ci sono già risposte, ancora sotto la soglia: il tipo e le opzioni restano. Si possono rinominare.",
+      /** (Privacy) Con una risposta inviata: che cosa resta e che cosa si può ancora fare. Lo stesso qualunque sia la risposta. */
+      locked: "La domanda ha già delle risposte: il tipo, le opzioni e le aree restano. Le opzioni si possono rinominare e se ne possono aggiungere.",
       errors: Object.freeze({
         tooFew: (n: number) => `Scrivi almeno ${n} opzioni.`,
         tooMany: (n: number) => `Al massimo ${n} opzioni.`,
         tooLong: (n: number) => `Al massimo ${n} caratteri per opzione.`,
         duplicate: (label: string) => `«${label}» c'è già (maiuscole e minuscole non contano).`,
+        /** Un'opzione che c'era, svuotata: senza risposte si può togliere. */
         empty: "Scrivi il testo dell'opzione, oppure toglila.",
+        /** Lo stesso con una risposta inviata: l'opzione non si toglie. */
+        emptyKept: "Scrivi il testo dell'opzione: la domanda ha già delle risposte e le sue opzioni restano.",
+        /** Con «Altro (specificare)» acceso, un'opzione «Altro» sarebbe un doppione. */
+        otherClash: (label: string) => `«${label}» c'è già, come «Altro (specificare)»: dai un altro nome a questa opzione.`,
         typeLocked: "La domanda ha già delle risposte: il tipo resta quello di adesso. Per un altro tipo si può aggiungere una domanda nuova al posto di questa.",
-        optionLocked: (label: string) => `«${label}» ha già delle risposte e resta: si può rinominare. Per toglierla si può aggiungere una domanda nuova al posto di questa.`,
-        optionsLocked: "La domanda ha già delle risposte, ancora sotto la soglia: le opzioni restano e si possono rinominare. Per toglierne una si può aggiungere una domanda nuova al posto di questa.",
-        otherLocked: "«Altro» ha già delle risposte e resta.",
+        /** (Privacy) Lo stesso rifiuto per ogni opzione: dipende solo da «ci sono risposte». */
+        optionsLocked: "La domanda ha già delle risposte: le opzioni restano, si possono rinominare e se ne possono aggiungere. Per toglierne una si può aggiungere una domanda nuova al posto di questa.",
+        otherLocked: "La domanda ha già delle risposte: «Altro (specificare)» resta. Per toglierlo si può aggiungere una domanda nuova al posto di questa.",
         maxRange: (n: number) => `«Al massimo» va da 1 a ${n}.`,
+        maxLowered: (n: number) => `La domanda ha già delle risposte: «Al massimo» si può alzare o lasciare vuoto, non scendere sotto ${n}.`,
+        maxAdded: "La domanda ha già delle risposte, date senza un massimo: «Al massimo» resta vuoto.",
       }),
       /** (RB-2, P5) Per alcune aree: solo con le aree predefinite; spente, il limite resta ma non vale. */
       areas: Object.freeze({
@@ -429,15 +440,27 @@ export const READINESS_TEXT = Object.freeze({
         hint: "Senza spunte la vedono tutti. Con delle aree la vede solo chi sta in una di quelle aree quando comincia; chi è «Trasversale» o «Da abbinare» no.",
         off: (names: string | null) =>
           `Le aree predefinite sono spente: la vedono tutti. ${names ? `Il limite (${names}) resta salvato` : "Il limite resta salvato"} e torna a valere se le riaccendi.`,
-        gone: "Le aree scelte non sono più nell'elenco: per ora non la vede nessuno. Scegli le aree o togli tutte le spunte.",
+        /** Tutte le aree salvate sono state eliminate dall'elenco: il limite resta finché non lo si toglie. */
+        gone: "Le aree di questa domanda non sono più nell'elenco: per ora non la vede chi comincia adesso. Scegli delle aree, oppure togli il limite perché la vedano tutti.",
+        /** Solo alcune. */
+        partlyGone: "Alcune aree di questa domanda non sono più nell'elenco: restano salvate finché non togli il limite.",
+        clear: "Togli il limite",
+        cleared: "Senza limite: quando salvi, la vedono tutti.",
         only: (names: string) => `solo per ${names}`,
         nobody: "per nessuna area dell'elenco",
-        /** (P6) Cambiare le aree di una domanda con risposte, quando i suoi conteggi cambierebbero per poche persone. */
-        reveals: (people: number) =>
-          `Ora non si può: i conteggi di questa domanda cambierebbero solo per ${people === 1 ? "una persona" : `${formatCount(people)} persone`} e si capirebbe che cosa ${people === 1 ? "ha" : "hanno"} scelto. Le aree della domanda restano quelle di adesso.`,
+        everyone: "La vedono tutti.",
+        /** (Privacy) Con una risposta inviata le aree di una domanda a scelta non cambiano più. */
+        locked: "Questa domanda ha già delle risposte: le sue aree non cambiano più. Per altre aree si può aggiungere una domanda nuova.",
+        /** (Privacy) Le scale entrano nel punteggio dell'azienda: valgono per tutti. */
+        notHere: "Solo le domande aggiunte a scelta o a risposta libera possono valere per alcune aree: le scale entrano nel punteggio e valgono per tutti.",
         changed: "Le risposte o le domande sono cambiate nel frattempo: riprova.",
       }),
     }),
+    /** (Igiene dei dati) Le domande cambiate da un altro salvataggio, i limiti del testo e delle domande aggiunte. */
+    changed: "Le domande sono cambiate nel frattempo: riprova.",
+    labelTooLong: (n: number) => `Al massimo ${formatCount(n)} caratteri.`,
+    helpTooLong: (n: number) => `L'aiuto ha al massimo ${formatCount(n)} caratteri.`,
+    tooManyAdded: (n: number) => `Al massimo ${formatCount(n)} domande aggiunte: per aggiungerne un'altra, togline una.`,
   }),
   /**
    * (24/11) I file di «Scarica il report (PDF)» e «Scarica i dati (Excel)» (`export.ts`): titoli, fogli, colonne ed
@@ -473,7 +496,9 @@ export const READINESS_TEXT = Object.freeze({
       choices: "Domande a scelta:",
       choiceHead: (label: string, answers: number, only: string | null) => `${label}${only ? ` (${only})` : ""}: ${answers === 1 ? "1 risposta" : `${answers} risposte`}`,
       choiceOption: (label: string, count: number, percent: number) => `- ${label}: ${count} (${percent} %)`,
-      choiceBelow: (label: string, answers: number, threshold: number, only: string | null) => `${label}${only ? ` (${only})` : ""}: dati insufficienti (${answers}/${threshold})`,
+      /** (Privacy) Sotto la soglia nemmeno quante risposte: solo la soglia, come nei risultati. */
+      choiceBelow: (label: string, threshold: number, only: string | null) =>
+        `${label}${only ? ` (${only})` : ""}: sotto soglia (${threshold === 1 ? "serve 1 risposta" : `servono ${formatCount(threshold)} risposte`})`,
     }),
     /** (RB-1, P7) «Altro» nei file: il conteggio, e nelle risposte singole il testo scritto. */
     other: "Altro",

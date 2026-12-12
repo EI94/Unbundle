@@ -126,6 +126,8 @@ interface Scenario {
   added?: AiReadinessCustomQuestion[];
   /** (RB-1) I risultati delle domande a scelta, come li prepara il calcolo. */
   choices?: AiReadinessChoiceResult[];
+  /** (RB-1) Le risposte di ogni questionario inviato (le stesse per tutti). */
+  submittedAnswers?: unknown[];
 }
 
 function setUp(s: Scenario = {}) {
@@ -213,7 +215,7 @@ function setUp(s: Scenario = {}) {
         inputScope: { responseCount: s.synthesisAt ?? responses },
         evidence: insight.type === "roadmap" ? { waves: [{ id: "w1", horizon: "0-90 giorni", title: "Prima tappa", focus: "Mettere ordine." }] } : {},
       })),
-    listResponsesByAssessment: async () => Array.from({ length: responses }, () => ({ status: "submitted" })),
+    listResponsesByAssessment: async () => Array.from({ length: responses }, () => ({ status: "submitted", ...(s.submittedAnswers ? { answers: s.submittedAnswers } : {}) })),
     templateDefinitionFromRow: () => template,
   });
 }
@@ -580,7 +582,7 @@ test("(owner's rule) «Cambia area»: choices that would reveal the score of som
   assert.match(field, /<option value="area:area00001" disabled="">Amministrazione \(non ora\)<\/option>/);
   assert.match(field, /<option value="trasversale" disabled="">Trasversale \(nessuna area\) \(non ora\)<\/option>/);
   assert.match(field, /<option value="area:area00000" selected="">Vendite<\/option>/);
-  assert.ok(visibleText(field).includes("Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Si può spostare chi non ha ancora risposto."));
+  assert.ok(visibleText(field).includes("Ora non si può: si capirebbero le risposte di una persona. Si può spostare chi non ha ancora risposto."));
   assert.match(field, /aria-describedby="campo-motivo"/);
   const free = renderToStaticMarkup(react.createElement(ChangeAreaField, { fieldId: "campo", areas, blocked: [], value: "area:area00000", error: null, onChange: () => undefined }));
   assert.ok(!/<option[^>]*disabled/.test(free) && !free.includes("change-area-reason"), "niente di spento, nessun motivo");
@@ -629,10 +631,11 @@ const CHOICES: AiReadinessChoiceResult[] = [
     ],
     other: { count: 1, percent: 17 },
   },
-  { id: "custom-tools001", label: "Quali strumenti AI hai provato?", multiple: true, limited: false, areas: [], answered: 3, visible: false, options: null, other: null },
+  // Sotto la soglia: nemmeno quante risposte (privacy).
+  { id: "custom-tools001", label: "Quali strumenti AI hai provato?", multiple: true, limited: false, areas: [], answered: null, visible: false, options: null, other: null },
 ];
 
-test("(RB-1, P3) Risultati: «Domande a scelta» folded, counts and % from the threshold, «sotto soglia» below, «Altro» only as a count", async () => {
+test("(RB-1, P3) Risultati: «Domande a scelta» folded, counts and % from the threshold, «sotto soglia» below without how many, «Altro» only as a count", async () => {
   const html = await render({ responses: 9, people: 9, choices: CHOICES });
   checkScreen(html, "domande a scelta");
   assert.deepEqual(folds(html), [{ id: "per-area", open: false }, { id: "per-team", open: false }, { id: "domande-a-scelta", open: false }]);
@@ -641,7 +644,10 @@ test("(RB-1, P3) Risultati: «Domande a scelta» folded, counts and % from the t
   assert.ok(html.includes(">Scelta singola · solo per Vendite · 6 risposte<"), "il tipo, le aree, quante persone");
   assert.ok(html.includes(">Foglio di calcolo</span><span class=\"shrink-0 tabular-nums text-muted-foreground\">4 · 67 %<"));
   assert.ok(html.includes(">Altro</span><span class=\"shrink-0 tabular-nums text-muted-foreground\">1 · 17 %<"));
-  assert.ok(html.includes(">Scelta multipla, più risposte per persona · 3 risposte · sotto soglia: servono 5 risposte<"), "sotto la soglia nessun conteggio");
+  assert.ok(html.includes(">Scelta multipla, più risposte per persona · sotto soglia: servono 5 risposte<"), "sotto la soglia nessun conteggio, nemmeno quante risposte");
+  // Anche se un calcolo vecchio portasse il numero, sotto la soglia non si scrive.
+  const stale = await render({ responses: 9, people: 9, choices: [CHOICES[0], { ...CHOICES[1], answered: 3 }] });
+  assert.ok(stale.includes(">Scelta multipla, più risposte per persona · sotto soglia: servono 5 risposte<"));
   // Senza domande a scelta, la pagina di prima.
   assert.ok(!(await render({ responses: 9, people: 9 })).includes("Domande a scelta"));
 });
@@ -661,14 +667,22 @@ test("(RB-1, RB-2) «Domande»: an added choice question says its type, that it 
   assert.ok(!off.includes("solo per Vendite"));
 });
 
-test("(P6) «Cambia area»: when the choice counts of a question would reveal, the reason says so", async () => {
+test("(P6, privacy) «Cambia area»: one reason whatever group would reveal, never which question nor how many", async () => {
   const { ChangeAreaField } = (await import(app("src/components/ai-readiness/change-area-dialog.tsx"))) as { ChangeAreaField: unknown };
   const react = (await import("react")) as unknown as { createElement: (type: unknown, props: unknown) => unknown };
   const areas = [{ id: "area00000", name: "Vendite" }, { id: "area00001", name: "Amministrazione" }];
-  const field = (why?: "choice" | "both") => visibleText(renderToStaticMarkup(react.createElement(ChangeAreaField, { fieldId: "campo", areas, blocked: ["trasversale"], why, value: "area:area00000", error: null, onChange: () => undefined })));
-  assert.ok(field("choice").includes("i conteggi di una domanda a scelta cambierebbero solo per questa persona e si capirebbe che cosa ha scelto"));
-  assert.ok(field("both").includes("il punteggio di un'area o i conteggi di una domanda a scelta"));
-  assert.ok(field().includes("il punteggio di un'area cambierebbe solo per questa persona"));
+  // Il campo non prende più un perché (prima «choice» o «both»: il motivo diceva che la persona aveva risposto a una
+  // domanda a scelta). Anche se qualcuno lo passasse, il motivo resta uno.
+  const field = (extra: Record<string, unknown> = {}) => visibleText(renderToStaticMarkup(react.createElement(ChangeAreaField, { fieldId: "campo", areas, blocked: ["trasversale"], value: "area:area00000", error: null, onChange: () => undefined, ...extra })));
+  for (const text of [field(), field({ why: "choice" }), field({ why: "both" })]) {
+    assert.ok(text.includes("Ora non si può: si capirebbero le risposte di una persona. Si può spostare chi non ha ancora risposto."), text);
+    assert.doesNotMatch(text, /domanda a scelta|conteggi|punteggio/);
+  }
+  // Il payload della pagina: le scelte spente, mai un perché.
+  setUp({ responses: 12, people: 12, areas: { enabled: true, list: ["Vendite", "Amministrazione"] } });
+  const json = await serverPayload(await page.default({ params: Promise.resolve({ workspaceId: WS }), searchParams: Promise.resolve({ assessment: AS, scheda: "raccolta" }) }));
+  assert.match(json, /"blocked":\[/);
+  assert.doesNotMatch(json, /"area":\{[^}]*"why"/);
 });
 
 test("(RB-1) the respondent form: radios for a single choice, checkboxes for a multiple one with its maximum, «Altro» with a labelled field", async () => {
@@ -708,4 +722,106 @@ test("(RB-1) the respondent form: radios for a single choice, checkboxes for a m
   assert.match(html, /<fieldset class="min-w-0 space-y-3">/, "la singola, senza aiuto");
   assert.ok(visibleText(html).includes("Altro (specificare)"));
   assert.ok(!html.includes("custom-crm00001-aiuto"));
+});
+
+// ── (Privacy, revisione della Parte B) Il modulo di una domanda a scelta con risposte, le aree eliminate, le scale ────
+
+const CHOICE_Q: AiReadinessCustomQuestion = {
+  id: "custom-crm00001",
+  sectionId: "adoption-usage",
+  label: "Quale strumento usi per i clienti?",
+  answerType: "multi_choice",
+  options: [
+    { id: "optcrm000001", label: "Foglio di calcolo" },
+    { id: "optcrm000002", label: "Gestionale" },
+    { id: "optcrm000003", label: "Nessuno" },
+  ],
+  allowOther: true,
+  maxChoices: 2,
+  areaIds: ["area00000"],
+};
+
+async function questionForm(props: Record<string, unknown>) {
+  const { QuestionForm } = (await import(app("src/components/ai-readiness/question-editor.tsx"))) as { QuestionForm: unknown };
+  const react = (await import("react")) as unknown as { createElement: (type: unknown, props: unknown) => unknown };
+  return renderToStaticMarkup(react.createElement(QuestionForm, { formAction: () => undefined, pending: false, onCancel: () => undefined, ...props }));
+}
+const tagsOf = (html: string, tag: string) => [...html.matchAll(new RegExp(`<${tag}\\b[^>]*>`, "g"))].map((m) => m[0]);
+
+test("(privacy) «Domande»: the page tells the editor only that a choice question has answers, never which options were chosen", async () => {
+  const answered = [{ questionId: CHOICE_Q.id, value: ["optcrm000002"], answerType: "multi_choice", sectionId: "adoption-usage", pillarId: "adoption", answeredAt: now.toISOString() }];
+  setUp({ added: [CHOICE_Q], areas: { enabled: true, list: ["Vendite", "Finanza"] }, responses: 3, people: 3, submittedAnswers: answered });
+  const json = await serverPayload(await questionsPage.default({ params: Promise.resolve({ workspaceId: WS, assessmentId: AS }), searchParams: Promise.resolve({}) }));
+  assert.match(json, /"answeredChoices":\["custom-crm00001"\]/);
+  assert.doesNotMatch(json, /"locks"|"locked"|"below"|"typeLocked"/, "nessun blocco per opzione");
+  // Senza risposte, niente.
+  setUp({ added: [CHOICE_Q], areas: { enabled: true, list: ["Vendite", "Finanza"] } });
+  assert.match(await serverPayload(await questionsPage.default({ params: Promise.resolve({ workspaceId: WS, assessmentId: AS }), searchParams: Promise.resolve({}) })), /"answeredChoices":\[\]/);
+});
+
+test("(privacy) the edit form of a choice question with answers: every option stays the same way, «Altro», the type and the areas stay, the maximum only goes up", async () => {
+  const question = applyTemplateOverrides(template, { choices: [CHOICE_Q] }).questions.find((q) => q.id === CHOICE_Q.id)!;
+  const areas = { active: true, list: [{ id: "area00000", name: "Vendite" }, { id: "area00001", name: "Finanza" }] };
+  const html = await questionForm({ op: "edit", question, areas, answered: true });
+  // Ogni opzione salvata ha «Togli» spento, con la stessa etichetta che non dice quale è stata scelta.
+  const removers = tagsOf(html, "button").filter((tag) => /aria-label="L(?:'|&#x27;)opzione/.test(tag));
+  assert.equal(removers.length, 3);
+  for (const [i, tag] of removers.entries()) {
+    assert.match(tag, /disabled=""/);
+    assert.ok(tag.includes(`aria-label="L&#x27;opzione ${i + 1} resta: la domanda ha già delle risposte"`) || tag.includes(`aria-label="L'opzione ${i + 1} resta: la domanda ha già delle risposte"`), tag);
+  }
+  assert.ok(visibleText(html).includes("La domanda ha già delle risposte: il tipo, le opzioni e le aree restano."));
+  // Il tipo: spento, e viaggia nascosto. «Altro»: spento e acceso, viaggia nascosto.
+  assert.ok(tagsOf(html, "select").some((tag) => tag.includes('disabled=""')));
+  assert.ok(tagsOf(html, "input").some((tag) => tag.includes('name="answerType"') && tag.includes('type="hidden"') && tag.includes('value="multi_choice"')));
+  assert.ok(tagsOf(html, "input").some((tag) => tag.includes('name="allowOther"') && tag.includes('type="hidden"') && tag.includes('value="on"')));
+  // Il massimo: da 2 in su.
+  const max = tagsOf(html, "input").find((tag) => tag.includes('name="maxChoices"'))!;
+  assert.match(max, /min="2"/);
+  assert.ok(visibleText(html).includes("Con delle risposte si può alzare o lasciare vuoto, non abbassare."));
+  // Le aree: si leggono, non si cambiano; il modulo non le manda.
+  assert.ok(html.includes('data-testid="question-areas-locked"'));
+  assert.ok(visibleText(html).includes("Questa domanda ha già delle risposte: le sue aree non cambiano più. Per altre aree si può aggiungere una domanda nuova."));
+  assert.ok(!html.includes('name="areasShown"') && !html.includes('name="areaIds"'));
+  // Senza risposte: tutto si cambia.
+  const free = await questionForm({ op: "edit", question, areas, answered: false });
+  const freeRemovers = tagsOf(free, "button").filter((tag) => tag.includes("aria-label=\"Togli l"));
+  assert.ok(freeRemovers.length === 3 && freeRemovers.every((tag) => !/\sdisabled=/.test(tag)), freeRemovers.join("\n"));
+  assert.ok(free.includes('name="areasShown"'));
+  assert.match(tagsOf(free, "input").find((tag) => tag.includes('name="maxChoices"'))!, /min="1"/);
+  // Con risposte date senza un massimo, il massimo resta vuoto.
+  const unlimited = applyTemplateOverrides(template, { choices: [{ ...CHOICE_Q, maxChoices: undefined }] }).questions.find((q) => q.id === CHOICE_Q.id)!;
+  const fixed = await questionForm({ op: "edit", question: unlimited, areas, answered: true });
+  assert.match(tagsOf(fixed, "input").find((tag) => tag.includes('name="maxChoices"'))!, /readOnly=""/);
+});
+
+test("(RB-2) the areas of a question: a saved area no longer in the list stays (hidden) until «Togli il limite»; scale questions have no areas", async () => {
+  const areas = { active: true, list: [{ id: "area00000", name: "Vendite" }, { id: "area00001", name: "Finanza" }] };
+  const withGone = (areaIds: string[]) => applyTemplateOverrides(template, { choices: [{ ...CHOICE_Q, areaIds }] }).questions.find((q) => q.id === CHOICE_Q.id)!;
+  // [eliminata, Vendite]: l'eliminata viaggia nascosta, Vendite è spuntata, e c'è «Togli il limite».
+  const partly = await questionForm({ op: "edit", question: withGone(["areaelim001", "area00000"]), areas });
+  const inputs = tagsOf(partly, "input");
+  assert.ok(inputs.some((tag) => tag.includes('type="hidden"') && tag.includes('name="areaIds"') && tag.includes('value="areaelim001"')), "l'area eliminata resta");
+  assert.ok(inputs.some((tag) => tag.includes('type="checkbox"') && tag.includes('value="area00000"') && tag.includes('checked=""')));
+  assert.ok(visibleText(partly).includes("Alcune aree di questa domanda non sono più nell'elenco: restano salvate finché non togli il limite."));
+  assert.ok(visibleText(partly).includes("Togli il limite"));
+  // Solo aree eliminate: per ora non la vede chi comincia adesso; mai «tutti» di nascosto.
+  const gone = await questionForm({ op: "edit", question: withGone(["areaelim001"]), areas });
+  assert.ok(visibleText(gone).includes("Le aree di questa domanda non sono più nell'elenco: per ora non la vede chi comincia adesso."));
+  assert.ok(tagsOf(gone, "input").some((tag) => tag.includes('type="hidden"') && tag.includes('value="areaelim001"')));
+  // Senza aree eliminate, niente «Togli il limite» (basta togliere le spunte).
+  assert.ok(!visibleText(await questionForm({ op: "edit", question: withGone(["area00000"]), areas })).includes("Togli il limite"));
+  // (Privacy) Una scala aggiunta: nessun campo delle aree, nemmeno con un limite salvato; all'aggiunta la scala è il tipo di
+  // partenza, e il campo non c'è.
+  const scale = applyTemplateOverrides(template, { added: [{ id: "custom-scala001", sectionId: "adoption-usage", label: "Quanto ti serve?", answerType: "scale", areaIds: ["area00000"] }] }).questions.find((q) => q.id === "custom-scala001")!;
+  const scaleForm = await questionForm({ op: "edit", question: scale, areas });
+  assert.ok(!scaleForm.includes('name="areasShown"') && !visibleText(scaleForm).includes("Solo per alcune aree"));
+  const addForm = await questionForm({ op: "add", sectionId: "adoption-usage", areas });
+  assert.ok(!addForm.includes('name="areasShown"'), "all'aggiunta, con la scala scelta, niente aree");
+  // Una risposta libera aggiunta sì.
+  const text = applyTemplateOverrides(template, { added: [{ id: "custom-testo001", sectionId: "adoption-usage", label: "Che cosa ti servirebbe?", answerType: "text", areaIds: ["area00001"] }] }).questions.find((q) => q.id === "custom-testo001")!;
+  assert.ok((await questionForm({ op: "edit", question: text, areas })).includes('name="areasShown"'));
+  // (Igiene dei dati) Il testo e l'aiuto hanno la loro misura anche nel modulo.
+  assert.match(tagsOf(addForm, "textarea").find((tag) => tag.includes('name="label"'))!, /maxLength="300"/);
+  assert.match(tagsOf(addForm, "input").find((tag) => tag.includes('name="description"'))!, /maxLength="500"/);
 });

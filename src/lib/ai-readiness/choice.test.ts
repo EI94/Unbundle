@@ -4,12 +4,15 @@ import * as XLSX from "xlsx";
 import { AI_READINESS_SYSTEM_TEMPLATE } from "./default-template.ts";
 import {
   CHOICE_OTHER,
-  choiceAnswerCounts,
-  choiceLocks,
+  choiceAnswered,
   choiceResults,
   choiceScopesOf,
+  cleanOptionLabel,
+  cleanOtherText,
+  cleanQuestionText,
   filterTemplateForArea,
   isAddedChoice,
+  isOtherLabel,
   isScoredQuestion,
   optionRowsFrom,
   planChoice,
@@ -21,10 +24,9 @@ import {
   sameAreaIds,
   startAreaOf,
   storedChoiceOptions,
-  type ChoiceAnswerCounts,
 } from "./choice.ts";
-import { AREA_ERRORS, AREA_TRANSVERSAL, areaChoice, blockedMoveChoices, blockedMoves, normalizeAreaName, regroupingReveals, respondentMoveCheck, type ChoiceScope, type MovePerson, type ReadinessAreasConfig } from "./areas.ts";
-import { CHOICE_QUESTIONS_KEY, applyTemplateOverrides, templateOverridesFromScoringConfig, templateOverridesStorage, type AiReadinessCustomQuestion } from "./template-scope.ts";
+import { AREA_ERRORS, AREA_TRANSVERSAL, areaChoice, blockedMoveChoices, normalizeAreaName, regroupingReveals, respondentMoveCheck, type ChoiceScope, type MovePerson, type ReadinessAreasConfig } from "./areas.ts";
+import { CHOICE_QUESTIONS_KEY, applyTemplateOverrides, filterTemplateDefinition, templateOverridesFromScoringConfig, templateOverridesStorage, type AiReadinessCustomQuestion } from "./template-scope.ts";
 import { scoreResponse } from "./scoring.ts";
 import { draftPrefillFromResponse, normalizeDraftPayload } from "./draft.ts";
 import { validateSurveyPayload } from "./form-validation.ts";
@@ -108,9 +110,22 @@ test("(RB-1, P2) an added choice question is outside every score; «obbligatoria
   const odd = applyTemplateOverrides(AI_READINESS_SYSTEM_TEMPLATE, { added: [{ ...tools, id: "custom-strana01", maxChoices: 9, areaIds: ["no", LOGISTICA, LOGISTICA] }] });
   const q = odd.questions.find((x) => x.id === "custom-strana01")!;
   assert.deepEqual([q.maxChoices, q.areaIds], [undefined, [LOGISTICA]]);
-  // (RB-2) Anche una scala o una risposta libera aggiunta può valere per alcune aree.
-  const scale = applyTemplateOverrides(AI_READINESS_SYSTEM_TEMPLATE, { added: [{ id: "custom-scala001", sectionId: "adoption-usage", label: "Quanto ti serve?", answerType: "scale", areaIds: [FINANZA] }] });
-  assert.deepEqual(scale.questions.find((x) => x.id === "custom-scala001")?.areaIds, [FINANZA]);
+  // (RB-2) Una risposta libera aggiunta può valere per alcune aree. (Privacy) Una scala no: entra nei punteggi
+  // dell'azienda, che con le risposte di un'area sola sarebbero le sue senza soglia. Un limite salvato su una scala (prima
+  // si poteva mettere: nessuna rilevazione in produzione ne ha) non vale, e la scala la vedono tutti.
+  const added = applyTemplateOverrides(AI_READINESS_SYSTEM_TEMPLATE, {
+    added: [
+      { id: "custom-scala001", sectionId: "adoption-usage", label: "Quanto ti serve?", answerType: "scale", areaIds: [FINANZA] },
+      { id: "custom-testo001", sectionId: "adoption-usage", label: "Che cosa ti servirebbe?", answerType: "text", areaIds: [FINANZA] },
+    ],
+  });
+  assert.equal(added.questions.find((x) => x.id === "custom-scala001")?.areaIds, undefined, "la scala vale per tutti");
+  assert.deepEqual(added.questions.find((x) => x.id === "custom-testo001")?.areaIds, [FINANZA]);
+  const forSales = filterTemplateForArea(added, VENDITE, AREAS).questions.map((x) => x.id);
+  assert.ok(forSales.includes("custom-scala001") && !forSales.includes("custom-testo001"), "la scala anche a Vendite, la libera solo a Finanza");
+  // Anche una scala con un limite arrivato in qualche modo nel questionario: entra nel punteggio, nessuno la perde.
+  const forced = { ...added, questions: added.questions.map((x) => (x.id === "custom-scala001" ? { ...x, areaIds: [FINANZA] } : x)) };
+  assert.ok(filterTemplateForArea(forced, VENDITE, AREAS).questions.some((x) => x.id === "custom-scala001"));
 });
 
 test("(RB-1) stored apart: the choice questions live in `choiceQuestions`, where the code before them never reads them as scales", () => {
@@ -139,11 +154,10 @@ test("(P2) the readiness score, the sections and the confidence ignore the added
 });
 
 test("(P1) options: 2-20, at most 120 characters, no duplicates without case, stable ids; a rename keeps the id", () => {
-  const none: ChoiceAnswerCounts = { total: 0, byOption: new Map(), other: 0 };
   let n = 0;
   const newId = () => `nuova${String(++n).padStart(7, "0")}`;
   const plan = (rows: Array<{ id?: string; label: string }>, more: Partial<Parameters<typeof planChoice>[0]> = {}) =>
-    planChoice({ existing: null, input: { type: "single_choice", rows: rows.map((r) => ({ id: r.id ?? "", label: r.label })), allowOther: false, maxChoices: "" }, answers: none, threshold: 5, newId, ...more });
+    planChoice({ existing: null, input: { type: "single_choice", rows: rows.map((r) => ({ id: r.id ?? "", label: r.label })), allowOther: false, maxChoices: "" }, answered: false, newId, ...more });
   assert.deepEqual(plan([{ label: "Una" }]), { ok: false, error: CH.errors.tooFew(2), field: "options" });
   assert.deepEqual(plan([{ label: "Una" }, { label: "  " }]), { ok: false, error: "Scrivi almeno 2 opzioni.", field: "options" }, "le righe vuote nuove non contano");
   assert.deepEqual(plan(Array.from({ length: 21 }, (_, i) => ({ label: `Opzione ${i}` }))), { ok: false, error: "Al massimo 20 opzioni.", field: "options" });
@@ -164,46 +178,83 @@ test("(P1) options: 2-20, at most 120 characters, no duplicates without case, st
   assert.equal(renamed.options[0].label, "Excel o simili");
   assert.notEqual(renamed.options[1].id, "inventato123");
   assert.deepEqual(plan([{ id: made.options[0].id, label: "" }, { id: made.options[1].id, label: "Gestionale" }, { label: "Terza" }], { existing }), { ok: false, error: CH.errors.empty, field: "options" }, "un'opzione che c'era, svuotata: si scrive o si toglie");
+  // (Igiene dei dati) I caratteri che non si vedono non fanno due opzioni diverse, e non si salvano.
+  assert.deepEqual(plan([{ label: "Gestionale" }, { label: "Ges\u200btionale\u202e" }]), { ok: false, error: "«Gestionale» c'è già (maiuscole e minuscole non contano).", field: "options" });
+  const clean = plan([{ label: "\u202eAuto\u200d" }, { label: "\ufeffBici" }]);
+  assert.deepEqual(clean.ok && clean.options.map((o) => o.label), ["Auto", "Bici"]);
+  // Con «Altro (specificare)» acceso nessuna opzione si chiama «Altro», in qualunque modo sia scritta.
+  for (const label of ["Altro", "ALTRO", " altro ", "Altro (specificare)", "altro(specificare)", "Altro:"]) {
+    assert.deepEqual(plan([{ label: "Una" }, { label }], { input: { type: "single_choice", rows: optionRowsFrom(["", ""], ["Una", label]), allowOther: true, maxChoices: "" } }), { ok: false, error: CH.errors.otherClash(cleanOptionLabel(label)), field: "options" }, label);
+  }
+  assert.equal(plan([{ label: "Una" }, { label: "Altro" }]).ok, true, "senza «Altro (specificare)» si può");
+  assert.equal(plan([{ label: "Una" }, { label: "Altri strumenti" }], { input: { type: "single_choice", rows: optionRowsFrom(["", ""], ["Una", "Altri strumenti"]), allowOther: true, maxChoices: "" } }).ok, true);
+  assert.equal(isOtherLabel("Altro (specificare)") && isOtherLabel("altro") && !isOtherLabel("Altre idee"), true);
   // Il massimo: solo per la multipla, da 1 al numero delle scelte (con «Altro»).
-  const multi = (max: string, allowOther = false) => planChoice({ existing: null, input: { type: "multi_choice", rows: optionRowsFrom(["", "", ""], ["A", "B", "C"]), allowOther, maxChoices: max }, answers: none, threshold: 5, newId });
+  const multi = (max: string, allowOther = false) => planChoice({ existing: null, input: { type: "multi_choice", rows: optionRowsFrom(["", "", ""], ["A", "B", "C"]), allowOther, maxChoices: max }, answered: false, newId });
   assert.deepEqual(multi("4"), { ok: false, error: "«Al massimo» va da 1 a 3.", field: "maxChoices" });
   assert.equal((multi("4", true) as { maxChoices?: number }).maxChoices, 4, "con «Altro» le scelte sono 4");
   assert.deepEqual(multi("0"), { ok: false, error: "«Al massimo» va da 1 a 3.", field: "maxChoices" });
   assert.deepEqual(multi("2,5"), { ok: false, error: "«Al massimo» va da 1 a 3.", field: "maxChoices" });
   assert.equal("maxChoices" in (multi("") as object), false, "vuoto: nessun limite");
-  assert.equal("maxChoices" in (planChoice({ existing: null, input: { type: "single_choice", rows: optionRowsFrom([], ["A", "B"]), allowOther: false, maxChoices: "1" }, answers: none, threshold: 5 }) as object), false, "la singola non ha massimo");
+  assert.equal("maxChoices" in (planChoice({ existing: null, input: { type: "single_choice", rows: optionRowsFrom([], ["A", "B"]), allowOther: false, maxChoices: "1" }, answered: false }) as object), false, "la singola non ha massimo");
+  // (Igiene dei dati) Il testo di una domanda, di «Altro» e delle opzioni: senza i caratteri che girano il verso o non si vedono.
+  assert.equal(cleanQuestionText("  \u202eQuanto usi\u200b l'AI?\u2066 "), "Quanto usi l'AI?");
+  assert.equal(cleanOtherText("Un \u202eCRM\u202c   nostro\u200b"), "Un CRM nostro");
+  assert.equal(cleanOptionLabel("Foglio\u00ad di\u2060 calcolo"), "Foglio di calcolo");
 });
 
-test("(P1) with answers: the type stays; a chosen option or «Altro» stays (say what to do instead); below the threshold no option leaves", () => {
+test("(P1, privacy) with one submitted answer: the type, every option, «Altro» and the areas stay, the maximum never goes down; the refusal never says which option was chosen", () => {
   const options = storedChoiceOptions(crm.options);
   const existing = { type: "single_choice" as const, options, allowOther: true };
-  const rows = (keep: string[]) => options.filter((o) => keep.includes(o.id)).map((o) => ({ id: o.id, label: o.label }));
-  const counts = (total: number, by: Record<string, number>, other = 0): ChoiceAnswerCounts => ({ total, byOption: new Map(Object.entries(by)), other });
-  const plan = (keep: string[], answers: ChoiceAnswerCounts, more: { type?: "single_choice" | "multi_choice"; allowOther?: boolean } = {}) =>
-    planChoice({ existing, input: { type: more.type ?? "single_choice", rows: rows(keep), allowOther: more.allowOther ?? true, maxChoices: "" }, answers, threshold: 5 });
+  const rows = (keep: string[], more: Array<{ id?: string; label: string }> = []) => [...options.filter((o) => keep.includes(o.id)).map((o) => ({ id: o.id, label: o.label })), ...more.map((r) => ({ id: r.id ?? "", label: r.label }))];
+  const plan = (keep: string[], answered: boolean, more: { type?: "single_choice" | "multi_choice"; allowOther?: boolean; add?: Array<{ label: string }>; rename?: Record<string, string> } = {}) =>
+    planChoice({
+      existing,
+      input: { type: more.type ?? "single_choice", rows: rows(keep, more.add).map((r) => ({ ...r, label: more.rename?.[r.id] ?? r.label })), allowOther: more.allowOther ?? true, maxChoices: "" },
+      answered,
+    });
   const [a, b, c] = options.map((o) => o.id);
   // Senza risposte si cambia tutto.
-  assert.equal(plan([a, b], counts(0, {}), { type: "multi_choice", allowOther: false }).ok, true);
-  // Con risposte il tipo resta.
-  assert.deepEqual(plan([a, b, c], counts(1, { [a]: 1 }), { type: "multi_choice" }), { ok: false, error: CH.errors.typeLocked, field: "answerType" });
-  // Dalla soglia: si toglie un'opzione mai scelta; una scelta no, con che cosa fare invece.
-  const six = counts(6, { [a]: 4, [b]: 2 }, 0);
-  assert.equal(plan([a, b], six).ok, true, "«Nessuno», mai scelta, si toglie");
-  assert.deepEqual(plan([a, c], six), { ok: false, error: CH.errors.optionLocked("Gestionale"), field: "options" });
-  assert.equal(CH.errors.optionLocked("Gestionale"), "«Gestionale» ha già delle risposte e resta: si può rinominare. Per toglierla si può aggiungere una domanda nuova al posto di questa.");
-  assert.equal(plan([a, b, c], six, { allowOther: false }).ok, true, "«Altro» mai scelto si toglie");
-  assert.deepEqual(plan([a, b, c], counts(6, { [a]: 5 }, 1), { allowOther: false }), { ok: false, error: CH.errors.otherLocked, field: "allowOther" });
-  // Sotto la soglia nessuna opzione si toglie, nemmeno quella mai scelta: il rifiuto non dice quale è stata scelta.
-  const two = counts(2, { [a]: 2 });
-  assert.deepEqual(plan([a, b], two), { ok: false, error: CH.errors.optionsLocked, field: "options" });
-  assert.deepEqual(plan([a, b, c], two, { allowOther: false }), { ok: false, error: CH.errors.optionsLocked, field: "allowOther" });
-  assert.equal(plan([a, b, c], two).ok, true, "rinominare e lasciare tutto si può");
-  // Le stesse regole per il modulo (le righe spente): sotto la soglia tutte, dalla soglia le scelte.
-  const view = { value: "" };
-  void view;
-  assert.deepEqual(choiceLocks(two, 5, options.map((o) => ({ value: o.id })), true), { typeLocked: true, locked: [a, b, c, CHOICE_OTHER] });
-  assert.deepEqual(choiceLocks(six, 5, options.map((o) => ({ value: o.id })), true), { typeLocked: true, locked: [a, b] });
-  assert.deepEqual(choiceLocks(counts(0, {}), 5, options.map((o) => ({ value: o.id })), true), { typeLocked: false, locked: [] });
+  assert.equal(plan([a, b], false, { type: "multi_choice", allowOther: false }).ok, true);
+  // Con una risposta inviata, qualunque sia: il tipo resta.
+  assert.deepEqual(plan([a, b, c], true, { type: "multi_choice" }), { ok: false, error: CH.errors.typeLocked, field: "answerType" });
+  // Nessuna opzione si toglie, nemmeno una mai scelta: prima, dalla soglia, si toglieva un'opzione mai scelta e il rifiuto
+  // diceva il nome di quella scelta; con le aree della domanda e i risultati diversi, il rifiuto rivelava una scelta che i
+  // risultati nascondono. Ora il rifiuto è lo stesso per ogni opzione.
+  for (const keep of [[a, b], [a, c], [b, c]]) assert.deepEqual(plan(keep, true), { ok: false, error: CH.errors.optionsLocked, field: "options" }, keep.join());
+  assert.deepEqual(plan([a], true, { add: [{ label: "Un CRM in cloud" }] }), { ok: false, error: CH.errors.optionsLocked, field: "options" }, "anche togliendone due e aggiungendone una");
+  assert.doesNotMatch(CH.errors.optionsLocked, /Foglio|Gestionale|Nessuno/);
+  // Nemmeno «Altro».
+  assert.deepEqual(plan([a, b, c], true, { allowOther: false }), { ok: false, error: CH.errors.otherLocked, field: "allowOther" });
+  // Rinominare e aggiungere si può sempre; anche accendere «Altro» su una domanda che non l'aveva.
+  const renamed = plan([a, b, c], true, { rename: { [a]: "Fogli di calcolo" }, add: [{ label: "Un CRM in cloud" }] });
+  assert.ok(renamed.ok);
+  assert.deepEqual(renamed.ok && renamed.options.map((o) => [o.id === a, o.label]), [[true, "Fogli di calcolo"], [false, "Gestionale"], [false, "Nessuno"], [false, "Un CRM in cloud"]]);
+  assert.equal(planChoice({ existing: { ...existing, allowOther: false }, input: { type: "single_choice", rows: rows([a, b, c]), allowOther: true, maxChoices: "" }, answered: true }).ok, true);
+  // Un'opzione svuotata: senza risposte «scrivila o toglila»; con risposte non si toglie, e non si dice di toglierla.
+  assert.deepEqual(plan([a, b, c], false, { rename: { [a]: "  " } }), { ok: false, error: CH.errors.empty, field: "options" });
+  assert.deepEqual(plan([a, b, c], true, { rename: { [a]: "  " } }), { ok: false, error: CH.errors.emptyKept, field: "options" });
+  assert.doesNotMatch(CH.errors.emptyKept, /toglila/);
+  // Il massimo, con risposte: si alza o si toglie, non scende; e non nasce dove non c'era (lascerebbe fuori scelte fatte).
+  const multi = { type: "multi_choice" as const, options: storedChoiceOptions(tools.options), allowOther: false };
+  const max = (from: number | undefined, to: string, answered = true) =>
+    planChoice({ existing: { ...multi, ...(from ? { maxChoices: from } : {}) }, input: { type: "multi_choice", rows: multi.options.map((o) => ({ id: o.id, label: o.label })), allowOther: false, maxChoices: to }, answered });
+  assert.equal((max(2, "3") as { maxChoices?: number }).maxChoices, 3, "alzare");
+  assert.equal(max(2, "").ok && !("maxChoices" in max(2, "")), true, "togliere");
+  assert.equal((max(2, "2") as { maxChoices?: number }).maxChoices, 2, "lasciare");
+  assert.deepEqual(max(2, "1"), { ok: false, error: CH.errors.maxLowered(2), field: "maxChoices" });
+  assert.deepEqual(max(undefined, "2"), { ok: false, error: CH.errors.maxAdded, field: "maxChoices" });
+  assert.equal((max(2, "1", false) as { maxChoices?: number }).maxChoices, 1, "senza risposte si abbassa");
+  // «Ci sono risposte»: una scelta qualunque in un questionario inviato, anche di un'opzione che non c'è più; mai un
+  // valore vuoto.
+  const sent = (value: unknown) => [{ answers: [answer(Qcrm, value as AiReadinessAnswer["value"])] }];
+  assert.equal(choiceAnswered(Qcrm.id, sent("optcrm000003")), true);
+  assert.equal(choiceAnswered(Qcrm.id, sent("opzione-tolta")), true);
+  assert.equal(choiceAnswered(Qtools.id, [{ answers: [answer(Qtools, ["opttool00001"])] }]), true);
+  assert.equal(choiceAnswered(Qcrm.id, sent(null)), false);
+  assert.equal(choiceAnswered(Qcrm.id, sent("")), false);
+  assert.equal(choiceAnswered(Qtools.id, [{ answers: [answer(Qtools, [])] }]), false);
+  assert.equal(choiceAnswered(Qcrm.id, []), false);
 });
 
 test("(RB-1) answers: only the question's options, at most N, «Altro» with its text; the draft keeps what is valid", () => {
@@ -262,10 +313,18 @@ test("(RB-2, P5) who sees a question limited to areas: those in one of its areas
   assert.ok(finance.sections.length === onlyLimited.sections.length - 1);
   assert.ok(filterTemplateForArea(onlyLimited, VENDITE, AREAS).questions.some((q) => q.id === Qcrm.id));
   assert.equal(filterTemplateForArea(template, FINANZA, { ...AREAS, enabled: false }), template, "spente: lo stesso questionario");
-  // Le aree dal modulo: solo dell'elenco, nel suo ordine; senza il campo restano quelle salvate.
+  // Le aree dal modulo: le salvate che il modulo rimanda, poi quelle dell'elenco nel suo ordine; senza il campo restano
+  // quelle salvate. Un id né salvato né dell'elenco non entra.
   assert.deepEqual(planQuestionAreas([VENDITE], [LOGISTICA, "inventata", VENDITE], AREAS), [VENDITE, LOGISTICA]);
   assert.deepEqual(planQuestionAreas([VENDITE, "area9999"], null, AREAS), [VENDITE, "area9999"]);
   assert.deepEqual(planQuestionAreas([VENDITE], [], AREAS), [], "nessuna spunta: tutti");
+  // Un'area eliminata dall'elenco resta, finché il modulo la rimanda (nascosta): correggere il testo non toglie il
+  // limite. [eliminata, Vendite] resta [eliminata, Vendite]; solo [eliminata] resta [eliminata], mai «tutti».
+  assert.deepEqual(planQuestionAreas(["area9999", VENDITE], ["area9999", VENDITE], AREAS), ["area9999", VENDITE]);
+  assert.deepEqual(planQuestionAreas(["area9999"], ["area9999"], AREAS), ["area9999"]);
+  assert.deepEqual(planQuestionAreas(["area9999", VENDITE], ["area9999", VENDITE, FINANZA], AREAS), ["area9999", VENDITE, FINANZA]);
+  assert.deepEqual(planQuestionAreas(["area9999", VENDITE], [], AREAS), [], "«Togli il limite»: il modulo non rimanda niente");
+  assert.deepEqual(planQuestionAreas([], ["area9999"], AREAS), [], "un id mai salvato e non dell'elenco non entra");
   assert.equal(sameAreaIds([VENDITE, FINANZA], [FINANZA, VENDITE]), true);
   assert.equal(sameAreaIds([VENDITE], undefined), false);
   assert.equal(questionAreasLabel([VENDITE, LOGISTICA], AREAS), "solo per Vendite, Logistica");
@@ -278,7 +337,7 @@ function people(spec: Array<[string | null, number, AiReadinessAnswer[]]>) {
   return spec.flatMap(([unit, n, answers]) => Array.from({ length: n }, () => ({ unit, answers })));
 }
 
-test("(P3, P4) counts per option with the percentage, only from the threshold; below, only how many answered; «Altro» only as a count", () => {
+test("(P3, P4) counts per option with the percentage, only from the threshold; below, not even how many answered; «Altro» only as a count", () => {
   const all = people([
     ["Vendite", 3, [answer(Qcrm, "optcrm000001"), answer(Qtools, ["opttool00001", "opttool00002"])]],
     ["vendite", 1, [answer(Qcrm, "optcrm000002"), answer(Qtools, ["opttool00001"])]],
@@ -300,14 +359,15 @@ test("(P3, P4) counts per option with the percentage, only from the threshold; b
   // Strumenti, per tutti: 7 persone che hanno scelto qualcosa (chi non ha scelto niente non conta); la somma passa 100.
   assert.deepEqual([second.answered, second.limited, second.other], [7, false, null]);
   assert.deepEqual(second.options?.map((o) => [o.count, o.percent]), [[4, 57], [5, 71], [1, 14]]);
-  // Sotto la soglia: solo quante persone, mai i conteggi.
+  // Sotto la soglia niente: né i conteggi né quante persone hanno risposto (prima si diceva quante: per una domanda
+  // limitata ad aree piccole diceva chi aveva partecipato).
   const few = choiceResults({ questions: template.questions, people: all.slice(0, 4), areas: AREAS, threshold: 5 })[0];
-  assert.deepEqual([few.answered, few.visible, few.options, few.other], [4, false, null, null]);
+  assert.deepEqual([few.answered, few.visible, few.options, few.other], [null, false, null, null]);
+  assert.ok(!JSON.stringify(few).includes("4"), JSON.stringify(few));
   // Aree spente: il limite non vale, contano tutti.
   assert.equal(choiceResults({ questions: template.questions, people: all, areas: { ...AREAS, enabled: false }, threshold: 5 })[0].answered, 7);
-  // Le risposte per le regole del modulo: in tutte le aree.
-  const counts = choiceAnswerCounts(Qcrm, all.map((p) => ({ answers: p.answers })));
-  assert.deepEqual([counts.total, counts.byOption.get("optcrm000001"), counts.other], [7, 3, 1]);
+  // «Ci sono risposte» per le regole del modulo: in tutte le aree, anche fuori da quelle della domanda.
+  assert.equal(choiceAnswered(Qcrm.id, all.filter((p) => p.unit === "Finanza")), true);
 });
 
 // ── P6: i conteggi di una domanda a scelta sono un gruppo del controllo unico ───────────────────────────────────────
@@ -359,13 +419,14 @@ test("(P6) switching the areas, and changing a question's areas, pass the same c
   // A parità vince l'area: il messaggio resta quello del punteggio.
   const tie = [...many("v", "Vendite", 6, [Qcrm.id])];
   assert.deepEqual(regroupingReveals({ people: tie, unitAfter: (p) => (p.id === "v0" ? "Finanza" : p.unit), before: AREAS, after: AREAS, threshold: 5, questions: { before: [crmScope], after: [crmScope] } }), { ok: false, people: 1 });
-  // I messaggi, con le parole dei conteggi.
-  assert.equal(AREA_ERRORS.revealsChange("options", 1, true, true), "Ora non si può: i conteggi di una domanda a scelta cambierebbero solo per questa persona e si capirebbe che cosa ha scelto. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
-  assert.ok(AREA_ERRORS.revealsChange("match", 3, true, true).startsWith("Ora non si può: i conteggi di una domanda a scelta cambierebbero solo per queste 3 persone e si capirebbe che cosa hanno scelto."));
-  assert.equal(CH.areas.reveals(2), "Ora non si può: i conteggi di questa domanda cambierebbero solo per 2 persone e si capirebbe che cosa hanno scelto. Le aree della domanda restano quelle di adesso.");
+  // (Privacy) I messaggi: lo stesso testo del punteggio di un'area, senza quante persone né quale gruppo (prima «i
+  // conteggi di una domanda a scelta … queste 3 persone»: diceva che la persona aveva risposto a quella domanda, e quante).
+  assert.equal(AREA_ERRORS.revealsChange("options"), "Ora non si può: si capirebbero le risposte di singole persone. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
+  assert.equal(AREA_ERRORS.revealsChange("question"), "Ora non si può: si capirebbero le risposte di singole persone. Le aree della domanda restano quelle di adesso.");
+  assert.ok(AREA_ERRORS.revealsChange("match").startsWith("Ora non si può: si capirebbero le risposte di singole persone."));
 });
 
-test("(P6) the «Cambia area» menu agrees with the one check, person by person and choice by choice, and says why", () => {
+test("(P6) the «Cambia area» menu agrees with the one check, person by person and choice by choice, with one reason", () => {
   const both: ChoiceScope = { id: Qcrm.id, areaIds: [VENDITE, FINANZA] };
   const questions = [both, openScope];
   // Vendite 4 e Finanza 2 hanno risposto alla domanda (6, la soglia è 5); Logistica `logistica` risposte; Ufficio da
@@ -389,20 +450,39 @@ test("(P6) the «Cambia area» menu agrees with the one check, person by person 
     }
   }
   // Nessuna area si vede: solo la domanda. Chi esce dalle sue aree (6 → 5) no; chi resta dentro sì.
-  const quiet = blockedMoves(group(4), AREAS, 5, questions);
-  assert.deepEqual(quiet.get("f0"), { choices: ["trasversale", "area:area0002"], why: "choice" }, "da Finanza: verso Vendite sì");
-  assert.deepEqual(quiet.get("u0"), { choices: ["area:area0000", "area:area0001"], why: "choice" }, "da «Da abbinare» dentro la domanda (6 → 7) no");
+  const quiet = blockedMoveChoices(group(4), AREAS, 5, questions);
+  assert.deepEqual(quiet.get("f0"), ["trasversale", "area:area0002"], "da Finanza: verso Vendite sì");
+  assert.deepEqual(quiet.get("u0"), ["area:area0000", "area:area0001"], "da «Da abbinare» dentro la domanda (6 → 7) no");
   assert.equal(quiet.has("l0"), false, "una domanda per tutti non cambia mai");
   assert.equal(quiet.has("q0"), false, "chi non ha risposto si sposta sempre");
-  // Logistica 6 si vede: chi esce da Logistica (6 → 5) per il punteggio; chi da Finanza va in Logistica per tutti e due.
-  const loud = blockedMoves(group(6), AREAS, 5, questions);
-  assert.equal(loud.get("l0")?.why, "score");
-  assert.deepEqual(loud.get("f0"), { choices: ["trasversale", "area:area0002"], why: "both" });
-  assert.equal(AREA_ERRORS.revealsChoice, "Ora non si può: i conteggi di una domanda a scelta cambierebbero solo per questa persona e si capirebbe che cosa ha scelto. Si può spostare chi non ha ancora risposto.");
-  // Senza domande, il menu di prima.
-  assert.deepEqual(blockedMoveChoices(group(6), AREAS, 5), new Map([...blockedMoves(group(6), AREAS, 5)].map(([id, b]) => [id, b.choices])));
-  // Le domande a scelta di una rilevazione, per il controllo: le aggiunte, mai le rimosse.
-  assert.deepEqual(choiceScopesOf({ removed: [Qtools.id], added: [crm, tools] }).map((s) => [s.id, s.areaIds]), [[Qcrm.id, [VENDITE]]]);
+  // Logistica 6 si vede: chi esce da Logistica (6 → 5), per il punteggio; chi da Finanza va in Logistica, per tutti e due.
+  const loud = blockedMoveChoices(group(6), AREAS, 5, questions);
+  assert.deepEqual(loud.get("l0"), ["trasversale", "area:area0000", "area:area0001"]);
+  assert.deepEqual(loud.get("f0"), ["trasversale", "area:area0002"]);
+  // (Privacy) Un motivo solo, lo stesso del punteggio di un'area: il menu non dice se la persona ha risposto a una domanda
+  // a scelta (prima tre motivi: «il punteggio», «i conteggi di una domanda a scelta», «tutti e due»).
+  assert.equal(AREA_ERRORS.reveals, "Ora non si può: si capirebbero le risposte di una persona. Si può spostare chi non ha ancora risposto.");
+  assert.equal("revealsChoice" in AREA_ERRORS || "revealsBoth" in AREA_ERRORS, false);
+  // Senza domande, il menu di prima: solo i punteggi delle aree.
+  assert.deepEqual(blockedMoveChoices(group(6), AREAS, 5).get("f0"), ["area:area0002"], "senza la domanda: solo Logistica, che si vede");
+  assert.deepEqual(blockedMoveChoices(group(6), AREAS, 5).get("l0"), ["trasversale", "area:area0000", "area:area0001"]);
+});
+
+test("(P6) the choice questions of the check are those the results count: never one outside the included pillars, with an empty label, or removed", () => {
+  // Le domande a scelta di una rilevazione, per il controllo: dal questionario di dopo le modifiche, come i risultati.
+  assert.deepEqual(choiceScopesOf(applyTemplateOverrides(AI_READINESS_SYSTEM_TEMPLATE, { removed: [Qtools.id], added: [crm, tools] })).map((s) => [s.id, s.areaIds]), [[Qcrm.id, [VENDITE]]], "mai le rimosse");
+  // Una sezione fuori dai pilastri inclusi, un testo vuoto: `applyTemplateOverrides` le salta, il controllo anche.
+  const base = AI_READINESS_SYSTEM_TEMPLATE;
+  const technology = filterTemplateDefinition(base, ["technology"]);
+  assert.ok(!technology.sections.some((section) => section.id === crm.sectionId), "la sezione di prova è fuori da «technology»");
+  const outside = applyTemplateOverrides(technology, { choices: [crm] });
+  assert.deepEqual(choiceScopesOf(outside), [], "fuori dai pilastri inclusi");
+  const blank = applyTemplateOverrides(base, { choices: [{ ...crm, label: "   " }, tools] });
+  assert.deepEqual(choiceScopesOf(blank).map((s) => s.id), [Qtools.id], "senza testo");
+  // Sempre le stesse domande che contano i risultati.
+  for (const definition of [outside, blank, template]) {
+    assert.deepEqual(choiceScopesOf(definition).map((s) => s.id), choiceResults({ questions: definition.questions, people: [], areas: AREAS, threshold: 5 }).map((r) => r.id));
+  }
 });
 
 // ── P7: Excel e PDF ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -431,7 +511,7 @@ function exportPayload(includeRaw: boolean, threshold = 5): AiReadinessExportPay
     },
     template,
     respondents,
-    responses: exportPeople.map((p, i) => ({ respondentId: `r${i}`, pseudonymousId: `p${i}`, answers: p.answers, derivedScores: {}, submittedAt: null })),
+    responses: exportPeople.map((p, i) => ({ respondentId: `r${i}`, pseudonymousId: `p${i}`, status: "submitted", answers: p.answers, derivedScores: {}, submittedAt: null })),
     useCases: [],
     includeRawResponses: includeRaw,
     generatedAt: new Date("2026-12-11T10:00:00.000Z"),
@@ -439,7 +519,7 @@ function exportPayload(includeRaw: boolean, threshold = 5): AiReadinessExportPay
   };
 }
 
-test("(P7) Excel: «Domande a scelta» with question, option, count and %; below the threshold one row; «Altro» texts only in the single answers sheet", () => {
+test("(P7) Excel: «Domande a scelta» with question, option, count and %; below the threshold one row without counts; «Altro» texts only in the single answers sheet", () => {
   const book = XLSX.read(buildAiReadinessExcelBuffer(exportPayload(false)), { type: "buffer" });
   assert.ok(book.SheetNames.includes("Domande a scelta"));
   const rows = XLSX.utils.sheet_to_json(book.Sheets["Domande a scelta"], { header: 1 }) as unknown[][];
@@ -458,12 +538,25 @@ test("(P7) Excel: «Domande a scelta» with question, option, count and %; below
   const raw = XLSX.read(buildAiReadinessExcelBuffer(exportPayload(true)), { type: "buffer" });
   const answers = (XLSX.utils.sheet_to_json(raw.Sheets["Risposte singole"]) as Array<Record<string, unknown>>).map((row) => row.Risposta);
   assert.ok(answers.includes("Altro: Uno strumento segreto") && answers.includes("Foglio di calcolo") && answers.includes("Traduttore"), JSON.stringify(answers));
-  // Sotto la soglia: una riga, senza conteggi.
+  // Sotto la soglia: una riga, senza conteggi e (privacy) senza quante risposte (prima la colonna diceva 5).
   const below = XLSX.read(buildAiReadinessExcelBuffer(exportPayload(false, 6)), { type: "buffer" });
-  assert.deepEqual((XLSX.utils.sheet_to_json(below.Sheets["Domande a scelta"], { header: 1 }) as unknown[][]).slice(1), [
-    [Qcrm.label, "Vendite", 5, "sotto soglia: servono 6 risposte", "", ""],
-    [Qtools.label, "", 5, "sotto soglia: servono 6 risposte", "", ""],
+  assert.deepEqual((XLSX.utils.sheet_to_json(below.Sheets["Domande a scelta"], { header: 1, defval: "" }) as unknown[][]).slice(1), [
+    [Qcrm.label, "Vendite", "", "sotto soglia: servono 6 risposte", "", ""],
+    [Qtools.label, "", "", "sotto soglia: servono 6 risposte", "", ""],
   ]);
+  // Soglia 1 e nessuna risposta: al singolare.
+  assert.equal(READINESS_TEXT.results.choiceBelow(1), "sotto soglia: serve 1 risposta");
+});
+
+test("(privacy) «Risposte singole»: only submitted questionnaires, never a draft", () => {
+  const payload = exportPayload(true);
+  const draft = { respondentId: "r9", pseudonymousId: "p9", status: "draft", answers: [answer(Qcrm, CHOICE_OTHER, "Una bozza mai inviata")], derivedScores: null, submittedAt: null };
+  const erased = { respondentId: "r8", pseudonymousId: "p8", status: "privacy_deleted", answers: [answer(Qcrm, "optcrm000002")], derivedScores: null, submittedAt: null };
+  const book = XLSX.read(buildAiReadinessExcelBuffer({ ...payload, responses: [...payload.responses, draft, erased] }), { type: "buffer" });
+  const rows = XLSX.utils.sheet_to_json(book.Sheets["Risposte singole"]) as Array<Record<string, unknown>>;
+  assert.ok(!JSON.stringify(rows).includes("Una bozza mai inviata"), "la bozza non c'è");
+  assert.ok(!rows.some((row) => row.Persona === "p9" || row.Persona === "p8"));
+  assert.equal(new Set(rows.map((row) => row.Persona)).size, exportPeople.length, "chi ha inviato, tutti");
 });
 
 /** Le righe scritte nel PDF, in ordine, da tutte le pagine. */
@@ -483,7 +576,10 @@ test("(P7) PDF: the choice lines with the same threshold, never an «Altro» tex
     "- Altro: 1 (20 %)",
   ]);
   assert.ok(!lines.join(" ").includes("segreto"));
-  assert.ok(pdfLines(buildAiReadinessPdfBuffer(exportPayload(true, 6))).includes(`${Qcrm.label} (solo per Vendite): dati insufficienti (5/6)`));
+  // Sotto la soglia (privacy): nemmeno quante risposte, solo la soglia (prima «dati insufficienti (5/6)»).
+  const below = pdfLines(buildAiReadinessPdfBuffer(exportPayload(true, 6)));
+  assert.ok(below.includes(`${Qcrm.label} (solo per Vendite): sotto soglia (servono 6 risposte)`), below.join("\n"));
+  assert.ok(!below.some((line) => line.includes("5/6") || line.startsWith(`${Qcrm.label} (solo per Vendite): 5`)));
   // Venti domande con quattro opzioni: più di 52 righe, più pagine, nessuna riga persa.
   const twenty = Array.from({ length: 20 }, (_, i) => ({ ...exportPayload(true).dashboard.choices![0], id: `custom-q${i}`, label: `Domanda ${i + 1}` }));
   const long = buildAiReadinessPdfBuffer({ ...exportPayload(true), dashboard: { ...exportPayload(true).dashboard, choices: twenty } });

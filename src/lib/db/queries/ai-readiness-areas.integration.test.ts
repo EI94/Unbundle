@@ -377,7 +377,8 @@ test("(owner's rule: block when it reveals) «Cambia area» after the answer, an
   assert.deepEqual(await move(F[0], "Acquisti"), { ok: true });
   // Prima della risposta: sempre.
   assert.deepEqual(await move(Q, "Grande"), { ok: true });
-  assert.equal(rules.AREA_ERRORS.reveals, "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Si può spostare chi non ha ancora risposto.");
+  // (Privacy) Un testo solo, qualunque sia il gruppo che rivelerebbe.
+  assert.equal(rules.AREA_ERRORS.reveals, "Ora non si può: si capirebbero le risposte di una persona. Si può spostare chi non ha ancora risposto.");
 
   // Una risposta che arriva mentre si decide non passa: Acquisti ha 4 risposte e una bozza.
   const state = (await db.readMoveState(D))!;
@@ -405,7 +406,8 @@ test("(owner's rule: block when it reveals) «Cambia area» after the answer, an
   assert.deepEqual(await applyD((c, s) => rules.planResolve(c, s, "piccolo", rules.areaChoice(vendite.id))), { ok: false, reason: "reveals", people: 2 }, "abbinare 2 persone a Vendite (6): no");
   assert.equal(JSON.stringify((await db.readAreas(D))!.raw), stored, "l'elenco non cambia");
   assert.equal(await allUnits(), units, "le persone non cambiano");
-  assert.equal(rules.AREA_ERRORS.revealsChange("match", 2), "Ora non si può: il punteggio di un'area cambierebbe solo per queste 2 persone e si capirebbe il loro. Si può farne una nuova area o segnarla «Trasversale».");
+  // (Privacy) Il rifiuto non dice quante persone (prima «queste 2 persone»).
+  assert.equal(rules.AREA_ERRORS.revealsChange("match"), "Ora non si può: si capirebbero le risposte di singole persone. Si può farne una nuova area o segnarla «Trasversale».");
   const crowd = await applyD((c, s) => rules.planResolve(c, s, "folla", rules.areaChoice(vendite.id)));
   assert.ok(crowd.ok && crowd.moved === 5, "5 persone insieme: almeno la soglia, va");
   const mini = await area("Mini");
@@ -470,6 +472,6 @@ test("(owner's rule) one check in the one write: the switch, renames with the ar
   const live = await make(false, [["Sales", 3], ["SALES", 1], ["Referenti interni", 1]]);
   made.push(live);
   assert.ok((await write(live, (cfg) => rules.planOptions(cfg, { enabled: true, allowOther: false }))).ok);
-  assert.equal(rules.AREA_ERRORS.revealsChange("options", 1), "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
+  assert.equal(rules.AREA_ERRORS.revealsChange("options"), "Ora non si può: si capirebbero le risposte di singole persone. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
   await q(`DELETE FROM ai_readiness_assessments WHERE id = ANY($1::uuid[])`, [made]);
 });

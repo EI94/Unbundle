@@ -106,13 +106,17 @@ export async function GET(
       name: respondent.name,
       surname: respondent.surname,
     })),
-    responses: responses.map((response) => ({
-      respondentId: response.respondentId,
-      pseudonymousId: response.pseudonymousId,
-      answers: response.answers,
-      derivedScores: response.derivedScores,
-      submittedAt: response.submittedAt,
-    })),
+    // Solo i questionari inviati: le bozze non sono risposte (l'informativa si accetta all'invio).
+    responses: responses
+      .filter((response) => response.status === "submitted")
+      .map((response) => ({
+        respondentId: response.respondentId,
+        pseudonymousId: response.pseudonymousId,
+        status: response.status,
+        answers: response.answers,
+        derivedScores: response.derivedScores,
+        submittedAt: response.submittedAt,
+      })),
     useCases: useCases.map((useCase) => ({
       title: useCase.title,
       currentProcess: useCase.currentProcess,

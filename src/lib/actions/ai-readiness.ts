@@ -32,7 +32,6 @@ import {
   addAssessmentOpenLinkTokenHash,
   touchAssessmentOpenLinkCopy,
   mergeAssessmentScoringConfig,
-  setAssessmentTemplateOverrides,
   deleteAiReadinessAssessment,
   listResponsesByAssessment,
   updateAiReadinessRespondentIdentity,
@@ -50,6 +49,7 @@ import { expectedRespondentsOf, trackLabel } from "@/lib/ai-readiness/dashboard-
 import { READINESS_TEXT } from "@/lib/ai-readiness/dashboard-text";
 import {
   AREAS_CONFIG_KEY,
+  AREA_ERRORS,
   areasActive,
   areasConfigOf,
   areasConfigValue,
@@ -59,9 +59,13 @@ import {
   parseAreaLines,
 } from "@/lib/ai-readiness/areas";
 import {
+  ADDED_QUESTIONS_MAX,
   CHOICE_OTHER_SUFFIX,
+  QUESTION_HELP_MAX,
+  QUESTION_LABEL_MAX,
   addedChoiceQuestion,
-  choiceAnswerCounts,
+  choiceAnswered,
+  cleanQuestionText,
   currentAreaId,
   isAddedChoice,
   isChoiceType,
@@ -77,7 +81,7 @@ import {
 } from "@/lib/ai-readiness/choice";
 import { choiceAnswerMessage } from "@/lib/ai-readiness/form-validation";
 import { SURVEY_TEXT, type OpenStartMenu } from "@/lib/public/survey";
-import { resolveOpenStartArea, writeQuestionOverrides } from "@/lib/db/queries/ai-readiness-areas";
+import { resolveOpenStartArea, saveQuestionOverrides, writeQuestionOverrides } from "@/lib/db/queries/ai-readiness-areas";
 import { logSafeError } from "@/lib/log/safe-error";
 import { createUseCase } from "@/lib/db/queries/use-cases";
 import { generateAiReadinessIntelligence } from "@/lib/ai-readiness/intelligence";
@@ -596,8 +600,11 @@ export async function customizeAssessmentQuestionAction(
   }
 
   const op = formString(formData, "op");
-  // (P6) Le domande come sono salvate adesso, copiate prima di ogni modifica: la scrittura che passa dal controllo unico
-  // scrive solo se sono ancora queste.
+  const Q = READINESS_TEXT.questions;
+  const CH = Q.choices;
+  // Le domande come sono salvate adesso, copiate prima di ogni modifica: ogni salvataggio scrive solo se sono ancora
+  // queste (due salvataggi insieme: il secondo riprova, mai una modifica persa); quello che passa dal controllo unico,
+  // con lo stesso confronto.
   const stored = (bundle.assessment.scoringConfig ?? {}) as Record<string, unknown>;
   const savedOverrides = JSON.parse(JSON.stringify({ templateOverrides: stored.templateOverrides ?? null, choiceQuestions: stored[CHOICE_QUESTIONS_KEY] ?? null })) as {
     templateOverrides: unknown;
@@ -614,15 +621,27 @@ export async function customizeAssessmentQuestionAction(
   const areas = areasConfigOf(bundle.assessment.scoringConfig);
   const areaIdsInput = formData.has("areasShown") ? selectedStrings(formData, "areaIds") : null;
   let limitsChanged = false;
-  // (RB-1, P1) Le risposte inviate: con risposte il tipo resta, e un'opzione scelta non si toglie.
+  // (RB-1) Le risposte inviate: con una risposta a una domanda a scelta, quello che resta fermo (`planChoice`).
   const submittedResponses = (await listResponsesByAssessment(assessmentId)).filter((r) => r.status === "submitted");
-  const threshold = bundle.assessment.aggregationThreshold;
   const choiceInput = (type: ChoiceType) => ({
     type,
     rows: optionRowsFrom(formData.getAll("optionId"), formData.getAll("optionLabel")),
     allowOther: formData.get("allowOther") === "on",
     maxChoices: formString(formData, "maxChoices"),
   });
+  // (Igiene dei dati) Il testo e l'aiuto di una domanda: senza caratteri che non si vedono, entro le loro misure.
+  const textOf = (name: "label" | "description") => {
+    const value = formData.get(name);
+    return typeof value === "string" ? cleanQuestionText(value) : "";
+  };
+  const tooLong = (label: string, description: string) =>
+    label.length > QUESTION_LABEL_MAX
+      ? errorState(Q.labelTooLong(QUESTION_LABEL_MAX), { label: Q.labelTooLong(QUESTION_LABEL_MAX) })
+      : description.length > QUESTION_HELP_MAX
+        ? errorState(Q.helpTooLong(QUESTION_HELP_MAX), { description: Q.helpTooLong(QUESTION_HELP_MAX) })
+        : null;
+  // (Privacy) Le aree valgono solo per le domande aggiunte a scelta o a risposta libera: una scala entra nel punteggio.
+  const areasRefused = errorState(CH.areas.notHere, { areaIds: CH.areas.notHere });
 
   if (op === "remove") {
     const questionId = formString(formData, "questionId");
@@ -639,13 +658,15 @@ export async function customizeAssessmentQuestionAction(
     delete edited[questionId];
   } else if (op === "edit") {
     const questionId = formString(formData, "questionId");
-    const label = formString(formData, "label");
+    const label = textOf("label");
     if (!questionId || label.length < 5) {
       return errorState("La domanda è troppo corta: almeno 5 caratteri.", {
         label: "Almeno 5 caratteri.",
       });
     }
-    const description = formString(formData, "description");
+    const description = textOf("description");
+    const lengthError = tooLong(label, description);
+    if (lengthError) return lengthError;
     const required = formData.get("required") === "on";
     const levels = parseLevels(formData);
     if (levels === null) {
@@ -656,40 +677,50 @@ export async function customizeAssessmentQuestionAction(
     }
     const custom = added.find((q) => q.id === questionId);
     if (custom) {
+      const savedAreas = storedAreaIds(custom.areaIds);
+      // (RB-2) Le aree della domanda: le salvate che il modulo rimanda (anche quelle tolte dall'elenco) e le spuntate.
+      let nextAreas = planQuestionAreas(savedAreas, areaIdsInput, areas);
       // (RB-1, P1) Una domanda a scelta: le opzioni (con il loro id: rinominare tiene le risposte), il tipo, «Altro» e il
-      // massimo; con risposte il tipo resta e un'opzione scelta non si toglie.
+      // massimo. (Privacy) Con una risposta inviata il tipo, ogni opzione, «Altro» e le aree restano, e il massimo non
+      // scende: lo stesso rifiuto qualunque sia la risposta.
       if (isChoiceType(custom.answerType)) {
         const asked = formString(formData, "answerType");
         const view = addedChoiceQuestion(custom);
+        const answered = choiceAnswered(custom.id, submittedResponses);
         const plan = planChoice({
-          existing: { type: custom.answerType, options: storedChoiceOptions(custom.options), allowOther: custom.allowOther === true },
+          existing: { type: custom.answerType, options: storedChoiceOptions(custom.options), allowOther: custom.allowOther === true, ...(view?.maxChoices ? { maxChoices: view.maxChoices } : {}) },
           input: choiceInput(isChoiceType(asked) ? asked : custom.answerType),
-          answers: view ? choiceAnswerCounts({ id: custom.id, ...view }, submittedResponses) : { total: 0, byOption: new Map(), other: 0 },
-          threshold,
+          answered,
         });
         if (!plan.ok) return errorState(plan.error, { [plan.field]: plan.error });
+        if (answered && !sameAreaIds(savedAreas, nextAreas)) return errorState(CH.areas.locked, { areaIds: CH.areas.locked });
         custom.answerType = plan.type;
         custom.options = plan.options;
         if (plan.allowOther) custom.allowOther = true;
         else delete custom.allowOther;
         if (plan.maxChoices) custom.maxChoices = plan.maxChoices;
         else delete custom.maxChoices;
+      } else if (custom.answerType !== "text") {
+        // (Privacy) Una scala vale per tutti: un limite chiesto si rifiuta, uno salvato prima si toglie.
+        if (areaIdsInput?.length) return areasRefused;
+        nextAreas = [];
       }
       custom.label = label;
       custom.description = description || undefined;
       custom.required = required;
       if (!isChoiceType(custom.answerType)) custom.levels = levels;
-      // (RB-2) Le aree della domanda, dall'elenco; spente, restano quelle salvate.
-      const nextAreas = planQuestionAreas(storedAreaIds(custom.areaIds), areaIdsInput, areas);
-      limitsChanged = !sameAreaIds(storedAreaIds(custom.areaIds), nextAreas);
+      limitsChanged = !sameAreaIds(savedAreas, nextAreas);
       if (nextAreas.length) custom.areaIds = nextAreas;
       else delete custom.areaIds;
     } else {
+      // Una domanda del modello: le aree non valgono per lei.
+      if (areaIdsInput?.length) return areasRefused;
       edited[questionId] = { label, description, required, levels };
     }
   } else if (op === "add") {
     const sectionId = formString(formData, "sectionId");
-    const label = formString(formData, "label");
+    const label = textOf("label");
+    const description = textOf("description");
     const asked = formString(formData, "answerType");
     const answerType = asked === "text" ? "text" : "scale";
     if (!sectionId || label.length < 5) {
@@ -697,21 +728,26 @@ export async function customizeAssessmentQuestionAction(
         label: "Almeno 5 caratteri.",
       });
     }
+    const lengthError = tooLong(label, description);
+    if (lengthError) return lengthError;
     if (!bundle.templateDefinition.sections.some((s) => s.id === sectionId)) {
       return errorState("Sezione non valida.");
     }
-    // (RB-2) Le aree a cui vale, per ogni tipo.
+    // (Igiene dei dati) Un numero massimo di domande aggiunte, per tipo e per rilevazione insieme.
+    if (added.length >= ADDED_QUESTIONS_MAX) return errorState(Q.tooManyAdded(ADDED_QUESTIONS_MAX));
+    // (RB-2) Le aree a cui vale: solo per le domande a scelta e le risposte libere (privacy: una scala vale per tutti).
+    if (areaIdsInput?.length && !isChoiceType(asked) && answerType !== "text") return areasRefused;
     const areaIds = planQuestionAreas([], areaIdsInput, areas);
     const limited = areaIds.length ? { areaIds } : {};
     if (isChoiceType(asked)) {
       // (RB-1) Scelta singola o multipla: fuori dal punteggio; «obbligatoria» come la segna chi gestisce (P2).
-      const plan = planChoice({ existing: null, input: choiceInput(asked), answers: { total: 0, byOption: new Map(), other: 0 }, threshold });
+      const plan = planChoice({ existing: null, input: choiceInput(asked), answered: false });
       if (!plan.ok) return errorState(plan.error, { [plan.field]: plan.error });
       added.push({
         id: `custom-${randomUUID().slice(0, 8)}`,
         sectionId,
         label,
-        description: formString(formData, "description") || undefined,
+        description: description || undefined,
         answerType: plan.type,
         required: formData.get("required") === "on",
         options: plan.options,
@@ -731,11 +767,12 @@ export async function customizeAssessmentQuestionAction(
         id: `custom-${randomUUID().slice(0, 8)}`,
         sectionId,
         label,
-        description: formString(formData, "description") || undefined,
+        description: description || undefined,
         answerType,
         required: answerType === "scale",
         ...(addLevels ? { levels: addLevels } : {}),
-        ...limited,
+        // (Privacy) Una scala non ha aree: qui arriva solo una risposta libera con le sue.
+        ...(answerType === "text" ? limited : {}),
       });
     }
   } else {
@@ -751,14 +788,17 @@ export async function customizeAssessmentQuestionAction(
   };
   if (limitsChanged) {
     // (RB-2, P6) Cambiare le aree di una domanda cambia chi entra nei conteggi delle domande a scelta: passa dal controllo
-    // unico dei raggruppamenti e dalla sua scrittura, con le domande ancora come sono state lette.
+    // unico dei raggruppamenti e dalla sua scrittura, con le domande ancora come sono state lette. (Privacy) Il rifiuto
+    // non dice né quante persone né quale gruppo.
     const written = await writeQuestionOverrides({ assessmentId, before: savedOverrides, after: nextOverrides });
     if (!written.ok) {
-      const message = written.reason === "reveals" ? READINESS_TEXT.questions.choices.areas.reveals(written.people) : READINESS_TEXT.questions.choices.areas.changed;
+      const message = written.reason === "reveals" ? AREA_ERRORS.revealsChange("question") : CH.areas.changed;
       return errorState(message, { areaIds: message });
     }
   } else {
-    await setAssessmentTemplateOverrides(assessmentId, nextOverrides);
+    // Ogni altro salvataggio: solo se le domande sono ancora quelle lette all'inizio (lo stesso confronto).
+    const saved = await saveQuestionOverrides({ assessmentId, before: savedOverrides, after: nextOverrides });
+    if (!saved.ok) return errorState(Q.changed);
   }
 
   const submitted = submittedResponses.length;

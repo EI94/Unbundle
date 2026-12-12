@@ -15,7 +15,7 @@ import {
 } from "@/lib/ai-readiness/template-scope";
 import { READINESS_TEXT } from "@/lib/ai-readiness/dashboard-text";
 import { areasActive, areasConfigOf } from "@/lib/ai-readiness/areas";
-import { choiceAnswerCounts, choiceLocks, isAddedChoice } from "@/lib/ai-readiness/choice";
+import { choiceAnswered, isAddedChoice } from "@/lib/ai-readiness/choice";
 import { questionAudienceOf, questionsHref, readinessHref } from "@/lib/ai-readiness/dashboard-view";
 import { readinessPillarText } from "@/lib/programma/text";
 import { QuestionDownloads, QuestionEditor } from "@/components/ai-readiness/question-editor";
@@ -48,16 +48,9 @@ export default async function AiReadinessQuestionsPage({
   const responses = await listResponsesByAssessment(assessmentId);
   const submitted = responses.filter((r) => r.status === "submitted");
   const hasResponses = submitted.length > 0;
-  // (RB-1, P1) Le domande a scelta aggiunte con risposte: il tipo resta e le scelte già fatte restano; sotto la soglia
-  // tutte, perché un rifiuto solo per alcune direbbe quali sono state scelte. Solo questo, mai i conteggi.
-  const threshold = bundle.assessment.aggregationThreshold;
-  const locks = Object.fromEntries(
-    bundle.templateDefinition.questions.filter(isAddedChoice).flatMap((question) => {
-      const counts = choiceAnswerCounts(question, submitted);
-      if (!counts.total) return [];
-      return [[question.id, { ...choiceLocks(counts, threshold, question.options ?? [], question.allowOther === true), below: counts.total < Math.max(1, threshold) }]];
-    }),
-  );
+  // (RB-1, privacy) Le domande a scelta aggiunte con almeno una risposta inviata: il tipo, ogni opzione, «Altro» e le aree
+  // restano. Al modulo arriva solo questo, «ci sono risposte»: mai quali opzioni sono state scelte, mai i conteggi.
+  const answeredChoices = bundle.templateDefinition.questions.filter((question) => isAddedChoice(question) && choiceAnswered(question.id, submitted)).map((question) => question.id);
   // (RB-2) Le aree della rilevazione, per «Solo per alcune aree»: accese si scelgono, spente il limite resta e lo si dice.
   const areasConfig = areasConfigOf(bundle.assessment.scoringConfig);
   const areas = areasConfig.list.length ? { active: areasActive(areasConfig), list: areasConfig.list } : null;
@@ -123,7 +116,7 @@ export default async function AiReadinessQuestionsPage({
         editedIds={Object.keys(overrides.edited ?? {})}
         hasResponses={hasResponses}
         areas={areas}
-        locks={locks}
+        answeredChoices={answeredChoices}
       />
     </PageContainer>
   );

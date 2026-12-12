@@ -109,7 +109,7 @@ const full: AiReadinessExportPayload = {
     ],
   },
   respondents: [{ id: "r1", pseudonymousId: "p-1", organizationUnit: "Vendite", role: "Analista", inviteStatus: "completed", completedAt: null, email: "persona@example.test", name: null, surname: null }],
-  responses: [{ respondentId: "r1", pseudonymousId: "p-1", answers: [{ questionId: question.id, value: 4, answerType: "scale", sectionId: question.sectionId, pillarId: question.pillarId, answeredAt: "2026-07-01T09:00:00.000Z" }], derivedScores: {}, submittedAt: new Date("2026-07-01T09:30:00.000Z") }],
+  responses: [{ respondentId: "r1", pseudonymousId: "p-1", status: "submitted", answers: [{ questionId: question.id, value: 4, answerType: "scale", sectionId: question.sectionId, pillarId: question.pillarId, answeredAt: "2026-07-01T09:00:00.000Z" }], derivedScores: {}, submittedAt: new Date("2026-07-01T09:30:00.000Z") }],
   useCases: [{ title: "Fatture più veloci", currentProcess: "A mano", painPoint: "Lento", desiredOutcome: "In un'ora", frequency: "Ogni giorno", estimatedBeneficiaries: 12, dataNeeded: "Le fatture", humanInLoop: "Sempre", riskLevel: "Alta", impactEstimate: "Ore risparmiate", createdAt: new Date("2026-07-02T09:00:00.000Z") }],
   insights: [{ insightType: "roadmap", title: "Le tappe", body: "Prima i dati.", validationStatus: "draft", humanValidated: false, evidence: { waves: [{ title: "Dati in ordine", horizon: "0-3 mesi", focus: "Le fonti", successMetric: "Un archivio solo" }] }, generatedAt: new Date("2026-07-03T09:00:00.000Z") }],
   includeRawResponses: true,

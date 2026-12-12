@@ -181,22 +181,19 @@ export const AREA_ERRORS = Object.freeze({
   freeText: "Scrivi l'area o il team.",
   assessment: "Rilevazione non trovata.",
   person: "Persona non trovata.",
-  /** (Decisione del titolare: si blocca quando rivela) «Cambia area» per chi ha già risposto. */
-  reveals: "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Si può spostare chi non ha ancora risposto.",
-  /** (RB-2, P6) Lo stesso quando a cambiare sarebbero i conteggi di una domanda a scelta limitata ad alcune aree. */
-  revealsChoice: "Ora non si può: i conteggi di una domanda a scelta cambierebbero solo per questa persona e si capirebbe che cosa ha scelto. Si può spostare chi non ha ancora risposto.",
-  /** (P6) Il motivo nel menu di «Cambia area», quando alcune scelte sono spente per un'area e altre per una domanda. */
-  revealsBoth: "Ora non si può: il punteggio di un'area o i conteggi di una domanda a scelta cambierebbero solo per questa persona, e si capirebbe la sua risposta. Si può spostare chi non ha ancora risposto.",
   /**
-   * Lo stesso per i cambi dell'elenco (accendere o spegnere, rinominare, abbinare, eliminare verso un'altra area): quante
-   * persone, e che cosa si può fare invece. (P6) `choice`: a cambiare sarebbero i conteggi di una domanda a scelta.
+   * (Decisione del titolare: si blocca quando rivela) «Cambia area» per chi ha già risposto, e il motivo sotto il menu.
+   * (Privacy) Un testo solo, qualunque sia il gruppo che lo farebbe capire (il punteggio di un'area, i conteggi di una
+   * domanda a scelta o tutti e due): il motivo non dice a che cosa la persona ha risposto.
    */
-  revealsChange: (op: string, people: number, enabled = true, choice = false) =>
-    `Ora non si può: ${
-      choice
-        ? `i conteggi di una domanda a scelta cambierebbero solo per ${people === 1 ? "questa persona" : `queste ${people.toLocaleString("it-IT")} persone`} e si capirebbe che cosa ${people === 1 ? "ha" : "hanno"} scelto`
-        : `il punteggio di un'area cambierebbe solo per ${people === 1 ? "questa persona" : `queste ${people.toLocaleString("it-IT")} persone`} e si capirebbe ${people === 1 ? "il suo" : "il loro"}`
-    }. ${
+  reveals: "Ora non si può: si capirebbero le risposte di una persona. Si può spostare chi non ha ancora risposto.",
+  /**
+   * Lo stesso per i cambi che spostano più persone insieme (accendere o spegnere, rinominare, abbinare, eliminare verso
+   * un'altra area) e per le aree di una domanda (`question`), con che cosa si può fare invece. (Privacy) Senza dire quante
+   * persone né quale gruppo: un numero direbbe quante risposte ci sono in un gruppo che non si vede.
+   */
+  revealsChange: (op: string, enabled = true) =>
+    `Ora non si può: si capirebbero le risposte di singole persone. ${
       op === "match" || op === "new_from_unmatched"
         ? "Si può farne una nuova area o segnarla «Trasversale»."
         : op === "delete_move"
@@ -207,7 +204,9 @@ export const AREA_ERRORS = Object.freeze({
               : "L'area tiene il nome di adesso; quello nuovo si può usare dalla prossima rilevazione."
             : op === "options" && !enabled
               ? "Le aree predefinite restano accese per questa rilevazione."
-              : "Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione»."
+              : op === "question"
+                ? "Le aree della domanda restano quelle di adesso."
+                : "Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione»."
     }`,
   retry: "Le risposte sono cambiate nel frattempo: riprova.",
 });
@@ -645,23 +644,14 @@ export function regroupingReveals(i: {
 
 /**
  * Per il menu di «Cambia area» (aree accese): le scelte in cui ogni persona che ha risposto non si può spostare ora,
- * «Trasversale (nessuna area)» compresa, come valori del menu. Le cifre si contano una volta per tutta la pagina.
+ * «Trasversale (nessuna area)» compresa, come valori del menu. Le cifre si contano una volta per tutta la pagina. (P6)
+ * Anche i conteggi delle domande a scelta aggiunte (`questions`), con la forma corta di `moveRevealsScore`: chi esce dai
+ * conteggi di una domanda che ha n risposte nelle sue aree rivela se n − 1 ≥ k; chi entra, se n ≥ k (i test la
+ * confrontano con il controllo unico, persona per persona e scelta per scelta). (Privacy) Solo le scelte spente, mai il
+ * perché: il motivo è uno solo (`AREA_ERRORS.reveals`), e non dice se la persona ha risposto a una domanda a scelta.
  */
 export function blockedMoveChoices(people: readonly MovePerson[], config: ReadinessAreasConfig, threshold: number, questions: readonly ChoiceScope[] = []): Map<string, string[]> {
-  return new Map([...blockedMoves(people, config, threshold, questions)].map(([id, b]) => [id, b.choices]));
-}
-
-/** Perché una scelta di «Cambia area» è spenta: il punteggio di un'area, i conteggi di una domanda a scelta, o tutti e due. */
-export type BlockedWhy = "score" | "choice" | "both";
-
-/**
- * (P6) `blockedMoveChoices` con il perché, per il motivo sotto il menu (`AREA_ERRORS.reveals`, `revealsChoice`,
- * `revealsBoth`). Per le domande a scelta la forma corta è la stessa di `moveRevealsScore`: chi esce dai conteggi di una
- * domanda che ha n risposte nelle sue aree rivela se n − 1 ≥ k; chi entra, se n ≥ k (i test la confrontano con il
- * controllo unico, persona per persona e scelta per scelta).
- */
-export function blockedMoves(people: readonly MovePerson[], config: ReadinessAreasConfig, threshold: number, questions: readonly ChoiceScope[] = []): Map<string, { choices: string[]; why: BlockedWhy }> {
-  const blocked = new Map<string, { choices: string[]; why: BlockedWhy }>();
+  const blocked = new Map<string, string[]>();
   if (!areasActive(config)) return blocked;
   const counts = answeredByGroup(people, config);
   const targets: Array<{ value: string; group: string | null; unit: string | null }> = [
@@ -682,18 +672,12 @@ export function blockedMoves(people: readonly MovePerson[], config: ReadinessAre
   for (const person of people) {
     if (!person.answered) continue;
     const from = readingGroup(person.unit, config);
-    let score = false;
-    let choice = false;
     const choices: string[] = [];
     for (const t of targets) {
-      const s = moveRevealsScore({ moved: 1, from, to: t.group, counts, threshold });
       // La stessa area: niente cambia, nemmeno per le domande.
-      const c = !s && readingGroup(t.unit, config) !== from && choiceReveals(person, t.unit);
-      if (s || c) choices.push(t.value);
-      score ||= s;
-      choice ||= c;
+      if (moveRevealsScore({ moved: 1, from, to: t.group, counts, threshold }) || (readingGroup(t.unit, config) !== from && choiceReveals(person, t.unit))) choices.push(t.value);
     }
-    if (choices.length) blocked.set(person.id, { choices, why: score && choice ? "both" : choice ? "choice" : "score" });
+    if (choices.length) blocked.set(person.id, choices);
   }
   return blocked;
 }

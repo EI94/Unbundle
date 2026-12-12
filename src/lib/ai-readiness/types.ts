@@ -147,8 +147,11 @@ export type AiReadinessChoiceResult = {
   limited: boolean;
   /** (RB-2) I nomi delle aree dell'elenco che la vedono; vuoto e non limitata: tutti. */
   areas: string[];
-  /** Le persone che hanno risposto alla domanda (questionari inviati, nelle sue aree). */
-  answered: number;
+  /**
+   * Le persone che hanno risposto alla domanda (questionari inviati, nelle sue aree). (Privacy) null sotto la soglia:
+   * nemmeno quante.
+   */
+  answered: number | null;
   /** La soglia raggiunta: i conteggi si vedono. */
   visible: boolean;
   options: Array<{ id: string; label: string; count: number; percent: number }> | null;

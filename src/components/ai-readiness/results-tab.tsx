@@ -36,9 +36,10 @@ export interface ResultsTabProps {
 }
 
 /**
- * (RB-1, P3, P4) Una domanda a scelta: il testo, il tipo, le aree (RB-2) e quante persone hanno risposto; dalla soglia ogni
- * opzione con il conteggio e la percentuale sulle persone (nella multipla la somma può passare 100), sotto la soglia
- * «sotto soglia: servono N risposte». Nessuna lettura per area. «Altro» solo come conteggio.
+ * (RB-1, P3, P4) Una domanda a scelta: il testo, il tipo, le aree (RB-2); dalla soglia quante persone hanno risposto e ogni
+ * opzione con il conteggio e la percentuale sulle persone (nella multipla la somma può passare 100). (Privacy) Sotto la
+ * soglia solo «sotto soglia: servono N risposte», nemmeno quante sono arrivate. Nessuna lettura per area. «Altro» solo
+ * come conteggio.
  */
 function ChoiceResult({ choice, threshold }: { choice: AiReadinessChoiceResult; threshold: number }) {
   const only = choice.limited ? (choice.areas.length ? READINESS_TEXT.questions.choices.areas.only(choice.areas.join(", ")) : READINESS_TEXT.questions.choices.areas.nobody) : null;
@@ -48,7 +49,7 @@ function ChoiceResult({ choice, threshold }: { choice: AiReadinessChoiceResult; 
       <div className="space-y-0.5 text-sm">
         <p className="font-medium break-words">{choice.label}</p>
         <p className="text-xs text-muted-foreground">
-          {[choice.multiple ? R.choiceMultiple : R.choiceSingle, only, R.teamAnswers(choice.answered), rows ? null : R.choiceBelow(threshold)].filter(Boolean).join(" · ")}
+          {[choice.multiple ? R.choiceMultiple : R.choiceSingle, only, rows && choice.answered !== null ? R.teamAnswers(choice.answered) : R.choiceBelow(threshold)].filter(Boolean).join(" · ")}
         </p>
       </div>
       {rows ? (

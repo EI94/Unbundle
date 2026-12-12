@@ -1,5 +1,5 @@
 import "server-only";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { db } from "..";
 import { ensureDbSchema } from "../ensure-schema";
 import {
@@ -17,8 +17,18 @@ import {
   type ReadinessAreasConfig,
 } from "@/lib/ai-readiness/areas";
 import { choiceScopesOf, chosenValues } from "@/lib/ai-readiness/choice";
-import { CHOICE_QUESTIONS_KEY, templateOverridesFromScoringConfig, templateOverridesStorage, type AiReadinessTemplateOverrides } from "@/lib/ai-readiness/template-scope";
+import {
+  CHOICE_QUESTIONS_KEY,
+  applyTemplateOverrides,
+  filterTemplateDefinition,
+  includedPillarsFromScoringConfig,
+  templateOverridesFromScoringConfig,
+  templateOverridesStorage,
+  type AiReadinessTemplateOverrides,
+} from "@/lib/ai-readiness/template-scope";
+import type { AiReadinessTemplateDefinition } from "@/lib/ai-readiness/types";
 import { openStartMenu, type OpenStartMenu } from "@/lib/public/survey";
+import { templateDefinitionFromRow } from "./ai-readiness";
 
 /**
  * Le aree aziendali predefinite sul database (docs/ai-readiness/AREE-PREDEFINITE.md, Parte A; le regole in
@@ -73,8 +83,9 @@ export type RegroupResult = { ok: true; moved: number } | { ok: false; reason: "
  * quello (la sua impronta): una risposta o un cambio arrivati nel frattempo fanno riprovare. Nessuna strada la salta:
  * l'elenco e le persone si scrivono solo da qui.
  *
- * (RB-2, P6) Anche le domande (`overrides`, quando cambiano le aree di una domanda), solo se sono ancora quelle lette: i
- * conteggi di ogni domanda a scelta aggiunta sono un gruppo del controllo, con le sue aree prima e dopo.
+ * (RB-2, P6) Anche le domande (`overrides`, quando cambiano le aree di una domanda), solo se sono ancora quelle lette
+ * (`questionsUnchanged`, lo stesso confronto di ogni salvataggio delle domande): i conteggi di ogni domanda a scelta
+ * aggiunta sono un gruppo del controllo, con le sue aree prima e dopo.
  */
 async function regroup(i: {
   assessmentId: string;
@@ -90,7 +101,8 @@ async function regroup(i: {
   const moving = new Set(spellings);
   const unitAfter = (person: MovePerson) =>
     single ? (person.id === single.respondentId ? single.unit : person.unit) : group && person.unit !== null && moving.has(person.unit) ? group.toName : person.unit;
-  const questions = { before: i.state.questions, after: i.overrides ? choiceScopesOf(i.overrides.after) : i.state.questions };
+  // (P6) Le domande a scelta dopo il cambio: dal questionario com'è con le domande nuove, come lo leggono i risultati.
+  const questions = { before: i.state.questions, after: i.overrides ? choiceScopesOf(applyTemplateOverrides(i.state.base, i.overrides.after)) : i.state.questions };
   const check = regroupingReveals({ people: i.state.people, unitAfter, before: i.state.config, after: i.areas?.after ?? i.state.config, threshold: i.state.threshold, questions });
   if (!check.ok) return { ok: false, reason: "reveals", people: check.people, ...(check.question ? { question: check.question } : {}) };
   if (!UUID.test(i.assessmentId) || (single && !UUID.test(single.respondentId))) return { ok: false, reason: "changed" };
@@ -98,24 +110,15 @@ async function regroup(i: {
   const NIL = "00000000-0000-0000-0000-000000000000";
   const before = JSON.stringify(i.areas?.before.raw ?? null);
   const after = JSON.stringify(i.areas ? areasConfigValue(i.areas.after) : null);
-  // (RB-1) Le domande si scrivono come le salva l'editor: `templateOverrides` e, a parte, `choiceQuestions`.
-  const storage = i.overrides ? templateOverridesStorage({ ...i.overrides.after, choices: i.overrides.after.choices ?? [] }) : {};
-  const overridesBefore = JSON.stringify(i.overrides?.before.templateOverrides ?? null);
-  const choicesBefore = JSON.stringify(i.overrides?.before.choiceQuestions ?? null);
-  const overridesAfter = JSON.stringify(storage.templateOverrides ?? null);
-  const choicesAfter = JSON.stringify(storage[CHOICE_QUESTIONS_KEY] ?? []);
   const withAreas = sql`CASE WHEN ${Boolean(i.areas)} THEN jsonb_set(coalesce(t.scoring_config, '{}'::jsonb), '{areas}', ${after}::jsonb, true) ELSE coalesce(t.scoring_config, '{}'::jsonb) END`;
   const statement = db.execute(sql`WITH guard AS (
   SELECT a.id FROM ai_readiness_assessments a
   WHERE a.id = ${i.assessmentId}::uuid AND ${moveFingerprint(i.assessmentId)} = ${i.state.fingerprint}
     AND (${!i.areas} OR coalesce(a.scoring_config -> 'areas', 'null'::jsonb) = ${before}::jsonb)
-    AND (${!i.overrides} OR (coalesce(a.scoring_config -> 'templateOverrides', 'null'::jsonb) = ${overridesBefore}::jsonb
-      AND coalesce(a.scoring_config -> 'choiceQuestions', 'null'::jsonb) = ${choicesBefore}::jsonb))
+    AND (${!i.overrides} OR ${questionsUnchanged(i.overrides?.before ?? null)})
 ), cfg AS (
   UPDATE ai_readiness_assessments t
-  SET scoring_config = CASE WHEN ${Boolean(i.overrides)}
-        THEN jsonb_set(jsonb_set(${withAreas}, '{templateOverrides}', ${overridesAfter}::jsonb, true), '{choiceQuestions}', ${choicesAfter}::jsonb, true)
-        ELSE ${withAreas} END,
+  SET scoring_config = CASE WHEN ${Boolean(i.overrides)} THEN ${withQuestions(withAreas, i.overrides?.after ?? null)} ELSE ${withAreas} END,
       updated_at = (now() AT TIME ZONE 'UTC')
   FROM guard WHERE t.id = guard.id AND (${Boolean(i.areas)} OR ${Boolean(i.overrides)})
   RETURNING t.id
@@ -181,6 +184,40 @@ export interface SavedQuestions {
 }
 
 /**
+ * Le domande salvate sono ancora quelle lette (`before`): `templateOverrides` e `choiceQuestions` della rilevazione
+ * `a`, confrontati come JSON. Lo stesso confronto per ogni salvataggio delle domande (`saveQuestionOverrides`) e per la
+ * scrittura unica (`regroup`).
+ */
+function questionsUnchanged(before: SavedQuestions | null) {
+  return sql`(coalesce(a.scoring_config -> 'templateOverrides', 'null'::jsonb) = ${JSON.stringify(before?.templateOverrides ?? null)}::jsonb
+      AND coalesce(a.scoring_config -> 'choiceQuestions', 'null'::jsonb) = ${JSON.stringify(before?.choiceQuestions ?? null)}::jsonb)`;
+}
+
+/**
+ * `config` con le domande nuove, come le salva l'editor (`templateOverridesStorage`): `templateOverrides` e, a parte,
+ * `choiceQuestions` (RB-1). Le altre chiavi restano.
+ */
+function withQuestions(config: SQL, after: AiReadinessTemplateOverrides | null) {
+  const storage = after ? templateOverridesStorage({ ...after, choices: after.choices ?? [] }) : {};
+  return sql`jsonb_set(jsonb_set(${config}, '{templateOverrides}', ${JSON.stringify(storage.templateOverrides ?? null)}::jsonb, true), '{choiceQuestions}', ${JSON.stringify(storage[CHOICE_QUESTIONS_KEY] ?? [])}::jsonb, true)`;
+}
+
+/**
+ * Ogni altro salvataggio delle domande (rimuovere, ripristinare, modificare, aggiungere): un'istruzione sola, che scrive
+ * solo se le domande salvate sono ancora quelle lette all'inizio (`before`, `questionsUnchanged`). Due persone che
+ * salvano insieme: la seconda riprova, mai una modifica persa. Le altre chiavi di `scoring_config` restano.
+ */
+export async function saveQuestionOverrides(i: { assessmentId: string; before: SavedQuestions; after: AiReadinessTemplateOverrides }): Promise<{ ok: true } | { ok: false; reason: "changed" }> {
+  if (!UUID.test(i.assessmentId)) return { ok: false, reason: "changed" };
+  await ensureDbSchema();
+  const { rows } = await db.execute(sql`UPDATE ai_readiness_assessments a
+SET scoring_config = ${withQuestions(sql`coalesce(a.scoring_config, '{}'::jsonb)`, i.after)}, updated_at = (now() AT TIME ZONE 'UTC')
+WHERE a.id = ${i.assessmentId}::uuid AND ${questionsUnchanged(i.before)}
+RETURNING a.id`);
+  return rows.length === 1 ? { ok: true } : { ok: false, reason: "changed" };
+}
+
+/**
  * L'impronta dello stato su cui si decide «Cambia area»: chi c'è, con quale area, chi ha inviato le risposte, la soglia,
  * le aree della rilevazione e (P6) le sue domande (quali sono a scelta, con le loro aree). La stessa espressione si legge
  * prima della decisione e si ricontrolla nella scrittura. Le risposte inviate non cambiano più: bastano chi le ha inviate.
@@ -203,6 +240,11 @@ export interface MoveState {
   config: ReadinessAreasConfig;
   /** (P6) Le domande a scelta aggiunte, con le loro aree. */
   questions: ChoiceScope[];
+  /**
+   * (P6) Il modello della rilevazione sui pilastri inclusi, senza le modifiche alle domande: con le domande nuove dà il
+   * questionario di dopo, e le sue domande a scelta (`choiceScopesOf`), come lo leggono i risultati.
+   */
+  base: AiReadinessTemplateDefinition;
   fingerprint: string;
 }
 
@@ -212,6 +254,7 @@ export async function readMoveState(assessmentId: string): Promise<MoveState | n
   await ensureDbSchema();
   // (P6) Delle risposte inviate solo le scelte delle domande aggiunte (`custom-…`): la domanda e il valore, mai i testi.
   const { rows } = await db.execute(sql`SELECT a.aggregation_threshold AS threshold, a.scoring_config,
+  t.pillars AS template_pillars, t.sections AS template_sections, t.questions AS template_questions, t.scoring_schema AS template_scoring,
   (SELECT coalesce(json_agg(json_build_object('id', r.id, 'unit', r.organization_unit, 'answered',
       EXISTS (SELECT 1 FROM ai_readiness_responses x WHERE x.respondent_id = r.id AND x.status = 'submitted'),
       'custom', (SELECT coalesce(json_agg(json_build_object('q', e ->> 'questionId', 'v', e -> 'value')), '[]'::json)
@@ -219,11 +262,18 @@ export async function readMoveState(assessmentId: string): Promise<MoveState | n
         WHERE x.respondent_id = r.id AND x.status = 'submitted' AND e ->> 'questionId' LIKE 'custom-%')) ORDER BY r.id), '[]'::json)
     FROM ai_readiness_respondents r WHERE r.assessment_id = a.id AND r.invite_status <> ${ERASED}) AS people,
   ${moveFingerprint(assessmentId)} AS fingerprint
-FROM ai_readiness_assessments a WHERE a.id = ${assessmentId}::uuid`);
+FROM ai_readiness_assessments a JOIN ai_readiness_assessment_templates t ON t.id = a.template_id
+WHERE a.id = ${assessmentId}::uuid`);
   const row = rows[0] as Record<string, unknown> | undefined;
   if (!row) return null;
   const people = (Array.isArray(row.people) ? row.people : []) as Array<Record<string, unknown>>;
-  const scopes = choiceScopesOf(templateOverridesFromScoringConfig(row.scoring_config as Record<string, unknown> | null));
+  const scoringConfig = (row.scoring_config ?? null) as Record<string, unknown> | null;
+  // Come `getAssessmentBundleById`: il modello sui pilastri inclusi, poi le modifiche alle domande.
+  const base = filterTemplateDefinition(
+    templateDefinitionFromRow({ pillars: row.template_pillars, sections: row.template_sections, questions: row.template_questions, scoringSchema: row.template_scoring } as Parameters<typeof templateDefinitionFromRow>[0]),
+    includedPillarsFromScoringConfig(scoringConfig),
+  );
+  const scopes = choiceScopesOf(applyTemplateOverrides(base, templateOverridesFromScoringConfig(scoringConfig)));
   return {
     people: people.map((p) => {
       const answered = p.answered === true;
@@ -234,6 +284,7 @@ FROM ai_readiness_assessments a WHERE a.id = ${assessmentId}::uuid`);
     threshold: Number(row.threshold),
     config: areasConfigOf(row.scoring_config),
     questions: scopes.map(({ id, areaIds }) => ({ id, areaIds: [...areaIds] })),
+    base,
     fingerprint: String(row.fingerprint),
   };
 }

@@ -140,8 +140,9 @@ export function filterTemplateForRespondent(
 // libero, cosi lo scoring resta sempre 0–5). Salvata in
 // scoringConfig.templateOverrides.
 // (RB-1) Si aggiungono anche domande a scelta singola o multipla, fuori da ogni
-// punteggio; (RB-2) ogni domanda aggiunta può valere solo per alcune aree
-// (`areaIds`). Le regole stanno in `choice.ts`.
+// punteggio; (RB-2) una domanda aggiunta a scelta o a risposta libera può
+// valere solo per alcune aree (`areaIds`), una scala mai. Le regole stanno in
+// `choice.ts`.
 // ────────────────────────────────────────────────────────────────────────────
 
 export type AiReadinessQuestionEdit = {
@@ -167,7 +168,10 @@ export type AiReadinessCustomQuestion = {
   allowOther?: boolean;
   /** (RB-1) Scelta multipla: al massimo N scelte. */
   maxChoices?: number;
-  /** (RB-2) Le aree dell'elenco (id) che la vedono, con le aree accese; assente: tutti. */
+  /**
+   * (RB-2) Le aree dell'elenco (id) che la vedono, con le aree accese; assente: tutti. Solo per le domande a scelta e le
+   * risposte libere: le scale valgono sempre per tutti.
+   */
   areaIds?: string[];
 };
 
@@ -288,8 +292,9 @@ export function applyTemplateOverrides(
       });
       continue;
     }
-    // (RB-2) Le aree a cui è limitata, anche per le scale e le risposte libere.
-    const areaIds = storedAreaIds(custom.areaIds);
+    // (RB-2) Le aree a cui è limitata una risposta libera. (Privacy) Mai una scala: entra nei punteggi dell'azienda, e un
+    // limite li farebbe con le risposte di poche aree senza soglia. Un limite salvato su una scala non vale.
+    const areaIds = custom.answerType === "text" ? storedAreaIds(custom.areaIds) : [];
     questions.push({
       ...(areaIds.length ? { areaIds } : {}),
       id: custom.id,

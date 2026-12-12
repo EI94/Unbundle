@@ -284,7 +284,7 @@ test("exports: the predefined area, «Trasversale» and «Da abbinare» apart an
     dashboard: dashboardWith(units, on),
     template: AI_READINESS_SYSTEM_TEMPLATE,
     respondents,
-    responses: respondents.map((r) => ({ respondentId: r.id, pseudonymousId: r.pseudonymousId, answers: [{ questionId: AI_READINESS_SYSTEM_TEMPLATE.questions[0].id, value: 3 }], derivedScores: scored, submittedAt: null })),
+    responses: respondents.map((r) => ({ respondentId: r.id, pseudonymousId: r.pseudonymousId, status: "submitted", answers: [{ questionId: AI_READINESS_SYSTEM_TEMPLATE.questions[0].id, value: 3 }], derivedScores: scored, submittedAt: null })),
     useCases: [],
     includeRawResponses: true,
     generatedAt: new Date("2026-11-29T10:00:00.000Z"),
@@ -426,13 +426,17 @@ test("(owner's rule: block when it reveals) «Cambia area» after the answer: re
   assert.deepEqual(blocked.get("f0"), ["area:area0000", "area:area0004"], "da Finanza 5 → 4: «Trasversale» e le aree sotto soglia sì; Vendite e Grande, che si vedono prima e dopo, no");
   assert.equal(blocked.has("q"), false);
   assert.equal(blockedMoveChoices(people, off, 5).size, 0, "spente si scrive: decide il server");
-  assert.equal(AREA_ERRORS.reveals, "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Si può spostare chi non ha ancora risposto.");
-  assert.equal(AREA_ERRORS.revealsChange("match", 3), "Ora non si può: il punteggio di un'area cambierebbe solo per queste 3 persone e si capirebbe il loro. Si può farne una nuova area o segnarla «Trasversale».");
-  assert.equal(AREA_ERRORS.revealsChange("options", 1), "Ora non si può: il punteggio di un'area cambierebbe solo per questa persona e si capirebbe il suo. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
-  assert.equal(AREA_ERRORS.revealsChange("delete_move", 2), "Ora non si può: il punteggio di un'area cambierebbe solo per queste 2 persone e si capirebbe il loro. Si può eliminarla verso «Da abbinare».");
-  assert.ok(AREA_ERRORS.revealsChange("options", 1, false).endsWith("Le aree predefinite restano accese per questa rilevazione."));
-  assert.ok(AREA_ERRORS.revealsChange("rename", 1, false).endsWith("L'area tiene il nome di adesso; quello nuovo si può usare dalla prossima rilevazione."));
-  assert.ok(AREA_ERRORS.revealsChange("rename", 1, true).endsWith("Si può scegliere un altro nome."));
+  // (Privacy) I rifiuti: un testo solo, qualunque sia il gruppo che rivelerebbe, senza dire quante persone (prima «queste
+  // 3 persone»: un numero di risposte in un gruppo che non si vede). Che cosa si può fare invece resta, per ogni cambio.
+  assert.equal(AREA_ERRORS.reveals, "Ora non si può: si capirebbero le risposte di una persona. Si può spostare chi non ha ancora risposto.");
+  assert.equal(AREA_ERRORS.revealsChange("match"), "Ora non si può: si capirebbero le risposte di singole persone. Si può farne una nuova area o segnarla «Trasversale».");
+  assert.equal(AREA_ERRORS.revealsChange("options"), "Ora non si può: si capirebbero le risposte di singole persone. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
+  assert.equal(AREA_ERRORS.revealsChange("delete_move"), "Ora non si può: si capirebbero le risposte di singole persone. Si può eliminarla verso «Da abbinare».");
+  assert.ok(AREA_ERRORS.revealsChange("options", false).endsWith("Le aree predefinite restano accese per questa rilevazione."));
+  assert.ok(AREA_ERRORS.revealsChange("rename", false).endsWith("L'area tiene il nome di adesso; quello nuovo si può usare dalla prossima rilevazione."));
+  assert.ok(AREA_ERRORS.revealsChange("rename", true).endsWith("Si può scegliere un altro nome."));
+  assert.ok(AREA_ERRORS.revealsChange("question").endsWith("Le aree della domanda restano quelle di adesso."));
+  for (const op of ["match", "options", "delete_move", "rename", "question", "add"]) assert.doesNotMatch(AREA_ERRORS.revealsChange(op), /\d|punteggio|conteggi/, op);
 });
 
 test("(owner's rule) one check for every regrouping: the switch, renames and group moves compare any group seen before with any group seen after", () => {
