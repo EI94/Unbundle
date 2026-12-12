@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { UcBellItem } from "../uc/notify/bell.ts";
 import { FACTORY_NOTICE_KINDS } from "../db/use-case-hub-factory-ddl.ts";
 import { ESERCIZIO_NOTICE_KINDS } from "../db/use-case-hub-esercizio-ddl.ts";
+import { VALORE_NOTICE_KINDS } from "../db/use-case-hub-valore-ddl.ts";
 import {
   BELL_MAX_ENTRIES,
   BELL_TEXT,
@@ -240,4 +241,26 @@ test("(8.3a, revisione) l'agente non legge ancora lo stato: le righe di fermo, r
   assert.ok(row("gradino_nuovo", true).description?.startsWith("Registrato; l'agente non lo legge ancora"));
   assert.equal(row("agente_fermo", false).description, "Quello che arriva passa a una persona. Il motivo e «Riaccendi» sono in «Esercizio», nel progetto.");
   assert.equal(row("allarme", true).description, row("allarme", false).description, "gli allarmi non cambiano");
+});
+
+test("(8.3b) la misura del mese porta al capitolo «Valore» della scheda; la proposta di miglioramento alla coda, nel pannello «Ricette»; mai a «Solo questo use case»", () => {
+  assert.deepEqual([...VALORE_NOTICE_KINDS], ["misura", "miglioramento"]);
+  assert.equal(noticeHref(WS, { kind: "misura", useCaseId: UC }), `/dashboard/${WS}/use-cases/${UC}?capitolo=valore`);
+  assert.equal(noticeHref(WS, { kind: "miglioramento", useCaseId: UC }), `/dashboard/${WS}/agent-factory?apri=ricette`);
+  for (const kind of VALORE_NOTICE_KINDS) {
+    assert.ok(CASE_TEAM_BELL_KINDS.includes(kind), `${kind}: per il ruolo nel caso, anche a chi non rivede il portafoglio`);
+    // La misura porta gli euro, che «Solo questo use case» non vede; la proposta chiede una revisione di Lateral Space.
+    assert.ok(!CASE_ONLY_BELL_KINDS.includes(kind), `${kind}: mai a chi costruisce da fuori per un solo use case`);
+  }
+  const row = (kind: (typeof VALORE_NOTICE_KINDS)[number]) =>
+    noticeEntry(WS, { id: ID(960), useCaseId: UC, code: "XX-0049", title: "Risposte ai preventivi", kind, answers: 0, unknowns: 0, documents: 0, followUp: null, lastEventAt: NOW, readAt: null }, NOW);
+  assert.deepEqual([row("misura").context, row("misura").title, row("misura").description], [
+    "XX-0049 · Risposte ai preventivi",
+    "La misura del mese",
+    "È arrivata la risposta sulla misura: il valore misurato è nella scheda e nel «Programma».",
+  ]);
+  assert.deepEqual([row("miglioramento").title, row("miglioramento").description], [
+    "Una proposta di miglioramento",
+    "È una pull request da rivedere: la approva una persona di Lateral Space diversa da chi l'ha aperta. È nella coda della fabbrica.",
+  ]);
 });

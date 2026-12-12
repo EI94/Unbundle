@@ -18,8 +18,9 @@
 import type { UcBellItem } from "../uc/notify/bell.ts";
 import { formatRelativeIt } from "../uc/views/format.ts";
 import type { FollowUpReason } from "../db/use-case-hub-referents-ddl.ts";
-import type { UseCaseNoticeKind0045 as UseCaseNoticeKind } from "../db/use-case-hub-esercizio-ddl.ts";
+import type { UseCaseNoticeKind0046 as UseCaseNoticeKind } from "../db/use-case-hub-valore-ddl.ts";
 import { ESERCIZIO_NOTICE_KINDS } from "../db/use-case-hub-esercizio-ddl.ts";
+import { VALORE_NOTICE_KINDS } from "../db/use-case-hub-valore-ddl.ts";
 import { TASK_NOTICE_KINDS } from "../db/use-case-hub-tasks-ddl.ts";
 import { GITHUB_NOTICE_KINDS } from "../db/use-case-hub-github-ddl.ts";
 import { PROPOSAL_NOTICE_KINDS } from "../db/use-case-hub-proposals-ddl.ts";
@@ -28,6 +29,7 @@ import { hubSignalHref } from "../use-cases/digest.ts";
 import { MAPPING_COMPLETED_SIGNAL } from "../mappatura/text.ts";
 import { canReviewWorkspacePortfolio } from "../workspace-permissions.ts";
 import { isCaseOnly } from "../auth/case-only.ts";
+import { RECIPES_PANEL } from "../use-cases/valore/vocab.ts";
 import { isReadinessSignalType, readinessSignalHref } from "../ai-readiness/notify.ts";
 import { noticeContextOf, noticeTextOf } from "../use-cases/notices.ts";
 import { cosaServeHref, realizzazioneHref, richiesteHref, subprocessorsSettingsHref } from "../use-cases/referent/contract.ts";
@@ -270,6 +272,10 @@ export const CASE_TEAM_BELL_KINDS: readonly UseCaseNoticeKind[] = Object.freeze(
   // (8.3a) L'esercizio: arrivano per il ruolo nel caso (chi costruisce, il responsabile, l'AI Board, il responsabile del
   // cliente), anche a chi nel workspace non rivede il portafoglio.
   ...ESERCIZIO_NOTICE_KINDS,
+  // (8.3b) La misura del mese (al responsabile del caso, oltre a chi rivede il portafoglio) e le proposte di miglioramento
+  // di un caso o di una famiglia (a chi costruisce): per il ruolo nel caso. Le righe sono per persona: le scrive B2 (`misura`)
+  // e B5 (`miglioramento`), con i loro destinatari.
+  ...VALORE_NOTICE_KINDS,
 ]);
 
 /**
@@ -306,6 +312,10 @@ export const CASE_ONLY_BELL_KINDS: readonly UseCaseNoticeKind[] = Object.freeze(
           "gradino_pronto",
           "gradino_chiesto",
           "gradino_modifica",
+          // (8.3b) La misura del mese porta gli euro dello use case, che «Solo questo use case» non vede; la proposta di
+          // miglioramento chiede una revisione che dà solo Lateral Space.
+          "misura",
+          "miglioramento",
         ] as readonly string[]
       ).includes(kind),
   ),
@@ -357,6 +367,10 @@ export function noticeHref(workspaceId: string, n: Pick<BellUseCaseInput, "kind"
   if (EXERCISE_KINDS.has(n.kind)) {
     return `/dashboard/${encodeURIComponent(workspaceId)}/use-cases/${encodeURIComponent(n.useCaseId)}/progetto#esercizio`;
   }
+  // (8.3b) La misura del mese: il valore misurato sta nella scheda, al capitolo «Valore». La proposta di miglioramento: la
+  // coda della fabbrica, nel pannello «Ricette» dell'Agent Factory (`RECIPES_PANEL`, il vocabolario della 8.3b).
+  if (n.kind === "misura") return `/dashboard/${encodeURIComponent(workspaceId)}/use-cases/${encodeURIComponent(n.useCaseId)}?capitolo=valore`;
+  if (n.kind === "miglioramento") return `/dashboard/${encodeURIComponent(workspaceId)}/agent-factory?apri=${RECIPES_PANEL}`;
   return cosaServeHref(workspaceId, n.useCaseId);
 }
 

@@ -8,7 +8,7 @@
  * Modulo puro: import relativi `.ts`.
  */
 import type { FollowUpReason } from "../db/use-case-hub-referents-ddl.ts";
-import type { UseCaseNoticeKind0045 as UseCaseNoticeKind } from "../db/use-case-hub-esercizio-ddl.ts";
+import type { UseCaseNoticeKind0046 as UseCaseNoticeKind } from "../db/use-case-hub-valore-ddl.ts";
 
 export const USE_CASE_NOTICE_TEXT = Object.freeze({
   titles: Object.freeze({
@@ -59,6 +59,9 @@ export const USE_CASE_NOTICE_TEXT = Object.freeze({
     gradino_nuovo: "Il gradino è cambiato",
     gradino_modifica: "L'AI Board chiede una modifica sul gradino",
     prova_finita: "La prova al 10 % è finita",
+    // (Rilascio 8.3b) È arrivata la risposta sulla misura del mese; una proposta di miglioramento di un caso o di una famiglia.
+    misura: "La misura del mese",
+    miglioramento: "Una proposta di miglioramento",
   } satisfies Record<UseCaseNoticeKind, string>),
   answers: Object.freeze({ one: "1 risposta", many: "{n} risposte" }),
   documents: Object.freeze({ one: "1 documento", many: "{n} documenti" }),
@@ -112,6 +115,11 @@ export const USE_CASE_NOTICE_TEXT = Object.freeze({
     agente_acceso: "Registrato; l'agente non lo legge ancora: lavora come prima. Lo storico è in «Esercizio», nel progetto.",
     gradino_nuovo: "Registrato; l'agente non lo legge ancora: lavora come prima. Quale gradino e perché è in «Esercizio», nel progetto.",
   }),
+  // (Rilascio 8.3b) I testi della campanella di «Valore e ricette» (§4.3 «Campanella»).
+  value: Object.freeze({
+    misura: "È arrivata la risposta sulla misura: il valore misurato è nella scheda e nel «Programma».",
+    miglioramento: "È una pull request da rivedere: la approva una persona di Lateral Space diversa da chi l'ha aperta. È nella coda della fabbrica.",
+  }),
   contextSeparator: " · ",
 });
 
@@ -155,6 +163,7 @@ export function noticeTextOf(n: {
   if (n.kind === "contesto_nuovo") return { title, description: t.contextChanged };
   if (n.kind === "dalla_call") return { title, description: t.answerFromCall };
   if (n.kind in t.exercise) return { title, description: t.exercise[n.kind as keyof typeof t.exercise] };
+  if (n.kind in t.value) return { title, description: t.value[n.kind as keyof typeof t.value] };
   if (n.kind === "senza_risposta") return { title, description: t.followUp[n.followUp ?? "scaduta"] };
   const answers = safe(n.answers);
   const documents = safe(n.documents);
