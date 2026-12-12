@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
-import { buildPdf, buildRawPdf, pdfPage, pdfString, pdfTextContent, type PdfStreamEncoding, type RawPdfObject } from "./fixtures.ts";
+import { appendPdfUpdate, buildPdf, buildRawPdf, pdfPage, pdfString, pdfTextContent, type PdfStreamEncoding, type RawPdfObject } from "./fixtures.ts";
 import { PDF_EOF_WINDOW, PDF_LIMITS, PDF_MESSAGES, extractPdfText, glyphToUnicode, hasPdfEndMarker, looksLikePdf, type PdfText } from "./pdf-text.ts";
 
 // Invented text only: no client data.
@@ -57,7 +57,40 @@ test("a valid PDF with a few bytes after %%EOF still passes; past the window it 
   const whole = buildPdf([{ content: pdfTextContent(LONG_LINES) }]);
   extract(Buffer.concat([whole, Buffer.from("\r\n  \n")]));
   extract(Buffer.concat([whole, Buffer.alloc(PDF_EOF_WINDOW - 16)]));
+  // Qualche byte che non è un pezzo del PDF (un commento, spazi): passa anche questo.
+  extract(Buffer.concat([whole, Buffer.from("% fine\n\0\0\0 ", "latin1")]));
   assert.equal(code(Buffer.concat([whole, Buffer.alloc(PDF_EOF_WINDOW + 1)])), "pdf_incompleto");
+});
+
+test("an incremental update (several %%EOF) passes and is read; cut inside the update it is incomplete, even with the earlier %%EOF still in the last bytes", () => {
+  // Come un modulo compilato e salvato: la prima versione, poi un aggiornamento in coda che sostituisce il flusso della
+  // pagina (l'oggetto 4) con un testo più lungo della finestra, e un secondo %%EOF.
+  const first = buildPdf([{ content: pdfTextContent(LONG_LINES) }]);
+  const filled = Array.from({ length: 80 }, (_, i) => `Campo ${i + 1}: valore compilato per la tratta prevista nel piano`);
+  const updated = appendPdfUpdate(first, [{ num: 4, stream: pdfTextContent(filled) }]);
+  assert.equal(updated.toString("latin1").split("%%EOF").length - 1, 2, "due segni di fine");
+  assert.ok(updated.length - first.length > PDF_EOF_WINDOW, "l'aggiornamento è più lungo della finestra");
+  assert.equal(hasPdfEndMarker(updated), true);
+  const read = extract(updated);
+  assert.match(read.text, /Campo 80: valore compilato/);
+  assert.doesNotMatch(read.text, /pianificazione dei voli/, "vale l'oggetto dell'aggiornamento");
+  extract(Buffer.concat([updated, Buffer.from("\r\n")]));
+  // Tagliato dentro l'aggiornamento: subito dopo il primo %%EOF e a metà (quel %%EOF è ancora negli ultimi 4 KB: prima
+  // passava, e un oggetto a metà finiva in revisione a mano come «poco testo»), e prima dell'ultimo %%EOF.
+  const middle = first.length + Math.floor((updated.length - first.length) / 2);
+  assert.ok(middle - first.length < PDF_EOF_WINDOW, "a metà il primo %%EOF è ancora nella finestra");
+  for (const cut of [first.length + 12, first.length + 40, middle, updated.length - 6]) {
+    const truncated = updated.subarray(0, cut);
+    assert.equal(hasPdfEndMarker(truncated), false, `taglio a ${cut - first.length} byte dall'aggiornamento`);
+    const result = extractPdfText(truncated);
+    assert.equal(result.ok ? "ok" : result.code, "pdf_incompleto", `taglio a ${cut - first.length} byte dall'aggiornamento`);
+    assert.equal(result.ok ? "" : result.message, PDF_MESSAGES.pdf_incompleto);
+  }
+  // Tagliato prima che cominci un oggetto dell'aggiornamento: resta la prima versione, intera, e si legge.
+  for (const cut of [first.length, first.length + 3]) {
+    assert.equal(hasPdfEndMarker(updated.subarray(0, cut)), true);
+    assert.match(extract(updated.subarray(0, cut)).text, /pianificazione dei voli/);
+  }
 });
 
 test("text in FlateDecode content streams is extracted line by line", () => {

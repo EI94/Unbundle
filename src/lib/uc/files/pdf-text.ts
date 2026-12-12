@@ -18,7 +18,8 @@
  * - Rifiutati: PDF cifrati, con script o azioni di avvio, con file allegati, e
  *   PDF incompleti, senza il segno di fine `%%EOF` in coda (un file tagliato
  *   prima di arrivare: il testo che resta è poco e il PDF finirebbe in revisione
- *   a mano invece di essere ricaricato).
+ *   a mano invece di essere ricaricato), anche quando a essere tagliato è
+ *   l'ultimo aggiornamento in coda (`hasPdfEndMarker`).
  *
  * **Testo scarso** (`lowText`, revisione manuale): meno di 200 lettere, più
  * del 30% di caratteri non stampabili, glifi senza mappa Unicode, flussi di
@@ -1758,10 +1759,22 @@ function nonPrintableRatio(text: string): number {
  */
 export const PDF_EOF_WINDOW = 4096;
 
-/** Vero se il PDF finisce con il segno di fine: un file tagliato a metà non lo ha. */
+/**
+ * Dopo l'ultimo segno di fine comincia un altro pezzo del PDF: un oggetto (`4 0 obj`), una tabella xref o un trailer. È
+ * un aggiornamento in coda (un modulo compilato, una firma) tagliato prima del suo `%%EOF`.
+ */
+const PDF_PART_AFTER_END = /\d[\t\n\f\r ]+\d{1,5}[\t\n\f\r ]+obj(?![A-Za-z0-9])|xref|trailer/;
+
+/**
+ * Vero se il PDF finisce con il segno di fine: un file tagliato a metà non lo ha. Un PDF con aggiornamenti in coda ha un
+ * `%%EOF` per versione: se l'ultimo aggiornamento è tagliato, il `%%EOF` di quello prima può restare negli ultimi byte, e
+ * dopo di lui c'è l'inizio dell'aggiornamento. Anche questo è un PDF incompleto (prima passava, e l'oggetto a metà lo
+ * mandava in revisione a mano o lo leggeva a pezzi). Dopo l'ultimo `%%EOF` restano ammessi spazi, zeri e commenti.
+ */
 export function hasPdfEndMarker(buf: Buffer): boolean {
-  const from = Math.max(0, buf.length - PDF_EOF_WINDOW);
-  return buf.subarray(from).includes("%%EOF", 0, "latin1");
+  const tail = buf.subarray(Math.max(0, buf.length - PDF_EOF_WINDOW)).toString("latin1");
+  const end = tail.lastIndexOf("%%EOF");
+  return end >= 0 && !PDF_PART_AFTER_END.test(tail.slice(end + 5));
 }
 
 /**

@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { buildDocx, buildPdf, buildXlsx, pdfTextContent } from "./fixtures.ts";
+import { appendPdfUpdate, buildDocx, buildPdf, buildXlsx, pdfTextContent } from "./fixtures.ts";
 import { INSPECT_MESSAGES, inspectFile, type InspectOptions } from "./inspect.ts";
+import { PDF_MESSAGES } from "./pdf-text.ts";
 import { MASK } from "./mask.ts";
 import { UC_UPLOAD_LIMITS } from "./sniff.ts";
 
@@ -159,6 +160,13 @@ test("type and readability failures carry the technical code", () => {
   assert.equal(cut.status, "rifiutato");
   assert.equal(cut.reason, "file_non_leggibile");
   assert.equal(cut.code, "pdf_incompleto");
+  // Un modulo compilato (un aggiornamento in coda) tagliato appena dopo il primo %%EOF: rifiutato, mai «da controllare»
+  // (prima l'oggetto a metà lasciava la pagina senza testo e il PDF andava in revisione a mano).
+  const filled = appendPdfUpdate(pdf, [{ num: 4, stream: pdfTextContent(LINES.map((line) => `${line} (compilato)`)) }]);
+  assert.equal(inspectFile(filled, "compilato.pdf", STANDARD).status, "pulito");
+  const cutUpdate = inspectFile(filled.subarray(0, pdf.length + 20), "compilato.pdf", STANDARD);
+  assert.deepEqual([cutUpdate.status, cutUpdate.reason, cutUpdate.code, cutUpdate.message], ["rifiutato", "file_non_leggibile", "pdf_incompleto", PDF_MESSAGES.pdf_incompleto]);
+  assert.deepEqual(cutUpdate.findings, { codice: "pdf_incompleto" });
 });
 
 test("the personal zone takes at most 4 MB (server upload)", () => {
