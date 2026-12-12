@@ -82,7 +82,7 @@ import {
 } from "@/lib/ai-readiness/choice";
 import { SHOWN_QUESTIONS_FIELD, choiceAnswerMessage, questionsChangedSince, shownQuestionsFrom } from "@/lib/ai-readiness/form-validation";
 import { SURVEY_TEXT, type OpenStartMenu } from "@/lib/public/survey";
-import { resolveOpenStartArea, saveQuestionOverrides, writeQuestionOverrides } from "@/lib/db/queries/ai-readiness-areas";
+import { resolveOpenStartArea, saveQuestionOverrides, writeAggregationThreshold, writeQuestionOverrides } from "@/lib/db/queries/ai-readiness-areas";
 import { logSafeError } from "@/lib/log/safe-error";
 import { createUseCase } from "@/lib/db/queries/use-cases";
 import { generateAiReadinessIntelligence } from "@/lib/ai-readiness/intelligence";
@@ -555,7 +555,11 @@ export async function updateAiReadinessThresholdAction(
       expectedRespondents: "Un numero intero, da 1 in su.",
     });
   }
-  await updateAiReadinessAssessment(assessmentId, { aggregationThreshold: raw });
+  // (Decisione del titolare: si blocca quando rivela) Con la soglia, dalla prima risposta inviata, anche la più bassa in
+  // vigore da allora: il controllo dei raggruppamenti la usa, così alzare la soglia, spostare una persona e riabbassarla
+  // non rivela niente. Abbassare e alzare restano permessi; i risultati si vedono con la soglia di adesso.
+  const written = await writeAggregationThreshold({ assessmentId, threshold: raw });
+  if (!written.ok) return errorState(written.reason === "missing" ? "Rilevazione non trovata." : READINESS_TEXT.settings.thresholdChanged);
   // (Ondata 7b) Solo la chiave delle risposte attese: le altre di `scoringConfig` (le copie del link) restano.
   if (expected != null) await mergeAssessmentScoringConfig(assessmentId, { expectedRespondents: expected });
   await recomputeAiReadinessScores(assessmentId);
@@ -565,7 +569,7 @@ export async function updateAiReadinessThresholdAction(
     assessmentId,
     actorUserId: manager.session.user.id,
     eventType: "settings_changed",
-    eventPayload: { aggregationThreshold: raw },
+    eventPayload: { aggregationThreshold: raw, thresholdFloor: written.floor },
   });
   revalidatePath(`/dashboard/${workspaceId}/ai-readiness`);
   return {

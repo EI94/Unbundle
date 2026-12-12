@@ -35,6 +35,10 @@ import {
   planResolve,
   planRespondentArea,
   summarizeAreas,
+  THRESHOLD_FLOOR_KEY,
+  nextThresholdFloor,
+  regroupThreshold,
+  thresholdFloorOf,
   type ReadinessAreasConfig,
 } from "./areas.ts";
 import { AI_READINESS_SYSTEM_TEMPLATE } from "./default-template.ts";
@@ -494,3 +498,45 @@ test("(owner's rule) one check for every regrouping: the switch, renames and gro
   }
 });
 
+
+test("(owner's rule) moving the threshold never gets round the check: it keeps the lowest threshold in effect since the first submitted questionnaire", () => {
+  const many = (prefix: string, unit: string | null, n: number, answered = true) => Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}`, unit, answered }));
+  // Dove sta: `scoringConfig.thresholdFloor`, un intero da 1 in su; un valore strano non vale.
+  assert.equal(THRESHOLD_FLOOR_KEY, "thresholdFloor");
+  assert.equal(thresholdFloorOf({ thresholdFloor: 3, areas: {} }), 3);
+  for (const odd of [0, -2, 2.5, "3", null, undefined, true, [3], { n: 3 }, Number.MAX_VALUE]) assert.equal(thresholdFloorOf({ thresholdFloor: odd }), null, String(odd));
+  assert.equal(thresholdFloorOf(null), null);
+  assert.equal(thresholdFloorOf([3]), null);
+  // La soglia del controllo: la più bassa fra quella di adesso e quella salvata.
+  assert.equal(regroupThreshold(50, 3), 3);
+  assert.equal(regroupThreshold(3, null), 3, "nessuna salvata: quella di adesso");
+  assert.equal(regroupThreshold(5, 8), 5, "una salvata più alta di adesso non conta");
+  // Che cosa si salva cambiando la soglia: prima della prima risposta inviata niente (la soglia si sposta libera).
+  assert.equal(nextThresholdFloor({ submitted: false, stored: null, current: 3, next: 50 }), null);
+  assert.equal(nextThresholdFloor({ submitted: false, stored: 4, current: 4, next: 50 }), 4, "una già salvata resta");
+  // Con una risposta inviata: la più bassa fra quella salvata (se no la soglia di prima), quella di prima e la nuova.
+  assert.equal(nextThresholdFloor({ submitted: true, stored: null, current: 3, next: 50 }), 3, "si alza: resta quella di prima");
+  assert.equal(nextThresholdFloor({ submitted: true, stored: 3, current: 50, next: 3 }), 3, "si riabbassa: resta 3");
+  assert.equal(nextThresholdFloor({ submitted: true, stored: 3, current: 3, next: 2 }), 2, "più bassa che mai (nominativa): scende");
+  assert.equal(nextThresholdFloor({ submitted: true, stored: null, current: 5, next: 5 }), 5);
+  assert.equal(nextThresholdFloor({ submitted: true, stored: 5, current: 3, next: 50 }), 3, "il codice di prima l'ha abbassata senza scriverlo: conta anche quella di prima");
+
+  // Il caso della revisione: k = 3, Vendite si vede con 4 persone (p e altre 3), Finanza con 3. Si alza k a 50: con la
+  // soglia di adesso sola lo spostamento di p passava (a 50 nessun gruppo si vede); riabbassata a 3, Vendite direbbe 3 e
+  // la differenza sarebbe p. Con la soglia del controllo, 3: rifiutato, anche nel menu.
+  const on = cfg(["Vendite", "Finanza"]);
+  const people = [{ id: "p", unit: "Vendite", answered: true }, ...many("v", "Vendite", 3), ...many("f", "Finanza", 3), { id: "q", unit: "Vendite", answered: false }];
+  assert.deepEqual(respondentMoveCheck({ people, respondentId: "p", toUnit: "Finanza", config: on, threshold: 50 }), { ok: true }, "con la soglia di adesso sola passava");
+  const floor = nextThresholdFloor({ submitted: true, stored: null, current: 3, next: 50 });
+  const k = regroupThreshold(50, floor);
+  assert.equal(k, 3);
+  assert.deepEqual(respondentMoveCheck({ people, respondentId: "p", toUnit: "Finanza", config: on, threshold: k }), { ok: false, reason: "reveals" });
+  assert.deepEqual(respondentMoveCheck({ people, respondentId: "p", toUnit: null, config: on, threshold: k }), { ok: false, reason: "reveals" }, "anche verso «Trasversale»");
+  assert.deepEqual(blockedMoveChoices(people, on, k).get("p"), [AREA_TRANSVERSAL, areaChoice("area0001")]);
+  assert.deepEqual(respondentMoveCheck({ people, respondentId: "q", toUnit: "Finanza", config: on, threshold: k }), { ok: true }, "chi non ha risposto si sposta sempre");
+  // Anche i gruppi spostati insieme: accendere le aree con «VENDITE» scritto da una persona sola, a k = 50 dopo k = 3.
+  const variants = [...many("s", "Vendite", 4), ...many("x", "VENDITE", 1)];
+  const off = cfg(["Vendite"], { enabled: false });
+  assert.deepEqual(regroupingReveals({ people: variants, unitAfter: (p) => p.unit, before: off, after: cfg(["Vendite"]), threshold: 50 }), { ok: true });
+  assert.deepEqual(regroupingReveals({ people: variants, unitAfter: (p) => p.unit, before: off, after: cfg(["Vendite"]), threshold: k }), { ok: false, people: 1 });
+});

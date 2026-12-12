@@ -475,3 +475,76 @@ test("(owner's rule) one check in the one write: the switch, renames with the ar
   assert.equal(rules.AREA_ERRORS.revealsChange("options"), "Ora non si può: si capirebbero le risposte di singole persone. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
   await q(`DELETE FROM ai_readiness_assessments WHERE id = ANY($1::uuid[])`, [made]);
 });
+
+test("(owner's rule) moving the threshold does not get round «block when it reveals»: the check keeps the lowest threshold in effect since the first submitted questionnaire", opts, async () => {
+  const template = await air.ensureAiReadinessSystemTemplate();
+  const list = [{ id: `sogliav${suffix}`, name: "Vendite" }, { id: `sogliaf${suffix}`, name: "Finanza" }];
+  const make = async () =>
+    (await air.createAiReadinessAssessment({ organizationId: ids.org, workspaceId: ids.ws, templateId: template.id, name: "Rilevazione della soglia", status: "open", aggregationThreshold: 3, scoringConfig: { expectedRespondents: 12, areas: { enabled: true, allowOther: false, list, transversal: [] } } })).id;
+  const stored = async (id: string) => {
+    const [row] = await q(`SELECT aggregation_threshold AS k, scoring_config -> 'thresholdFloor' AS floor, scoring_config -> 'expectedRespondents' AS expected, scoring_config -> 'areas' -> 'list' AS list FROM ai_readiness_assessments WHERE id = $1`, [id]);
+    return { k: Number(row.k), floor: row.floor ?? null, expected: row.expected, areas: (row.list as unknown[]).length };
+  };
+  const E = await make();
+  // Prima della prima risposta inviata la soglia si sposta libera: niente salvato (una bozza non conta).
+  await person("Vendite", { assessment: E, draft: true });
+  assert.deepEqual(await db.writeAggregationThreshold({ assessmentId: E, threshold: 10 }), { ok: true, floor: null });
+  assert.deepEqual(await stored(E), { k: 10, floor: null, expected: 12, areas: 2 });
+  assert.deepEqual(await db.writeAggregationThreshold({ assessmentId: E, threshold: 3 }), { ok: true, floor: null });
+
+  // Vendite 4 risposte (P fra loro), Finanza 3, e una persona che non ha ancora risposto.
+  const P = await person("Vendite", { assessment: E });
+  for (let n = 0; n < 3; n++) await person("Vendite", { assessment: E });
+  for (let n = 0; n < 3; n++) await person("Finanza", { assessment: E });
+  const waiting = await person("Finanza", { assessment: E, submitted: false });
+  const vendite = async () => {
+    const unit = (await air.getAiReadinessDashboard(E))!.units.find((u) => u.unit === "Vendite")!;
+    return [unit.respondentCount, unit.aggregationThresholdMet];
+  };
+  assert.deepEqual(await vendite(), [4, true], "con k = 3 Vendite si vede con 4");
+
+  // Il caso della revisione: k a 50 (a 50 nessun gruppo si vede), P spostata, k di nuovo a 3: Vendite direbbe 3 e la
+  // differenza sarebbe P. La soglia più bassa resta 3 e il controllo la usa: lo spostamento si rifiuta.
+  assert.deepEqual(await db.writeAggregationThreshold({ assessmentId: E, threshold: 50 }), { ok: true, floor: 3 });
+  assert.deepEqual(await stored(E), { k: 50, floor: 3, expected: 12, areas: 2 }, "le altre chiavi restano");
+  assert.deepEqual(await vendite(), [4, false], "i risultati seguono la soglia di adesso");
+  const state = (await db.readMoveState(E))!;
+  assert.equal(state.threshold, 3, "il controllo usa la più bassa");
+  assert.deepEqual(await db.moveRespondentArea({ assessmentId: E, respondentId: P, unit: "Finanza" }), { ok: false, reason: "reveals" });
+  assert.deepEqual(await db.moveRespondentArea({ assessmentId: E, respondentId: P, unit: null }), { ok: false, reason: "reveals" }, "anche verso «Trasversale»");
+  assert.deepEqual(rules.blockedMoveChoices(state.people, state.config, state.threshold, state.questions).get(P), [rules.AREA_TRANSVERSAL, rules.areaChoice(list[1].id)], "il menu lo sa già");
+  assert.deepEqual(await db.moveRespondentArea({ assessmentId: E, respondentId: waiting, unit: "Vendite" }), { ok: true }, "chi non ha risposto si sposta sempre");
+  // Riabbassarla resta permesso (chi l'ha messa troppo alta la riabbassa per vedere i risultati): P non si è mai spostata.
+  assert.deepEqual(await db.writeAggregationThreshold({ assessmentId: E, threshold: 3 }), { ok: true, floor: 3 });
+  assert.deepEqual(await vendite(), [4, true]);
+  // Più bassa che mai (la soglia minima la decide l'azione): la più bassa scende, e rialzando resta.
+  assert.deepEqual(await db.writeAggregationThreshold({ assessmentId: E, threshold: 2 }), { ok: true, floor: 2 });
+  assert.deepEqual(await db.writeAggregationThreshold({ assessmentId: E, threshold: 20 }), { ok: true, floor: 2 });
+  assert.equal((await db.readMoveState(E))!.threshold, 2);
+
+  // Un cambio di soglia arrivato dopo la lettura: lo spostamento deciso prima non scrive (la soglia è nell'impronta)…
+  const before = (await db.readMoveState(E))!;
+  assert.ok((await db.writeAggregationThreshold({ assessmentId: E, threshold: 25 })).ok);
+  assert.equal(await db.writeRespondentMove({ assessmentId: E, respondentId: waiting, unit: "Finanza", fingerprint: before.fingerprint }), false);
+  // … e nemmeno quando cambia solo la più bassa (qui scritta a mano: l'app la scrive solo con la soglia).
+  const again = (await db.readMoveState(E))!;
+  await q(`UPDATE ai_readiness_assessments SET scoring_config = jsonb_set(scoring_config, '{thresholdFloor}', '1'::jsonb) WHERE id = $1`, [E]);
+  assert.equal(await db.writeRespondentMove({ assessmentId: E, respondentId: waiting, unit: "Finanza", fingerprint: again.fingerprint }), false);
+  assert.equal((await db.readMoveState(E))!.threshold, 1);
+
+  // Il primo questionario inviato fra la lettura e la scrittura del cambio di soglia: il tentativo non scrive, il cambio
+  // rilegge e salva la più bassa.
+  const F = await make();
+  const read = (await db.readThresholdState(F))!;
+  assert.deepEqual(read, { threshold: 3, floorRaw: null, submitted: false });
+  await person("Vendite", { assessment: F });
+  assert.deepEqual(await db.tryWriteAggregationThreshold({ assessmentId: F, before: read, threshold: 50 }), { written: false, floor: null });
+  assert.deepEqual(await stored(F), { k: 3, floor: null, expected: 12, areas: 2 }, "niente scritto");
+  assert.deepEqual(await db.writeAggregationThreshold({ assessmentId: F, threshold: 50 }), { ok: true, floor: 3 });
+  // Un altro cambio di soglia fra la lettura e la scrittura: nemmeno.
+  const stale = (await db.readThresholdState(F))!;
+  assert.ok((await db.writeAggregationThreshold({ assessmentId: F, threshold: 40 })).ok);
+  assert.equal((await db.tryWriteAggregationThreshold({ assessmentId: F, before: stale, threshold: 60 })).written, false);
+  assert.deepEqual(await db.writeAggregationThreshold({ assessmentId: randomUUID(), threshold: 5 }), { ok: false, reason: "missing" });
+  await q(`DELETE FROM ai_readiness_assessments WHERE id = ANY($1::uuid[])`, [[E, F]]);
+});

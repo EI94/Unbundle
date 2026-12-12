@@ -3,12 +3,16 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "..";
 import { ensureDbSchema } from "../ensure-schema";
 import {
+  THRESHOLD_FLOOR_KEY,
   areaSpellings,
   areasActive,
   areasConfigOf,
   areasConfigValue,
+  nextThresholdFloor,
   openStartArea,
+  regroupThreshold,
   regroupingReveals,
+  thresholdFloorOf,
   type AreaPerson,
   type AreaPlan,
   type ChoiceScope,
@@ -78,7 +82,8 @@ export type RegroupResult = { ok: true; moved: number } | { ok: false; reason: "
  * (Decisione del titolare: si blocca quando rivela) La scrittura unica di tutto ciò che può cambiare come si
  * raggruppano, nella lettura per area, le persone che hanno già risposto: l'elenco (`areas`, solo se è ancora quello
  * letto) e l'area delle persone (`move`: tutte le grafie di un'area verso un nome, o una persona sola). Prima il
- * controllo unico (`regroupingReveals`) sullo stato letto (`state`: le risposte, la soglia e le aree di adesso); poi, in
+ * controllo unico (`regroupingReveals`) sullo stato letto (`state`: le risposte, la soglia del controllo e le aree di
+ * adesso); poi, in
  * una transazione che tiene ferme la rilevazione e le sue risposte, l'istruzione scrive solo se lo stato è ancora
  * quello (la sua impronta): una risposta o un cambio arrivati nel frattempo fanno riprovare. Nessuna strada la salta:
  * l'elenco e le persone si scrivono solo da qui.
@@ -218,16 +223,19 @@ RETURNING a.id`);
 }
 
 /**
- * L'impronta dello stato su cui si decide «Cambia area»: chi c'è, con quale area, chi ha inviato le risposte, la soglia,
- * le aree della rilevazione e (P6) le sue domande (quali sono a scelta, con le loro aree). La stessa espressione si legge
- * prima della decisione e si ricontrolla nella scrittura. Le risposte inviate non cambiano più: bastano chi le ha inviate.
+ * L'impronta dello stato su cui si decide «Cambia area»: chi c'è, con quale area, chi ha inviato le risposte, la soglia e
+ * la più bassa in vigore dalla prima risposta inviata (`thresholdFloor`: un cambio di soglia arrivato nel frattempo fa
+ * riprovare), le aree della rilevazione e (P6) le sue domande (quali sono a scelta, con le loro aree). La stessa
+ * espressione si legge prima della decisione e si ricontrolla nella scrittura. Le risposte inviate non cambiano più:
+ * bastano chi le ha inviate.
  */
 function moveFingerprint(assessmentId: string) {
   return sql`(SELECT md5(
     coalesce((SELECT string_agg(r.id::text || '|' || coalesce(r.organization_unit, '') || '|' ||
         (EXISTS (SELECT 1 FROM ai_readiness_responses x WHERE x.respondent_id = r.id AND x.status = 'submitted'))::text, ',' ORDER BY r.id)
       FROM ai_readiness_respondents r WHERE r.assessment_id = ${assessmentId}::uuid AND r.invite_status <> ${ERASED}), '')
-    || '#' || a.aggregation_threshold::text || '#' || coalesce(a.scoring_config -> 'areas', 'null'::jsonb)::text
+    || '#' || a.aggregation_threshold::text || '#' || coalesce(a.scoring_config -> 'thresholdFloor', 'null'::jsonb)::text
+    || '#' || coalesce(a.scoring_config -> 'areas', 'null'::jsonb)::text
     || '#' || coalesce(a.scoring_config -> 'templateOverrides', 'null'::jsonb)::text
     || '#' || coalesce(a.scoring_config -> 'choiceQuestions', 'null'::jsonb)::text)
   FROM ai_readiness_assessments a WHERE a.id = ${assessmentId}::uuid)`;
@@ -236,6 +244,11 @@ function moveFingerprint(assessmentId: string) {
 export interface MoveState {
   /** (P6) Per chi ha inviato le risposte, anche le domande a scelta aggiunte a cui ha risposto (`choices`). */
   people: MovePerson[];
+  /**
+   * La soglia del controllo (`regroupThreshold`): la più bassa fra quella di adesso e la più bassa in vigore dalla prima
+   * risposta inviata (`scoring_config.thresholdFloor`). La usano la scrittura unica e il menu di «Cambia area»; i
+   * risultati si vedono con la soglia di adesso.
+   */
   threshold: number;
   config: ReadinessAreasConfig;
   /** (P6) Le domande a scelta aggiunte, con le loro aree. */
@@ -281,12 +294,73 @@ WHERE a.id = ${assessmentId}::uuid`);
       const choices = answered ? scopes.filter((s) => chosenValues(s.question, custom.find((c) => c.q === s.id)?.v).length > 0).map((s) => s.id) : [];
       return { id: String(p.id), unit: typeof p.unit === "string" ? p.unit : null, answered, ...(choices.length ? { choices } : {}) };
     }),
-    threshold: Number(row.threshold),
+    threshold: regroupThreshold(Number(row.threshold), thresholdFloorOf(scoringConfig)),
     config: areasConfigOf(row.scoring_config),
     questions: scopes.map(({ id, areaIds }) => ({ id, areaIds: [...areaIds] })),
     base,
     fingerprint: String(row.fingerprint),
   };
+}
+
+/** La soglia di una rilevazione come la legge il suo cambio (`writeAggregationThreshold`). */
+export interface ThresholdState {
+  threshold: number;
+  /** `scoring_config.thresholdFloor` com'è salvato (JSON), per il confronto della scrittura. */
+  floorRaw: unknown;
+  /** C'è almeno un questionario inviato. */
+  submitted: boolean;
+}
+
+/** La soglia, la più bassa salvata (com'è) e se c'è almeno un questionario inviato, letti insieme. */
+export async function readThresholdState(assessmentId: string): Promise<ThresholdState | null> {
+  if (!UUID.test(assessmentId)) return null;
+  await ensureDbSchema();
+  const { rows } = await db.execute(sql`SELECT a.aggregation_threshold AS threshold, a.scoring_config -> 'thresholdFloor' AS floor,
+  EXISTS (SELECT 1 FROM ai_readiness_responses x WHERE x.assessment_id = a.id AND x.status = 'submitted') AS submitted
+FROM ai_readiness_assessments a WHERE a.id = ${assessmentId}::uuid`);
+  const row = rows[0] as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return { threshold: Number(row.threshold), floorRaw: row.floor ?? null, submitted: row.submitted === true };
+}
+
+/**
+ * Un tentativo del cambio di soglia, dallo stato letto (`before`): la soglia nuova e, con almeno un questionario
+ * inviato, la più bassa in vigore da allora (`nextThresholdFloor`, nella chiave `thresholdFloor` di `scoring_config`; le
+ * altre chiavi restano). Scrive solo se la soglia, la più bassa salvata e «c'è un questionario inviato» sono ancora quelli
+ * letti: un altro cambio di soglia o il primo questionario inviato arrivati nel frattempo non scrivono niente.
+ */
+export async function tryWriteAggregationThreshold(i: { assessmentId: string; before: ThresholdState; threshold: number }): Promise<{ written: boolean; floor: number | null }> {
+  const floor = nextThresholdFloor({ submitted: i.before.submitted, stored: thresholdFloorOf({ [THRESHOLD_FLOOR_KEY]: i.before.floorRaw }), current: i.before.threshold, next: i.threshold });
+  if (!UUID.test(i.assessmentId) || !Number.isSafeInteger(i.threshold)) return { written: false, floor };
+  await ensureDbSchema();
+  const { rows } = await db.execute(sql`UPDATE ai_readiness_assessments a
+SET aggregation_threshold = ${i.threshold},
+    scoring_config = CASE WHEN ${floor !== null} THEN jsonb_set(coalesce(a.scoring_config, '{}'::jsonb), '{thresholdFloor}', to_jsonb(${floor ?? 0}::int), true) ELSE a.scoring_config END,
+    updated_at = (now() AT TIME ZONE 'UTC')
+WHERE a.id = ${i.assessmentId}::uuid AND a.aggregation_threshold = ${i.before.threshold}
+  AND coalesce(a.scoring_config -> 'thresholdFloor', 'null'::jsonb) = ${JSON.stringify(i.before.floorRaw ?? null)}::jsonb
+  AND (${i.before.submitted} OR NOT EXISTS (SELECT 1 FROM ai_readiness_responses x WHERE x.assessment_id = a.id AND x.status = 'submitted'))
+RETURNING a.id`);
+  return { written: rows.length === 1, floor };
+}
+
+/**
+ * (Decisione del titolare: si blocca quando rivela) Il cambio della soglia di una rilevazione: la soglia nuova e, con
+ * almeno un questionario inviato, la più bassa in vigore da allora, che il controllo unico dei raggruppamenti e il menu
+ * di «Cambia area» usano (`regroupThreshold`). Alzare la soglia, spostare e riabbassarla non rivela niente. Abbassare e
+ * alzare restano permessi: chi ha messo la soglia troppo alta la riabbassa per vedere i risultati. Legge e scrive con il
+ * confronto (`tryWriteAggregationThreshold`); se nel frattempo è cambiato qualcosa, rilegge, al più tre volte.
+ * L'impronta dei raggruppamenti comprende la soglia e la più bassa: un raggruppamento deciso prima di questo cambio non
+ * scrive. `floor`: la più bassa salvata dopo il cambio (null: nessuna).
+ */
+export async function writeAggregationThreshold(i: { assessmentId: string; threshold: number }): Promise<{ ok: true; floor: number | null } | { ok: false; reason: "missing" | "changed" }> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const before = await readThresholdState(i.assessmentId);
+    if (!before) return { ok: false, reason: "missing" };
+    const written = await tryWriteAggregationThreshold({ assessmentId: i.assessmentId, before, threshold: i.threshold });
+    if (written.written) return { ok: true, floor: written.floor };
+  }
+  return { ok: false, reason: "changed" };
 }
 
 /**

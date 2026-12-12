@@ -234,6 +234,8 @@ export const READINESS_TEXT = Object.freeze({
     thresholdHint: (min: number) => `Da ${formatCount(min)} a 50: sotto la soglia le aree non si vedono.`,
     expected: "Risposte attese",
     expectedHint: "Facoltativo: serve per la riga sotto il titolo e per il report.",
+    /** Un altro cambio di soglia è arrivato mentre si salvava (tre volte di fila): niente scritto. */
+    thresholdChanged: "La soglia è cambiata nel frattempo: riprova.",
     save: "Salva",
     saving: "Salvo…",
     readThreshold: (t: number) => `Risultati da ${formatCount(t)} risposte`,

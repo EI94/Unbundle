@@ -229,6 +229,7 @@ export default async function AiReadinessPage({
     // (Decisione del titolare) Per chi ha già risposto, le aree in cui spostarlo ora renderebbe riconoscibile il suo
     // punteggio: nel menu di «Cambia area» restano spente, con il motivo. Solo a chi gestisce; il server ricontrolla.
     // (P6) Anche i conteggi delle domande a scelta limitate ad alcune aree. (Privacy) Solo le scelte spente, mai il perché.
+    // La soglia è quella del controllo (`moves.threshold`: la più bassa dalla prima risposta inviata), come nella scrittura.
     const moves = manages && activeAreas ? await readMoveState(assessment.id) : null;
     const blocked = moves ? blockedMoveChoices(moves.people, moves.config, moves.threshold, moves.questions ?? []) : new Map<string, string[]>();
     body = (

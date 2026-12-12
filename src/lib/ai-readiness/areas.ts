@@ -525,7 +525,49 @@ export function inChoiceScope(unit: string | null | undefined, cfg: ReadinessAre
   return placed?.kind === "area" && areaIds.includes(placed.id);
 }
 
-/** Lo spostamento di una persona verso `toUnit` (null: nessuna area), con le risposte e la soglia di adesso. */
+// ── La soglia del controllo (decisione del titolare: si blocca quando rivela) ────────────────────────────────────────
+
+/** La chiave di `scoringConfig` con la soglia più bassa in vigore dalla prima risposta inviata (`thresholdFloorOf`). */
+export const THRESHOLD_FLOOR_KEY = "thresholdFloor";
+
+/**
+ * La soglia più bassa in vigore dalla prima risposta inviata, com'è salvata (`scoringConfig.thresholdFloor`): un intero da
+ * 1 in su. null quando non c'è (la soglia non è cambiata da quando ci sono risposte inviate, o è cambiata prima di questo
+ * controllo) o è un valore strano.
+ */
+export function thresholdFloorOf(scoringConfig: unknown): number | null {
+  const root = scoringConfig && typeof scoringConfig === "object" && !Array.isArray(scoringConfig) ? (scoringConfig as Record<string, unknown>) : {};
+  const raw = root[THRESHOLD_FLOOR_KEY];
+  return typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 1 ? raw : null;
+}
+
+/**
+ * La soglia del controllo unico (`regroupingReveals`) e del menu di «Cambia area»: la più bassa fra quella di adesso e la
+ * più bassa in vigore dalla prima risposta inviata (`floor`). Chi ha visto i risultati con la soglia bassa li ricorda:
+ * con k = 3 «Vendite» si vede con 4 persone; si alza k a 50, si sposta una persona (a 50 nessun gruppo si vede), si
+ * riabbassa a 3 e «Vendite» dice 3: la differenza sarebbe la persona spostata. Il controllo fa come se la soglia fosse la
+ * più bassa usata. I risultati si vedono sempre con la soglia di adesso.
+ */
+export function regroupThreshold(current: number, floor: number | null): number {
+  return floor !== null && floor < current ? floor : current;
+}
+
+/**
+ * La soglia più bassa da salvare quando la soglia passa da `current` a `next`. Con almeno una risposta inviata: la più
+ * bassa fra quella salvata (se non c'è, la soglia di prima), la soglia di prima e la nuova; la soglia di prima conta
+ * anche quando una salvata c'è, perché il codice di prima (un ritorno indietro) può averla abbassata senza scriverlo.
+ * Senza risposte inviate resta com'è: nessun gruppo si è ancora visto, la soglia si sposta libera. Abbassare e alzare la
+ * soglia restano permessi.
+ */
+export function nextThresholdFloor(i: { submitted: boolean; stored: number | null; current: number; next: number }): number | null {
+  if (!i.submitted) return i.stored;
+  return Math.min(i.stored ?? i.current, i.current, i.next);
+}
+
+/**
+ * Lo spostamento di una persona verso `toUnit` (null: nessuna area), con le risposte di adesso e la soglia del controllo
+ * (`regroupThreshold`).
+ */
 export function respondentMoveCheck(i: {
   people: readonly MovePerson[];
   respondentId: string;
@@ -548,7 +590,8 @@ export function respondentMoveCheck(i: {
  * (Decisione del titolare: si blocca quando rivela) Il controllo unico di ogni scrittura che può cambiare come si
  * raggruppano, nella lettura per area, le persone che hanno già risposto: «Cambia area», rinominare, accendere o
  * spegnere, abbinare, eliminare, aggiungere o copiare aree, «Fanne una nuova area», «Trasversale». Con le risposte di
- * adesso e la soglia k, i gruppi della lettura prima e dopo sono insiemi di persone; un gruppo si vede quando è un gruppo
+ * adesso e la soglia del controllo k (`regroupThreshold`: la più bassa fra quella di adesso e quella più bassa in vigore
+ * dalla prima risposta inviata), i gruppi della lettura prima e dopo sono insiemi di persone; un gruppo si vede quando è un gruppo
  * della lettura («Trasversale», «Da abbinare» e un team che non si vede mai) con almeno k risposte. Si rifiuta quando un
  * gruppo che si vede prima e uno che si vede dopo, qualunque (chi guarda può confrontare «Sales» prima con «Vendite»
  * dopo), differiscono per almeno una e al massimo k − 1 persone: la differenza è il loro punteggio. Insiemi uguali vanno;
@@ -644,7 +687,8 @@ export function regroupingReveals(i: {
 
 /**
  * Per il menu di «Cambia area» (aree accese): le scelte in cui ogni persona che ha risposto non si può spostare ora,
- * «Trasversale (nessuna area)» compresa, come valori del menu. Le cifre si contano una volta per tutta la pagina. (P6)
+ * «Trasversale (nessuna area)» compresa, come valori del menu, con la soglia del controllo (`regroupThreshold`, la stessa
+ * della scrittura). Le cifre si contano una volta per tutta la pagina. (P6)
  * Anche i conteggi delle domande a scelta aggiunte (`questions`), con la forma corta di `moveRevealsScore`: chi esce dai
  * conteggi di una domanda che ha n risposte nelle sue aree rivela se n − 1 ≥ k; chi entra, se n ≥ k (i test la
  * confrontano con il controllo unico, persona per persona e scelta per scelta). (Privacy) Solo le scelte spente, mai il
