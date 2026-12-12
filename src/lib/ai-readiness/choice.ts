@@ -68,12 +68,15 @@ export interface ChoiceOption {
 }
 
 /**
- * (Igiene dei dati) I caratteri che non si vedono: quelli che girano il verso del testo (bidi: U+202A-U+202E,
- * U+2066-U+2069, U+200E, U+200F, U+061C), quelli a larghezza zero (U+200B-U+200D, U+2060-U+2064, U+FEFF), il trattino
- * morbido e i riempitivi che sembrano spazi vuoti. Con loro due opzioni uguali a vederle sarebbero diverse, o un testo
- * si leggerebbe al contrario nei risultati e nei file.
+ * (Igiene dei dati) I caratteri che non si vedono. Quelli che Unicode dice di non mostrare (`Default_Ignorable_Code_Point`):
+ * quelli che girano il verso del testo (bidi: U+202A-U+202E, U+2066-U+2069, U+200E, U+200F, U+061C), quelli a larghezza
+ * zero (U+200B-U+200D, U+2060-U+2064, U+FEFF), il trattino morbido (U+00AD), i riempitivi hangul (U+115F, U+1160, U+3164,
+ * U+FFA0), U+180E, il segno di unione U+034F, i selettori di variante (U+FE00-U+FE0F, U+E0100-U+E01EF) e i caratteri tag
+ * (U+E0000-U+E007F). In più i simboli vuoti che sembrano spazi: il braille vuoto (U+2800) e U+1D159. Con loro due opzioni
+ * uguali a vederle sarebbero diverse, un testo sembrerebbe vuoto o si leggerebbe al contrario nei risultati e nei file.
+ * Il testo italiano (lettere accentate, apostrofi, «», —, …) e gli spazi restano; un'emoji composta perde l'unione.
  */
-const INVISIBLE = /[\u00AD\u061C\u115F\u1160\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\u3164\uFEFF\uFFA0]/g;
+const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/gu;
 
 /** Un testo scritto da una persona, senza i caratteri che non si vedono (`INVISIBLE`). */
 export function stripInvisible(text: string): string {
@@ -88,6 +91,21 @@ export function cleanOptionLabel(label: string): string {
 /** Il testo o l'aiuto di una domanda, come si salva: senza caratteri che non si vedono e senza spazi ai bordi. */
 export function cleanQuestionText(text: string): string {
   return stripInvisible(text).trim();
+}
+
+/** (Igiene dei dati) Un livello di una scala: al massimo 160 caratteri. */
+export const LEVEL_LABEL_MAX = 160;
+
+/**
+ * (Igiene dei dati) I cinque livelli di una scala dal modulo (`level1`…`level5`), come il testo della domanda: senza
+ * caratteri che non si vedono, senza spazi ai bordi, al massimo 160 caratteri. Tutti vuoti: undefined (i livelli di
+ * sempre); solo alcuni: null (si scrivono tutti o nessuno). Un livello fatto solo di caratteri che non si vedono è vuoto.
+ */
+export function levelLabelsFrom(values: readonly unknown[]): Array<{ value: number; label: string }> | null | undefined {
+  const labels = [0, 1, 2, 3, 4].map((i) => (typeof values[i] === "string" ? cleanQuestionText(values[i] as string).slice(0, LEVEL_LABEL_MAX) : ""));
+  if (labels.every((label) => label.length === 0)) return undefined;
+  if (labels.some((label) => label.length === 0)) return null;
+  return labels.map((label, i) => ({ value: i + 1, label }));
 }
 
 const optionKey = (label: string) => cleanOptionLabel(label).toLowerCase();

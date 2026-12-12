@@ -4,6 +4,7 @@ import * as XLSX from "xlsx";
 import { AI_READINESS_SYSTEM_TEMPLATE } from "./default-template.ts";
 import {
   CHOICE_OTHER,
+  LEVEL_LABEL_MAX,
   canLimitByArea,
   choiceAnswered,
   choiceNeedsNoAnswers,
@@ -17,6 +18,7 @@ import {
   isAddedChoice,
   isOtherLabel,
   isScoredQuestion,
+  levelLabelsFrom,
   optionRowsFrom,
   planChoice,
   planQuestionAreas,
@@ -27,6 +29,7 @@ import {
   sameAreaIds,
   startAreaOf,
   storedChoiceOptions,
+  stripInvisible,
 } from "./choice.ts";
 import { AREA_ERRORS, AREA_TRANSVERSAL, areaChoice, blockedMoveChoices, normalizeAreaName, regroupingReveals, respondentMoveCheck, type ChoiceScope, type MovePerson, type ReadinessAreasConfig } from "./areas.ts";
 import { CHOICE_QUESTIONS_KEY, applyTemplateOverrides, filterTemplateDefinition, templateOverridesFromScoringConfig, templateOverridesStorage, type AiReadinessCustomQuestion } from "./template-scope.ts";
@@ -206,6 +209,35 @@ test("(P1) options: 2-20, at most 120 characters, no duplicates without case, st
   assert.equal(cleanQuestionText("  \u202eQuanto usi\u200b l'AI?\u2066 "), "Quanto usi l'AI?");
   assert.equal(cleanOtherText("Un \u202eCRM\u202c   nostro\u200b"), "Un CRM nostro");
   assert.equal(cleanOptionLabel("Foglio\u00ad di\u2060 calcolo"), "Foglio di calcolo");
+});
+
+test("(data hygiene) invisible characters: also the braille blank, the tag characters and the other blank-looking ones, in options, «Altro», questions and scale levels; Italian text stays", () => {
+  const hidden = "\u2800\u{E0001}\u{E0041}\u{E007F}\u00AD\u034F\u115F\u1160\u180E\u2060\u2061\u2062\u2063\u2064\u3164\uFE0F\uFEFF\uFFA0\u{1D159}\u200B\u202E\u2066";
+  assert.equal(stripInvisible(`S${hidden}ì`), "Sì");
+  assert.equal(cleanOptionLabel(hidden), "", "un'opzione fatta solo di caratteri che non si vedono è vuota");
+  assert.equal(cleanQuestionText(` ${hidden} `), "");
+  assert.equal(cleanOtherText(`Un CRM${hidden} nostro`), "Un CRM nostro");
+  // Il testo italiano resta com'è; gli spazi restano spazi.
+  const italian = "Perché è così? Sì, l’àncora dell’azienda — «virgolette» … È già il 50 % ‘ok’ “sì” Ò ù";
+  assert.equal(stripInvisible(italian), italian);
+  assert.equal(cleanQuestionText(`  ${italian} `), italian);
+  assert.equal(cleanOptionLabel("Sì,  grazie\u00a0mille"), "Sì, grazie mille");
+  // Due opzioni uguali a vederle sono uguali.
+  const twins = planChoice({ existing: null, input: { type: "single_choice", rows: optionRowsFrom(["", ""], ["Sì", "S\u2800ì\u{E0020}"]), allowOther: false, maxChoices: "" }, answered: false });
+  assert.deepEqual(twins, { ok: false, error: CH.errors.duplicate("Sì"), field: "options" });
+  // I cinque livelli di una scala, come il testo della domanda.
+  assert.equal(LEVEL_LABEL_MAX, 160);
+  assert.deepEqual(levelLabelsFrom(["Per niente\u2800", "\u{E0041}Poco", " Abbastanza ", "Molto\u200b", "Del tutto\u202e"]), [
+    { value: 1, label: "Per niente" },
+    { value: 2, label: "Poco" },
+    { value: 3, label: "Abbastanza" },
+    { value: 4, label: "Molto" },
+    { value: 5, label: "Del tutto" },
+  ]);
+  assert.equal(levelLabelsFrom(["", "", "", "", ""]), undefined, "tutti vuoti: i livelli di sempre");
+  assert.equal(levelLabelsFrom(["\u2800", "\u200b", " ", "\u{E0020}", null]), undefined, "fatti solo di caratteri che non si vedono: vuoti");
+  assert.equal(levelLabelsFrom(["Uno", "\u2800", "Tre", "Quattro", "Cinque"]), null, "uno vuoto a vederlo: tutti o nessuno");
+  assert.equal(levelLabelsFrom(["x".repeat(200), "b", "c", "d", "e"])?.[0].label.length, 160);
 });
 
 test("(P1, privacy) with one submitted answer: the type, every option, «Altro» and the areas stay, the maximum never goes down; the refusal never says which option was chosen", () => {

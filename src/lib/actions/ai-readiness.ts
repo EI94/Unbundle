@@ -71,6 +71,7 @@ import {
   currentAreaId,
   isAddedChoice,
   isChoiceType,
+  levelLabelsFrom,
   optionRowsFrom,
   planChoice,
   planQuestionAreas,
@@ -583,12 +584,8 @@ export async function updateAiReadinessThresholdAction(
 /** Customizzazione per-assessment delle singole domande: rimuovi, modifica,
  *  ripristina o aggiungi (scala 0-5 o testo libero, per non rompere lo score). */
 function parseLevels(formData: FormData) {
-  const labels = [1, 2, 3, 4, 5].map((v) =>
-    formString(formData, `level${v}`).slice(0, 160)
-  );
-  if (labels.every((label) => label.length === 0)) return undefined;
-  if (labels.some((label) => label.length === 0)) return null; // parziali: errore
-  return labels.map((label, i) => ({ value: i + 1, label }));
+  // (Igiene dei dati) Come il testo della domanda: senza i caratteri che non si vedono. Parziali: null, un errore.
+  return levelLabelsFrom([1, 2, 3, 4, 5].map((v) => formData.get(`level${v}`)));
 }
 
 export async function customizeAssessmentQuestionAction(
