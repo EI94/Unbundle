@@ -268,8 +268,18 @@ export async function readExternalGrant(executor: UcExecutor, workspaceId: strin
 }
 
 /**
- * In fila per persona e workspace: due «Aggiungi» insieme non mescolano due «Dove», e la riga `osservatore` di un dossier
- * nuovo non entra mentre «Togli» toglie le concessioni (`grantGuardStatements`).
+ * La chiave del lock di una persona in un workspace, come la compone `grantLockSql`: la stessa per ogni scrittura delle
+ * sue concessioni, anche per l'accettazione di un invito «Solo questo use case» (`acceptWorkspaceInvitation`,
+ * workspace-collaboration.ts), che la passa intera.
+ */
+export function externalBuildersLockKey(workspaceId: string, userId: string): string {
+  return `unbundle:external-builders:${workspaceId.toLowerCase()}:${userId.toLowerCase()}`;
+}
+
+/**
+ * In fila per persona e workspace: due «Aggiungi» insieme non mescolano due «Dove», la riga `osservatore` di un dossier
+ * nuovo non entra mentre «Togli» toglie le concessioni (`grantGuardStatements`), e (8.0d-2) un invito accettato mentre
+ * «Togli» lavora non lascia una concessione dietro di sé: l'accettazione prende lo stesso lock.
  */
 function grantLockSql(workspaceId: string, userId: string) {
   return toStatement(
