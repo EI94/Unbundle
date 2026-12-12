@@ -40,7 +40,7 @@ export const USE_CASE_NOTICE_TEXT = Object.freeze({
     compiti_pronti: "Ci sono compiti da prendere",
     // (Rilascio 8.1b) Una pull request di un caso è pronta da rivedere.
     pr_da_rivedere: "Una pull request da rivedere",
-    // (Rilascio 8.1b) Da GitHub è arrivata una proposta di compito: la decide qualcuno del team.
+    // (Rilascio 8.1b) Da GitHub o da Slack («Proponi come compito») è arrivata una proposta di compito: la decide qualcuno del team.
     compito_proposto: "Una proposta di compito",
     // (Rilascio 8.2a) Il banco di prova consiglia un altro modello per un ruolo; le evals di main sono sotto soglia, o
     // giù di 5 punti: il titolo vale per tutti e due gli avvisi.
