@@ -542,8 +542,27 @@ test("prendere e passare i compiti (8.1a): dopo l'approvazione; uno alla volta; 
   assert.deepEqual([prima.status, (prima.json.errore as Row).codice], [409, "progetto_non_approvato"]);
   const [project] = await q(`SELECT revision FROM use_case_projects WHERE use_case_id = $1 AND status = 'da_approvare'`, [ids.useCase]);
   assert.equal((await q(`SELECT count(*)::int AS n FROM use_case_notifications WHERE use_case_id = $1 AND kind = 'compiti_pronti'`, [ids.useCase]))[0].n, 0, "prima dell'approvazione, niente");
-  const approved = await factory.approveProject(exec, { kind: "persona", userId: ids.lead, roles: ["ls_lead"] }, { workspaceId: ids.ws, useCaseId: ids.useCase }, { revision: project.revision });
-  assert.ok(approved.ok);
+  // (setup approva) Il progetto si approva anche dalla CLI, con le regole della pagina: solo il responsabile del caso,
+  // con la revisione vista; il caso «pronto per lo sviluppo» passa a «in sviluppo».
+  const approva = (token: string, revisione: unknown) => post("setup", token, { caso: "PX-0042", azione: "approva", revisione });
+  const daChiCostruisce = await approva(tokens.analyst!, project.revision);
+  assert.deepEqual([daChiCostruisce.status, (daChiCostruisce.json.errore as Row).codice], [403, "permesso_negato"], "chi costruisce non approva");
+  assert.equal((await approva(tokens.owner!, project.revision)).status, 403, "il cliente non approva il progetto");
+  assert.equal((await approva(tokens.outsider!, project.revision)).status, 404, "chi non è nel team non vede il caso");
+  const vecchia = await approva(tokens.lead!, Number(project.revision) - 1);
+  assert.deepEqual([vecchia.status, (vecchia.json.errore as Row).codice], [409, "conflitto"], "una revisione vecchia no");
+  const [ancora] = await q(`SELECT status FROM use_case_projects WHERE use_case_id = $1 AND version = 1`, [ids.useCase]);
+  assert.equal(ancora.status, "da_approvare", "i rifiuti non scrivono");
+  const k = key();
+  const approved = await post("setup", tokens.lead!, { caso: "PX-0042", azione: "approva", revisione: project.revision }, k);
+  assert.deepEqual([approved.status, approved.json.versione, approved.json.spostato], [200, 1, true]);
+  assert.equal((await post("setup", tokens.lead!, { caso: "PX-0042", azione: "approva", revisione: project.revision }, k)).json.ripetuta, true, "la stessa richiesta risponde come la prima");
+  const dinuovo = await approva(tokens.lead!, project.revision);
+  assert.deepEqual([dinuovo.status, (dinuovo.json.errore as Row).codice], [409, "progetto_non_aperto"], "già approvato: niente da approvare");
+  const [approvato] = await q(`SELECT status, approved_by_user_id FROM use_case_projects WHERE use_case_id = $1 AND version = 1`, [ids.useCase]);
+  assert.deepEqual([approvato.status, approvato.approved_by_user_id], ["approvato", ids.lead]);
+  const [dossier] = await q(`SELECT status FROM uc_cases WHERE id = $1`, [ids.dossier]);
+  assert.equal(dossier.status, "in_sviluppo");
   // Con l'approvazione i compiti si prendono: lo sa chi costruisce, non chi ha approvato.
   const ready = await q(`SELECT recipient_user_id FROM use_case_notifications WHERE use_case_id = $1 AND kind = 'compiti_pronti'`, [ids.useCase]);
   assert.deepEqual(ready.map((r) => r.recipient_user_id), [ids.analyst]);
