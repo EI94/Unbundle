@@ -524,7 +524,7 @@ function people(spec: Array<[string | null, number, AiReadinessAnswer[]]>) {
   return spec.flatMap(([unit, n, answers]) => Array.from({ length: n }, () => ({ unit, answers })));
 }
 
-test("(P3, P4) counts per option with the percentage, only from the threshold; below, not even how many answered; «Altro» only as a count", () => {
+test("(P3, P4) counts per option with the percentage, only from the threshold; below, how many answered (owner's decision 12/12/2026) but no counts; «Altro» only as a count", () => {
   const all = people([
     ["Vendite", 3, [answer(Qcrm, "optcrm000001"), answer(Qtools, ["opttool00001", "opttool00002"])]],
     ["vendite", 1, [answer(Qcrm, "optcrm000002"), answer(Qtools, ["opttool00001"])]],
@@ -546,11 +546,12 @@ test("(P3, P4) counts per option with the percentage, only from the threshold; b
   // Strumenti, per tutti: 7 persone che hanno scelto qualcosa (chi non ha scelto niente non conta); la somma passa 100.
   assert.deepEqual([second.answered, second.limited, second.other], [7, false, null]);
   assert.deepEqual(second.options?.map((o) => [o.count, o.percent]), [[4, 57], [5, 71], [1, 14]]);
-  // Sotto la soglia niente: né i conteggi né quante persone hanno risposto (prima si diceva quante: per una domanda
-  // limitata ad aree piccole diceva chi aveva partecipato).
+  // Sotto la soglia quante persone hanno risposto, e nient'altro: né i conteggi per opzione né «Altro» (decisione del
+  // titolare, 12/12/2026: per una domanda limitata ad aree piccole dice quante hanno partecipato).
   const few = choiceResults({ questions: template.questions, people: all.slice(0, 4), areas: AREAS, threshold: 5 })[0];
-  assert.deepEqual([few.answered, few.visible, few.options, few.other], [null, false, null, null]);
-  assert.ok(!JSON.stringify(few).includes("4"), JSON.stringify(few));
+  assert.deepEqual([few.answered, few.visible, few.options, few.other], [4, false, null, null]);
+  assert.deepEqual(Object.keys(few).sort(), ["answered", "areas", "id", "label", "limited", "multiple", "options", "other", "visible"]);
+  assert.equal(choiceResults({ questions: template.questions, people: [], areas: AREAS, threshold: 5 })[0].answered, 0, "nessuna risposta: 0");
   // Aree spente: il limite non vale, contano tutti.
   assert.equal(choiceResults({ questions: template.questions, people: all, areas: { ...AREAS, enabled: false }, threshold: 5 })[0].answered, 7);
   // «Ci sono risposte» per le regole del modulo: in tutte le aree, anche fuori da quelle della domanda.
@@ -720,7 +721,7 @@ function exportPayload(includeRaw: boolean, threshold = 5): AiReadinessExportPay
   };
 }
 
-test("(P7) Excel: «Domande a scelta» with question, option, count and %; below the threshold one row without counts; «Altro» texts only in the single answers sheet", () => {
+test("(P7) Excel: «Domande a scelta» with question, option, count and %; below the threshold one row with how many answered and no counts; «Altro» texts only in the single answers sheet", () => {
   const book = XLSX.read(buildAiReadinessExcelBuffer(exportPayload(false)), { type: "buffer" });
   assert.ok(book.SheetNames.includes("Domande a scelta"));
   const rows = XLSX.utils.sheet_to_json(book.Sheets["Domande a scelta"], { header: 1 }) as unknown[][];
@@ -739,11 +740,11 @@ test("(P7) Excel: «Domande a scelta» with question, option, count and %; below
   const raw = XLSX.read(buildAiReadinessExcelBuffer(exportPayload(true)), { type: "buffer" });
   const answers = (XLSX.utils.sheet_to_json(raw.Sheets["Risposte singole"]) as Array<Record<string, unknown>>).map((row) => row.Risposta);
   assert.ok(answers.includes("Altro: Uno strumento segreto") && answers.includes("Foglio di calcolo") && answers.includes("Traduttore"), JSON.stringify(answers));
-  // Sotto la soglia: una riga, senza conteggi e (privacy) senza quante risposte (prima la colonna diceva 5).
+  // Sotto la soglia: una riga, con quante risposte ma senza conteggi (decisione del titolare, 12/12/2026).
   const below = XLSX.read(buildAiReadinessExcelBuffer(exportPayload(false, 6)), { type: "buffer" });
   assert.deepEqual((XLSX.utils.sheet_to_json(below.Sheets["Domande a scelta"], { header: 1, defval: "" }) as unknown[][]).slice(1), [
-    [Qcrm.label, "Vendite", "", "sotto soglia: servono 6 risposte", "", ""],
-    [Qtools.label, "", "", "sotto soglia: servono 6 risposte", "", ""],
+    [Qcrm.label, "Vendite", 5, "sotto soglia: servono 6 risposte", "", ""],
+    [Qtools.label, "", 5, "sotto soglia: servono 6 risposte", "", ""],
   ]);
   // Soglia 1 e nessuna risposta: al singolare.
   assert.equal(READINESS_TEXT.results.choiceBelow(1), "sotto soglia: serve 1 risposta");
@@ -803,10 +804,12 @@ test("(P7) PDF: the choice lines with the same threshold, never an «Altro» tex
     "- Altro: 1 (20 %)",
   ]);
   assert.ok(!lines.join(" ").includes("segreto"));
-  // Sotto la soglia (privacy): nemmeno quante risposte, solo la soglia (prima «dati insufficienti (5/6)»).
+  // Sotto la soglia: come le righe dei team, quante risposte e la soglia, nessun conteggio (decisione del titolare, 12/12/2026).
   const below = pdfLines(buildAiReadinessPdfBuffer(exportPayload(true, 6)));
-  assert.ok(below.includes(`${Qcrm.label} (solo per Vendite): sotto soglia (servono 6 risposte)`), below.join("\n"));
-  assert.ok(!below.some((line) => line.includes("5/6") || line.startsWith(`${Qcrm.label} (solo per Vendite): 5`)));
+  assert.ok(below.includes(`${Qcrm.label} (solo per Vendite): dati insufficienti (5/6)`), below.join("\n"));
+  assert.ok(below.includes(`${Qtools.label}: dati insufficienti (5/6)`));
+  assert.equal(READINESS_TEXT.files.pdf.teamBelow(5, 6), "dati insufficienti (5/6)", "la stessa forma dei team");
+  assert.ok(!below.some((line) => line.startsWith("- ")), "nessuna riga di opzione");
   // Venti domande con quattro opzioni: più di 52 righe, più pagine, nessuna riga persa.
   const twenty = Array.from({ length: 20 }, (_, i) => ({ ...exportPayload(true).dashboard.choices![0], id: `custom-q${i}`, label: `Domanda ${i + 1}` }));
   const long = buildAiReadinessPdfBuffer({ ...exportPayload(true), dashboard: { ...exportPayload(true).dashboard, choices: twenty } });

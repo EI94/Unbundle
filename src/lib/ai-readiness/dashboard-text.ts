@@ -21,6 +21,8 @@ export function formatScore(score: number | null | undefined): string | null {
 }
 
 const answers = (n: number) => (n === 1 ? "1 risposta" : `${formatCount(n)} risposte`);
+/** Nel PDF, un gruppo sotto la soglia (un team, una domanda a scelta): quante risposte su quante servono. */
+const pdfBelow = (answers: number, threshold: number) => `dati insufficienti (${answers}/${threshold})`;
 
 export const READINESS_TEXT = Object.freeze({
   pageTitle: "AI Readiness",
@@ -137,7 +139,7 @@ export const READINESS_TEXT = Object.freeze({
     choiceMultiple: "Scelta multipla, più risposte per persona",
     choiceOther: "Altro",
     choiceCount: (count: number, percent: number) => `${formatCount(count)} · ${percent} %`,
-    /** (Privacy) Sotto la soglia nemmeno quante risposte: solo la soglia. */
+    /** Sotto la soglia, dopo quante risposte ci sono: nessun conteggio per opzione. */
     choiceBelow: (t: number) => (t === 1 ? "sotto soglia: serve 1 risposta" : `sotto soglia: servono ${formatCount(t)} risposte`),
   }),
   collection: Object.freeze({
@@ -478,7 +480,7 @@ export const READINESS_TEXT = Object.freeze({
       none: "non disponibile",
       areas: "Punteggi per area:",
       teams: "Punteggi per team:",
-      teamBelow: (answers: number, threshold: number) => `dati insufficienti (${answers}/${threshold})`,
+      teamBelow: pdfBelow,
       useCases: "Use case proposti:",
       noUseCases: "Ancora nessuno use case proposto.",
       insights: "Insight della sintesi:",
@@ -489,9 +491,8 @@ export const READINESS_TEXT = Object.freeze({
       choices: "Domande a scelta:",
       choiceHead: (label: string, answers: number, only: string | null) => `${label}${only ? ` (${only})` : ""}: ${answers === 1 ? "1 risposta" : `${answers} risposte`}`,
       choiceOption: (label: string, count: number, percent: number) => `- ${label}: ${count} (${percent} %)`,
-      /** (Privacy) Sotto la soglia nemmeno quante risposte: solo la soglia, come nei risultati. */
-      choiceBelow: (label: string, threshold: number, only: string | null) =>
-        `${label}${only ? ` (${only})` : ""}: sotto soglia (${threshold === 1 ? "serve 1 risposta" : `servono ${formatCount(threshold)} risposte`})`,
+      /** Sotto la soglia, come le righe dei team: quante risposte e la soglia, nessun conteggio per opzione. */
+      choiceBelow: (label: string, answers: number, threshold: number, only: string | null) => `${label}${only ? ` (${only})` : ""}: ${pdfBelow(answers, threshold)}`,
     }),
     /** (RB-1, P7) «Altro» nei file: il conteggio, e nelle risposte singole il testo scritto. */
     other: "Altro",

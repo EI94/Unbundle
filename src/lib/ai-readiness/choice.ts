@@ -482,11 +482,12 @@ export function choiceNeedsNoAnswers(i: Parameters<typeof planChoice>[0]): boole
 // ── P3: i conteggi ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * (P3, P4) I risultati delle domande a scelta aggiunte: per ognuna, dalla soglia, quante persone hanno risposto nelle sue
- * aree (le persone di adesso, `inChoiceScope`) e il conteggio e la percentuale di ogni opzione e di «Altro» (sulle
- * persone che hanno risposto: nella multipla la somma può passare 100). (Privacy) Sotto la soglia niente: né i conteggi
- * per opzione né quante persone hanno risposto (`answered` null), che per una domanda limitata ad aree piccole direbbe
- * chi ha partecipato. Mai i testi di «Altro».
+ * (P3, P4) I risultati delle domande a scelta aggiunte: per ognuna quante persone hanno risposto nelle sue aree (le
+ * persone di adesso, `inChoiceScope`; `answered`) e, dalla soglia, il conteggio e la percentuale di ogni opzione e di
+ * «Altro» (sulle persone che hanno risposto: nella multipla la somma può passare 100). Sotto la soglia nessun conteggio
+ * per opzione e nessun «Altro», ma quante persone sì (decisione del titolare, 12/12/2026: «più lasco»; per una domanda
+ * limitata ad aree piccole dice quante hanno partecipato). Contano solo le scelte che la domanda ha ancora
+ * (`chosenValues`). Mai i testi di «Altro».
  */
 export function choiceResults(i: {
   questions: readonly AiReadinessQuestion[];
@@ -521,7 +522,7 @@ export function choiceResults(i: {
       multiple: question.answerType === "multi_choice",
       limited,
       areas: limited && active ? active.list.filter((area) => limits.includes(area.id)).map((area) => area.name) : [],
-      answered: visible ? answered : null,
+      answered,
       visible,
       options: visible ? (question.options ?? []).map((option) => ({ id: option.value, label: option.label, count: counts.get(option.value) ?? 0, percent: percent(counts.get(option.value) ?? 0) })) : null,
       other: visible && question.allowOther ? { count: other, percent: percent(other) } : null,

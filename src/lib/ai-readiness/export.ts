@@ -148,17 +148,16 @@ function choiceOnly(choice: AiReadinessChoiceResult): string | null {
 }
 
 /**
- * (RB-1, P7) Il foglio «Domande a scelta»: per ogni domanda, dalla soglia, una riga per opzione (e «Altro») con il
- * conteggio e la percentuale sulle persone che hanno risposto; sotto la soglia una riga sola, «sotto soglia», senza
- * nemmeno quante risposte (privacy). Mai i testi di «Altro».
+ * (RB-1, P7) Il foglio «Domande a scelta»: per ogni domanda quante persone hanno risposto e, dalla soglia, una riga per
+ * opzione (e «Altro») con il conteggio e la percentuale sulle persone che hanno risposto; sotto la soglia una riga sola,
+ * «sotto soglia», con quante risposte ma senza conteggi. Mai i testi di «Altro».
  */
 function choiceRows(payload: AiReadinessExportPayload): Array<Record<string, string | number>> {
   const { columns: C } = F.excel;
   const threshold = payload.assessment.aggregationThreshold;
   return (payload.dashboard.choices ?? []).flatMap((choice): Array<Record<string, string | number>> => {
-    const shown = choice.visible && choice.options && choice.answered !== null;
-    const base = { [C.question]: choice.label, [C.onlyFor]: choiceOnly(choice) ?? "", [C.questionAnswers]: shown ? (choice.answered ?? "") : "" };
-    if (!shown || !choice.options) return [{ ...base, [C.option]: READINESS_TEXT.results.choiceBelow(threshold), [C.count]: "", [C.percent]: "" }];
+    const base = { [C.question]: choice.label, [C.onlyFor]: choiceOnly(choice) ?? "", [C.questionAnswers]: choice.answered };
+    if (!choice.visible || !choice.options) return [{ ...base, [C.option]: READINESS_TEXT.results.choiceBelow(threshold), [C.count]: "", [C.percent]: "" }];
     return [
       ...choice.options.map((option) => ({ ...base, [C.option]: option.label, [C.count]: option.count, [C.percent]: option.percent })),
       ...(choice.other ? [{ ...base, [C.option]: F.other, [C.count]: choice.other.count, [C.percent]: choice.other.percent }] : []),
@@ -166,7 +165,10 @@ function choiceRows(payload: AiReadinessExportPayload): Array<Record<string, str
   });
 }
 
-/** (RB-1, P7) Le righe del PDF per le domande a scelta, con la stessa soglia. */
+/**
+ * (RB-1, P7) Le righe del PDF per le domande a scelta, con la stessa soglia: sotto, come le righe dei team, «dati
+ * insufficienti (risposte/soglia)».
+ */
 function choicePdfLines(payload: AiReadinessExportPayload): string[] {
   const choices = payload.dashboard.choices ?? [];
   if (!choices.length) return [];
@@ -179,13 +181,13 @@ function choicePdfLines(payload: AiReadinessExportPayload): string[] {
     "",
     T.choices,
     ...choices.flatMap((choice) =>
-      choice.visible && choice.options && choice.answered !== null
+      choice.visible && choice.options
         ? [
             T.choiceHead(choice.label, choice.answered, only(choice)),
             ...choice.options.map((option) => T.choiceOption(option.label, option.count, option.percent)),
             ...(choice.other ? [T.choiceOption(F.other, choice.other.count, choice.other.percent)] : []),
           ]
-        : [T.choiceBelow(choice.label, threshold, only(choice))],
+        : [T.choiceBelow(choice.label, choice.answered, threshold, only(choice))],
     ),
   ];
 }

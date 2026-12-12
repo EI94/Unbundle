@@ -631,11 +631,11 @@ const CHOICES: AiReadinessChoiceResult[] = [
     ],
     other: { count: 1, percent: 17 },
   },
-  // Sotto la soglia: nemmeno quante risposte (privacy).
-  { id: "custom-tools001", label: "Quali strumenti AI hai provato?", multiple: true, limited: false, areas: [], answered: null, visible: false, options: null, other: null },
+  // Sotto la soglia: quante risposte, nessun conteggio (decisione del titolare, 12/12/2026).
+  { id: "custom-tools001", label: "Quali strumenti AI hai provato?", multiple: true, limited: false, areas: [], answered: 3, visible: false, options: null, other: null },
 ];
 
-test("(RB-1, P3) Risultati: «Domande a scelta» folded, counts and % from the threshold, «sotto soglia» below without how many, «Altro» only as a count", async () => {
+test("(RB-1, P3) Risultati: «Domande a scelta» folded, counts and % from the threshold, below «sotto soglia» with how many answered and no counts, «Altro» only as a count", async () => {
   const html = await render({ responses: 9, people: 9, choices: CHOICES });
   checkScreen(html, "domande a scelta");
   assert.deepEqual(folds(html), [{ id: "per-area", open: false }, { id: "per-team", open: false }, { id: "domande-a-scelta", open: false }]);
@@ -644,10 +644,11 @@ test("(RB-1, P3) Risultati: «Domande a scelta» folded, counts and % from the t
   assert.ok(html.includes(">Scelta singola · solo per Vendite · 6 risposte<"), "il tipo, le aree, quante persone");
   assert.ok(html.includes(">Foglio di calcolo</span><span class=\"shrink-0 tabular-nums text-muted-foreground\">4 · 67 %<"));
   assert.ok(html.includes(">Altro</span><span class=\"shrink-0 tabular-nums text-muted-foreground\">1 · 17 %<"));
-  assert.ok(html.includes(">Scelta multipla, più risposte per persona · sotto soglia: servono 5 risposte<"), "sotto la soglia nessun conteggio, nemmeno quante risposte");
-  // Anche se un calcolo vecchio portasse il numero, sotto la soglia non si scrive.
-  const stale = await render({ responses: 9, people: 9, choices: [CHOICES[0], { ...CHOICES[1], answered: 3 }] });
-  assert.ok(stale.includes(">Scelta multipla, più risposte per persona · sotto soglia: servono 5 risposte<"));
+  assert.ok(html.includes(">Scelta multipla, più risposte per persona · 3 risposte · sotto soglia: servono 5 risposte<"), "sotto la soglia quante risposte, nessun conteggio");
+  assert.equal(html.match(/tabular-nums text-muted-foreground">\d+ · \d+ %</g)?.length, 3, "le righe con i conteggi sono solo quelle della domanda sopra la soglia");
+  // Una domanda limitata sotto la soglia, con una risposta sola: come le aree, quante risposte e la soglia.
+  const one = await render({ responses: 9, people: 9, choices: [{ ...CHOICES[0], areas: ["Direzione"], answered: 1, visible: false, options: null, other: null }] });
+  assert.ok(one.includes(">Scelta singola · solo per Direzione · 1 risposta · sotto soglia: servono 5 risposte<"), one);
   // Senza domande a scelta, la pagina di prima.
   assert.ok(!(await render({ responses: 9, people: 9 })).includes("Domande a scelta"));
 });

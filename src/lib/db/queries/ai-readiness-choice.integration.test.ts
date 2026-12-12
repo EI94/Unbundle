@@ -212,8 +212,8 @@ test("(RB-1, P3, P4) the results: counts per option only from the threshold; a l
   logistica = await person("Logistica", { answers: [answer(CRM, "optcrm000002")] });
   let d = (await air.getAiReadinessDashboard(A))!;
   const crm = () => d.choices!.find((x) => x.id === CRM)!;
-  // (Privacy) Sotto la soglia niente, nemmeno quante persone (prima 4).
-  assert.deepEqual([crm().answered, crm().visible, crm().options, crm().other], [null, false, null, null], "sotto la soglia: niente");
+  // Sotto la soglia quante persone hanno risposto, nessun conteggio (decisione del titolare, 12/12/2026).
+  assert.deepEqual([crm().answered, crm().visible, crm().options, crm().other], [4, false, null, null], "sotto la soglia: solo quante");
   assert.deepEqual([crm().limited, crm().areas], [true, ["Vendite", "Finanza"]]);
   await person("Finanza", { answers: [answer(CRM, choice.CHOICE_OTHER, "Un programma riservato"), answer(TOOLS, ["opttool00001", "opttool00002"])] });
   trasversaleRisposta = await person(null, { answers: [answer(TOOLS, ["opttool00003"])] });
@@ -270,9 +270,9 @@ test("(P6) a question's areas and the areas switch: the same check and the same 
   assert.equal(stored.expectedRespondents, 30);
   assert.deepEqual((stored.templateOverrides as { added: Array<{ id: string }> }).added.map((x) => x.id), [SCALA, TESTO], "le scelte non stanno fra le aggiunte");
   assert.equal(rules.areasConfigOf(stored).list.length, 3, "le aree restano");
-  // Le persone di Vendite sono 4, sotto la soglia: la domanda non si vede più (privacy: nemmeno quante, prima 4).
+  // Le persone di Vendite sono 4, sotto la soglia: i conteggi non si vedono più, quante persone sì.
   const narrowed = (await air.getAiReadinessDashboard(A))!.choices!.find((x) => x.id === CRM)!;
-  assert.deepEqual([narrowed.answered, narrowed.visible], [null, false]);
+  assert.deepEqual([narrowed.answered, narrowed.visible, narrowed.options], [4, false, null]);
   // Dalla lettura di prima: le domande sono cambiate, niente scritto.
   assert.deepEqual(await db.writeQuestionOverrides({ assessmentId: A, before: raw, after: overridesWith([V, F]) }), { ok: false, reason: "changed" });
   // Di nuovo Vendite e Finanza (4 → 6: prima non si vedeva), dalla lettura giusta.
