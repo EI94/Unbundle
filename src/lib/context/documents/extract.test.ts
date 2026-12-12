@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildDocx, buildPdf, buildPptx, buildXlsx, pdfTextContent } from "../../uc/files/fixtures.ts";
+import { PDF_MESSAGES } from "../../uc/files/pdf-text.ts";
 import { CONTEXT_LIMITS } from "../vocab.ts";
 import { extractDocumentText } from "./extract.ts";
 
@@ -40,6 +41,13 @@ test("un PDF con testo si legge senza modello; una scansione dice lowText", () =
   const scan = text(extractDocumentText(buildPdf([{ content: pdfTextContent(["pag. 1"]) }]), "scansione.pdf"));
   assert.equal(scan.via, "pdf");
   assert.equal(scan.lowText, true);
+});
+
+test("un PDF incompleto non si legge (nemmeno con il modello): torna a chi lo carica con il suo messaggio", () => {
+  const lines = Array.from({ length: 12 }, (_, i) => `Riga ${i + 1}: il magazzino riceve gli ordini e prepara le spedizioni ogni mattina.`);
+  const whole = buildPdf([{ content: pdfTextContent(lines) }]);
+  const cut = extractDocumentText(whole.subarray(0, Math.floor(whole.length / 2)), "procedura.pdf");
+  assert.deepEqual(cut, { ok: false, code: "pdf_incompleto", message: PDF_MESSAGES.pdf_incompleto });
 });
 
 test("i file di testo: UTF-8 e Windows-1252, con gli a capo normalizzati", () => {

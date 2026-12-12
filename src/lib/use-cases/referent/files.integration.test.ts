@@ -233,6 +233,32 @@ test("referente: dati sanitari → rifiutato, nessun oggetto, il motivo resta", 
   assert.ok(row.rejection_reason);
 });
 
+test("referente e team: un PDF incompleto è rifiutato subito con il suo messaggio, senza oggetto, mai «Da controllare»", opts, async () => {
+  const { appendPdfUpdate, buildPdf, pdfTextContent } = await import("../../uc/files/fixtures.ts");
+  const { PDF_MESSAGES } = await import("../../uc/files/pdf-text.ts");
+  const whole = buildPdf([{ content: pdfTextContent(LINES.split("\n")) }]);
+  // Un PDF tagliato a metà dal link; dalla scheda un modulo compilato (aggiornamento in coda) tagliato dopo il primo %%EOF.
+  const filled = appendPdfUpdate(whole, [{ num: 4, stream: pdfTextContent(LINES.split("\n").map((line) => `${line} (compilato)`)) }]);
+  const teamNeed = state.needs[3];
+  const statusBefore = await statusOf(teamNeed);
+  const uploads = [
+    await pub.uploadReferentFileServer(link, { needId: state.needs[2], fileName: "tagliato.pdf", declaration: true, bytes: new Uint8Array(whole.subarray(0, Math.floor(whole.length / 2))) }, ENV),
+    await files.uploadReviewerFileServer(as("builder"), ids.useCase, { needId: teamNeed, fileName: "compilato.pdf", declaration: true, bytes: new Uint8Array(filled.subarray(0, whole.length + 30)) }, ENV),
+  ];
+  for (const up of uploads) {
+    assert.ok(up.ok, JSON.stringify(up));
+    if (!up.ok) continue;
+    assert.deepEqual([up.value.status, up.value.usable, up.value.message], ["rifiutato", false, PDF_MESSAGES.pdf_incompleto]);
+    const row = await fileRow(up.value.fileId);
+    assert.deepEqual([row.scan_status, row.rejection_reason, row.blob_path, row.quarantine_path], ["rifiutato", "file_non_leggibile", null, null]);
+    assert.deepEqual(row.findings, { codice: "pdf_incompleto" });
+  }
+  // Niente da controllare a mano e niente effetti: l'esigenza del team resta com'era.
+  assert.equal(await statusOf(teamNeed), statusBefore);
+  const reviewing = await q(`SELECT id FROM use_case_need_files WHERE id = ANY($1::uuid[]) AND scan_status = 'in_revisione'`, [uploads.map((u) => (u.ok ? u.value.fileId : randomUUID()))]);
+  assert.equal(reviewing.length, 0);
+});
+
 // (Rilascio 5.1) Un elenco con nomi, email e telefoni in colonna (dati inventati): come lo stesso testo in un .txt.
 const CONTACTS_ROWS = [
   ["Fornitore", "Nome", "Cognome", "Email", "Telefono"],
