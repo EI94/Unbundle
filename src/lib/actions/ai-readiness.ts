@@ -66,6 +66,7 @@ import {
   addedChoiceQuestion,
   canLimitByArea,
   choiceAnswered,
+  choiceNeedsNoAnswers,
   cleanQuestionText,
   currentAreaId,
   isAddedChoice,
@@ -628,6 +629,9 @@ export async function customizeAssessmentQuestionAction(
   let limitsChanged = false;
   // (RB-1) Le risposte inviate: con una risposta a una domanda a scelta, quello che resta fermo (`planChoice`).
   const submittedResponses = (await listResponsesByAssessment(assessmentId)).filter((r) => r.status === "submitted");
+  // (Privacy, gare) Le domande a scelta il cui cambio conta su «nessuna risposta inviata» (`choiceNeedsNoAnswers`): la
+  // scrittura lo ricontrolla nella stessa istruzione, perché le risposte sono lette una volta sola, qui.
+  const unanswered: string[] = [];
   const choiceInput = (type: ChoiceType) => ({
     type,
     rows: optionRowsFrom(formData.getAll("optionId"), formData.getAll("optionLabel")),
@@ -691,13 +695,15 @@ export async function customizeAssessmentQuestionAction(
       if (isChoiceType(custom.answerType)) {
         const asked = formString(formData, "answerType");
         const view = addedChoiceQuestion(custom);
-        const plan = planChoice({
+        const decision = {
           existing: { type: custom.answerType, options: storedChoiceOptions(custom.options), allowOther: custom.allowOther === true, ...(view?.maxChoices ? { maxChoices: view.maxChoices } : {}) },
           input: choiceInput(isChoiceType(asked) ? asked : custom.answerType),
           answered: choiceAnswered(custom.id, submittedResponses),
           areas: { saved: savedAreas, next: nextAreas },
-        });
+        };
+        const plan = planChoice(decision);
         if (!plan.ok) return errorState(plan.error, { [plan.field]: plan.error });
+        if (choiceNeedsNoAnswers(decision)) unanswered.push(custom.id);
         custom.answerType = plan.type;
         custom.options = plan.options;
         if (plan.allowOther) custom.allowOther = true;
@@ -794,14 +800,15 @@ export async function customizeAssessmentQuestionAction(
     // (RB-2, P6) Cambiare le aree di una domanda cambia chi entra nei conteggi delle domande a scelta: passa dal controllo
     // unico dei raggruppamenti e dalla sua scrittura, con le domande ancora come sono state lette. (Privacy) Il rifiuto
     // non dice né quante persone né quale gruppo.
-    const written = await writeQuestionOverrides({ assessmentId, before: savedOverrides, after: nextOverrides });
+    const written = await writeQuestionOverrides({ assessmentId, before: savedOverrides, after: nextOverrides, unanswered });
     if (!written.ok) {
       const message = written.reason === "reveals" ? AREA_ERRORS.revealsChange("question") : CH.areas.changed;
       return errorState(message, { areaIds: message });
     }
   } else {
-    // Ogni altro salvataggio: solo se le domande sono ancora quelle lette all'inizio (lo stesso confronto).
-    const saved = await saveQuestionOverrides({ assessmentId, before: savedOverrides, after: nextOverrides });
+    // Ogni altro salvataggio: solo se le domande sono ancora quelle lette all'inizio (lo stesso confronto) e, per le domande
+    // a scelta di `unanswered`, se nessuno ha ancora risposto («Le domande sono cambiate nel frattempo: riprova.»).
+    const saved = await saveQuestionOverrides({ assessmentId, before: savedOverrides, after: nextOverrides, unanswered });
     if (!saved.ok) return errorState(Q.changed);
   }
 

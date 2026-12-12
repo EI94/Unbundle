@@ -117,21 +117,22 @@ const answer = (questionId: string, value: string | string[], other?: string) =>
   answeredAt: "2026-12-11T10:00:00.000Z",
 });
 
-/** Una persona della rilevazione; con `answers`, le sue risposte inviate. */
-async function person(unit: string | null, o: { answers?: unknown[]; scope?: Record<string, unknown> } = {}): Promise<{ id: string; hash: string }> {
+/** Una persona della rilevazione (A se non detto); con `answers`, le sue risposte inviate. */
+async function person(unit: string | null, o: { answers?: unknown[]; scope?: Record<string, unknown>; assessment?: string } = {}): Promise<{ id: string; hash: string }> {
   const hash = randomBytes(32).toString("hex");
   const pseudo = randomBytes(12).toString("hex");
   const submitted = Array.isArray(o.answers);
+  const assessment = o.assessment ?? A;
   const [row] = await q(
     `INSERT INTO ai_readiness_respondents (assessment_id, organization_id, workspace_id, organization_unit, invite_token_hash, invite_status, survey_track, question_scope, pseudonymous_id)
      VALUES ($1, $2, $3, $4, $5, $6, 'everyone', $7::jsonb, $8) RETURNING id`,
-    [A, ids.org, ids.ws, unit, hash, submitted ? "completed" : "opened", o.scope ? JSON.stringify(o.scope) : null, pseudo],
+    [assessment, ids.org, ids.ws, unit, hash, submitted ? "completed" : "opened", o.scope ? JSON.stringify(o.scope) : null, pseudo],
   );
   if (submitted) {
     await q(
       `INSERT INTO ai_readiness_responses (assessment_id, respondent_id, pseudonymous_id, status, answers, derived_scores, submitted_at)
        VALUES ($1, $2, $3, 'submitted', $4::jsonb, $5::jsonb, now() AT TIME ZONE 'UTC')`,
-      [A, row.id, pseudo, JSON.stringify(o.answers), scored],
+      [assessment, row.id, pseudo, JSON.stringify(o.answers), scored],
     );
   }
   return { id: String(row.id), hash };
@@ -142,9 +143,9 @@ const sees = async (hash: string) => (await air.getRespondentByInviteTokenHash(h
 const scopeOf = async (id: string) => (await q(`SELECT question_scope FROM ai_readiness_respondents WHERE id = $1`, [id]))[0].question_scope as Record<string, unknown> | null;
 const unitOf = async (id: string) => (await q(`SELECT organization_unit FROM ai_readiness_respondents WHERE id = $1`, [id]))[0].organization_unit;
 const config = async () => (await db.readAreas(A))!.config;
-/** Le domande come sono salvate adesso: i due valori, per il controllo della scrittura. */
-const saved = async () => {
-  const stored = (await air.getAssessmentBundleById(A))!.assessment.scoringConfig as Record<string, unknown>;
+/** Le domande come sono salvate adesso (in A se non detto): i due valori, per il controllo della scrittura. */
+const saved = async (assessmentId = A) => {
+  const stored = (await air.getAssessmentBundleById(assessmentId))!.assessment.scoringConfig as Record<string, unknown>;
   return { templateOverrides: stored.templateOverrides ?? null, choiceQuestions: stored.choiceQuestions ?? null };
 };
 const crmAreas = async () => ((await saved()).choiceQuestions as Array<{ id: string; areaIds?: string[] }>).find((x) => x.id === CRM)?.areaIds;
@@ -333,4 +334,65 @@ test("(P6) the check counts only the choice questions the results count: never o
   assert.equal((await air.getAiReadinessDashboard(without))!.choices, undefined, "e i risultati non le contano");
   assert.deepEqual((await db.readMoveState(withIt))!.questions, [{ id: CRM, areaIds: [V, F] }, { id: TOOLS, areaIds: [] }]);
   await q(`DELETE FROM ai_readiness_assessments WHERE id = ANY($1::uuid[])`, [[without, withIt]]);
+});
+
+test("(privacy, races) a save that relied on «no submitted answers» writes only if the question still has none: a first answer arriving meanwhile makes it retry", opts, async () => {
+  const template = await air.ensureAiReadinessSystemTemplate();
+  const NUOVA = "custom-nuova001";
+  const MULTI = "custom-multi001";
+  const nuova = (o: Partial<AiReadinessCustomQuestion> = {}): AiReadinessCustomQuestion => ({
+    id: NUOVA,
+    sectionId: "adoption-usage",
+    label: "Quale canale preferisci?",
+    answerType: "single_choice",
+    options: [{ id: "optnuova0001", label: "Posta" }, { id: "optnuova0002", label: "Chat" }],
+    ...o,
+  });
+  const multi = (o: Partial<AiReadinessCustomQuestion> = {}): AiReadinessCustomQuestion => ({
+    id: MULTI,
+    sectionId: "adoption-usage",
+    label: "Che riunioni fai?",
+    answerType: "multi_choice",
+    options: [{ id: "optmulti0001", label: "In presenza" }, { id: "optmulti0002", label: "A distanza" }],
+    ...o,
+  });
+  const questions = (...choices: AiReadinessCustomQuestion[]): AiReadinessTemplateOverrides => ({ removed: [], edited: {}, added: [], choices });
+  const areas = { enabled: true, allowOther: false, list: [{ id: V, name: "Vendite" }, { id: F, name: "Finanza" }], transversal: [] };
+  const G = (
+    await air.createAiReadinessAssessment({
+      organizationId: ids.org,
+      workspaceId: ids.ws,
+      templateId: template.id,
+      name: "Rilevazione delle gare",
+      status: "open",
+      aggregationThreshold: 5,
+      scoringConfig: { version: "ai-readiness-core-1", areas, ...storage(questions(nuova(), multi())) },
+    })
+  ).id;
+  const sent = (questionId: string, value: unknown) => ({ questionId, value, answerType: "single_choice", sectionId: "adoption-usage", pillarId: "adoption", answeredAt: "2026-12-12T10:00:00.000Z" });
+  // Una scelta vuota, un elenco vuoto e la risposta a un'altra domanda non contano (la regola di `choiceAnswered`).
+  await person("Vendite", { assessment: G, answers: [sent(NUOVA, ""), sent(MULTI, []), sent(CRM, "optcrm000001")] });
+  let raw = await saved(G);
+  const replaced = [{ id: "optnuova0003", label: "Telefono" }, { id: "optnuova0004", label: "Di persona" }];
+  assert.deepEqual(await db.saveQuestionOverrides({ assessmentId: G, before: raw, after: questions(nuova({ options: replaced }), multi()), unanswered: [NUOVA] }), { ok: true }, "nessuna risposta: le opzioni si sostituiscono");
+  // Chi gestisce legge «nessuna risposta» e cambia il tipo; nel frattempo arriva la prima risposta: niente scritto.
+  raw = await saved(G);
+  await person("Finanza", { assessment: G, answers: [sent(NUOVA, "optnuova0003")] });
+  assert.deepEqual(await db.saveQuestionOverrides({ assessmentId: G, before: raw, after: questions(nuova({ options: replaced, answerType: "multi_choice" }), multi()), unanswered: [NUOVA] }), { ok: false, reason: "changed" });
+  assert.deepEqual(await saved(G), raw, "niente scritto");
+  // Lo stesso per una multipla: una scelta in un elenco conta («Al massimo» nuovo).
+  await person("Finanza", { assessment: G, answers: [sent(MULTI, ["", "optmulti0002"])] });
+  assert.deepEqual(await db.saveQuestionOverrides({ assessmentId: G, before: raw, after: questions(nuova({ options: replaced }), multi({ maxChoices: 1 })), unanswered: [MULTI] }), { ok: false, reason: "changed" });
+  // Un salvataggio che non conta su «nessuna risposta» (rinominare un'opzione) scrive.
+  const renamed = [{ ...replaced[0], label: "Al telefono" }, replaced[1]];
+  assert.deepEqual(await db.saveQuestionOverrides({ assessmentId: G, before: raw, after: questions(nuova({ options: renamed }), multi()) }), { ok: true });
+  // Le aree di una domanda passano dal controllo unico e dalla scrittura unica, con lo stesso ricontrollo.
+  raw = await saved(G);
+  assert.deepEqual(await db.writeQuestionOverrides({ assessmentId: G, before: raw, after: questions(nuova({ options: renamed, areaIds: [V] }), multi()), unanswered: [NUOVA] }), { ok: false, reason: "changed" });
+  assert.deepEqual(await saved(G), raw, "niente scritto");
+  // L'azione, riprovando, legge le risposte con la stessa regola: la domanda ha risposte, e il modulo dice che cosa resta.
+  const responses = (await air.listResponsesByAssessment(G)).filter((r) => r.status === "submitted");
+  assert.equal(choice.choiceAnswered(NUOVA, responses), true);
+  assert.equal(choice.choiceAnswered(MULTI, responses), true);
+  await q(`DELETE FROM ai_readiness_assessments WHERE id = $1`, [G]);
 });

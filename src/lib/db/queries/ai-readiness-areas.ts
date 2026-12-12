@@ -97,7 +97,7 @@ async function regroup(i: {
   state: MoveState;
   areas?: { before: AreasSnapshot; after: ReadinessAreasConfig } | null;
   move?: { fromKey: string; toName: string } | { respondentId: string; unit: string | null } | null;
-  overrides?: { before: SavedQuestions; after: AiReadinessTemplateOverrides } | null;
+  overrides?: { before: SavedQuestions; after: AiReadinessTemplateOverrides; unanswered?: readonly string[] } | null;
 }): Promise<RegroupResult> {
   const move = i.move ?? null;
   const single = move && "respondentId" in move ? move : null;
@@ -120,7 +120,7 @@ async function regroup(i: {
   SELECT a.id FROM ai_readiness_assessments a
   WHERE a.id = ${i.assessmentId}::uuid AND ${moveFingerprint(i.assessmentId)} = ${i.state.fingerprint}
     AND (${!i.areas} OR coalesce(a.scoring_config -> 'areas', 'null'::jsonb) = ${before}::jsonb)
-    AND (${!i.overrides} OR ${questionsUnchanged(i.overrides?.before ?? null)})
+    AND (${!i.overrides} OR (${questionsUnchanged(i.overrides?.before ?? null)} AND ${noSubmittedAnswers(i.overrides?.unanswered ?? [])}))
 ), cfg AS (
   UPDATE ai_readiness_assessments t
   SET scoring_config = CASE WHEN ${Boolean(i.overrides)} THEN ${withQuestions(withAreas, i.overrides?.after ?? null)} ELSE ${withAreas} END,
@@ -175,11 +175,12 @@ export async function applyAreaPlan(i: { assessmentId: string; before: AreasSnap
  * scelta non devono cambiare solo per poche persone (che cosa hanno scelto). Passa dal controllo unico e dalla scrittura
  * unica (`regroup`), solo se le domande salvate sono ancora quelle lette (`before`, il valore com'era) e lo stato è
  * quello del controllo. `ok: false`: è cambiato qualcosa, o i conteggi rivelerebbero una scelta; niente scritto.
+ * `unanswered`: le domande a scelta il cui cambio conta su «nessuna risposta inviata» (`noSubmittedAnswers`).
  */
-export async function writeQuestionOverrides(i: { assessmentId: string; before: SavedQuestions; after: AiReadinessTemplateOverrides }): Promise<RegroupResult> {
+export async function writeQuestionOverrides(i: { assessmentId: string; before: SavedQuestions; after: AiReadinessTemplateOverrides; unanswered?: readonly string[] }): Promise<RegroupResult> {
   const state = await readMoveState(i.assessmentId);
   if (!state) return { ok: false, reason: "changed" };
-  return regroup({ assessmentId: i.assessmentId, state, overrides: { before: i.before, after: i.after } });
+  return regroup({ assessmentId: i.assessmentId, state, overrides: { before: i.before, after: i.after, unanswered: i.unanswered ?? [] } });
 }
 
 /** (RB-1) Le domande come sono salvate, i due valori com'erano (JSON): `templateOverrides` e `choiceQuestions`. */
@@ -199,6 +200,26 @@ function questionsUnchanged(before: SavedQuestions | null) {
 }
 
 /**
+ * (Privacy, gare) Nessun questionario inviato della rilevazione `a` ha una scelta per queste domande (`questionIds`): la
+ * regola di `choiceAnswered`, in SQL (una voce della domanda con un testo non vuoto, o un elenco con almeno un testo non
+ * vuoto). Un salvataggio deciso su «nessuna risposta inviata» (`choiceNeedsNoAnswers`: il tipo, un'opzione o «Altro» tolti,
+ * «Al massimo» abbassato o nuovo, le aree) lo ricontrolla nella sua stessa istruzione: una prima risposta arrivata dopo
+ * la lettura non lo lascia scrivere. Senza domande: vero.
+ */
+function noSubmittedAnswers(questionIds: readonly string[]) {
+  if (questionIds.length === 0) return sql`true`;
+  return sql`NOT EXISTS (
+    SELECT 1 FROM ai_readiness_responses x,
+      jsonb_array_elements(CASE WHEN jsonb_typeof(x.answers) = 'array' THEN x.answers ELSE '[]'::jsonb END) e
+    WHERE x.assessment_id = a.id AND x.status = 'submitted'
+      AND jsonb_typeof(e -> 'questionId') = 'string'
+      AND e ->> 'questionId' IN (SELECT jsonb_array_elements_text(${JSON.stringify(questionIds)}::jsonb))
+      AND ((jsonb_typeof(e -> 'value') = 'string' AND e ->> 'value' <> '')
+        OR (jsonb_typeof(e -> 'value') = 'array'
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements(e -> 'value') v WHERE jsonb_typeof(v) = 'string' AND v #>> '{}' <> ''))))`;
+}
+
+/**
  * `config` con le domande nuove, come le salva l'editor (`templateOverridesStorage`): `templateOverrides` e, a parte,
  * `choiceQuestions` (RB-1). Le altre chiavi restano.
  */
@@ -209,15 +230,17 @@ function withQuestions(config: SQL, after: AiReadinessTemplateOverrides | null) 
 
 /**
  * Ogni altro salvataggio delle domande (rimuovere, ripristinare, modificare, aggiungere): un'istruzione sola, che scrive
- * solo se le domande salvate sono ancora quelle lette all'inizio (`before`, `questionsUnchanged`). Due persone che
- * salvano insieme: la seconda riprova, mai una modifica persa. Le altre chiavi di `scoring_config` restano.
+ * solo se le domande salvate sono ancora quelle lette all'inizio (`before`, `questionsUnchanged`) e, per le domande a
+ * scelta il cui cambio conta su «nessuna risposta inviata» (`unanswered`), se nessun questionario inviato ha ancora una
+ * scelta per loro (`noSubmittedAnswers`). Due persone che salvano insieme, o una prima risposta arrivata dopo la
+ * lettura: non scrive (riprova), mai una modifica persa. Le altre chiavi di `scoring_config` restano.
  */
-export async function saveQuestionOverrides(i: { assessmentId: string; before: SavedQuestions; after: AiReadinessTemplateOverrides }): Promise<{ ok: true } | { ok: false; reason: "changed" }> {
+export async function saveQuestionOverrides(i: { assessmentId: string; before: SavedQuestions; after: AiReadinessTemplateOverrides; unanswered?: readonly string[] }): Promise<{ ok: true } | { ok: false; reason: "changed" }> {
   if (!UUID.test(i.assessmentId)) return { ok: false, reason: "changed" };
   await ensureDbSchema();
   const { rows } = await db.execute(sql`UPDATE ai_readiness_assessments a
 SET scoring_config = ${withQuestions(sql`coalesce(a.scoring_config, '{}'::jsonb)`, i.after)}, updated_at = (now() AT TIME ZONE 'UTC')
-WHERE a.id = ${i.assessmentId}::uuid AND ${questionsUnchanged(i.before)}
+WHERE a.id = ${i.assessmentId}::uuid AND ${questionsUnchanged(i.before)} AND ${noSubmittedAnswers(i.unanswered ?? [])}
 RETURNING a.id`);
   return rows.length === 1 ? { ok: true } : { ok: false, reason: "changed" };
 }

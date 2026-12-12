@@ -6,6 +6,7 @@ import {
   CHOICE_OTHER,
   canLimitByArea,
   choiceAnswered,
+  choiceNeedsNoAnswers,
   choiceResults,
   choiceScopesOf,
   cleanOptionLabel,
@@ -270,6 +271,53 @@ test("(P1, privacy) with one submitted answer: the type, every option, «Altro»
   assert.equal(choiceAnswered(Qcrm.id, sent("")), false);
   assert.equal(choiceAnswered(Qtools.id, [{ answers: [answer(Qtools, [])] }]), false);
   assert.equal(choiceAnswered(Qcrm.id, []), false);
+  // La stessa regola che la scrittura delle domande ricontrolla in SQL: una scelta non vuota, in una qualunque voce.
+  assert.equal(choiceAnswered(Qcrm.id, sent("  ")), true, "un testo non vuoto conta, come in SQL");
+  assert.equal(choiceAnswered(Qcrm.id, [{ answers: [{ questionId: Qcrm.id, value: "" }, { questionId: Qcrm.id, value: "optcrm000001" }] }]), true, "una qualunque voce della domanda");
+  assert.equal(choiceAnswered(Qtools.id, [{ answers: [{ questionId: Qtools.id, value: ["", 3] }] }]), false, "un elenco senza testi");
+  assert.equal(choiceAnswered(Qcrm.id, [{ answers: "non un elenco" }, { answers: [null, ["x"]] }]), false);
+});
+
+test("(privacy, races) a save relies on «no submitted answers» exactly when a submitted answer would refuse it", () => {
+  const options = storedChoiceOptions(crm.options);
+  const [a, b, c] = options.map((o) => o.id);
+  const single = { type: "single_choice" as const, options, allowOther: true };
+  const multi = { type: "multi_choice" as const, options, allowOther: false };
+  const rows = (ids: string[], more: string[] = [], rename: Record<string, string> = {}) => [
+    ...options.filter((o) => ids.includes(o.id)).map((o) => ({ id: o.id, label: rename[o.id] ?? o.label })),
+    ...more.map((label) => ({ id: "", label })),
+  ];
+  const input = (o: Partial<{ type: "single_choice" | "multi_choice"; rows: Array<{ id: string; label: string }>; allowOther: boolean; maxChoices: string }> = {}) => ({
+    type: "single_choice" as "single_choice" | "multi_choice",
+    rows: rows([a, b, c]),
+    allowOther: true,
+    maxChoices: "",
+    ...o,
+  });
+  const needs = (i: Parameters<typeof planChoice>[0]) => {
+    assert.equal(planChoice(i).ok, true, "senza risposte si può");
+    return choiceNeedsNoAnswers(i);
+  };
+  // Sì: il tipo, un'opzione tolta, «Altro» tolto, «Al massimo» nuovo o abbassato, le aree.
+  assert.equal(needs({ existing: single, input: input({ type: "multi_choice" }), answered: false }), true, "il tipo");
+  assert.equal(needs({ existing: single, input: input({ rows: rows([a, b]) }), answered: false }), true, "un'opzione tolta");
+  assert.equal(needs({ existing: single, input: input({ rows: rows([a], ["Posta", "Chat"]) }), answered: false }), true, "le opzioni sostituite");
+  assert.equal(needs({ existing: single, input: input({ allowOther: false }), answered: false }), true, "«Altro» tolto");
+  const multiInput = (maxChoices: string) => input({ type: "multi_choice", allowOther: false, maxChoices });
+  assert.equal(needs({ existing: multi, input: multiInput("2"), answered: false }), true, "«Al massimo» nuovo");
+  assert.equal(needs({ existing: { ...multi, maxChoices: 3 }, input: multiInput("2"), answered: false }), true, "«Al massimo» abbassato");
+  assert.equal(needs({ existing: single, input: input(), answered: false, areas: { saved: [VENDITE], next: [FINANZA] } }), true, "le aree");
+  assert.equal(needs({ existing: single, input: input(), answered: false, areas: { saved: [VENDITE], next: [] } }), true, "anche «per tutti»");
+  // No: rinominare, aggiungere, accendere «Altro», alzare o togliere «Al massimo», le stesse aree in un altro ordine.
+  assert.equal(needs({ existing: single, input: input({ rows: rows([a, b, c], [], { [a]: "Fogli di calcolo" }) }), answered: false }), false, "rinominare");
+  assert.equal(needs({ existing: single, input: input({ rows: rows([a, b, c], ["Un CRM in cloud"]) }), answered: false }), false, "aggiungere");
+  assert.equal(needs({ existing: { ...single, allowOther: false }, input: input({ allowOther: true }), answered: false }), false, "accendere «Altro»");
+  assert.equal(needs({ existing: { ...multi, maxChoices: 2 }, input: multiInput("3"), answered: false }), false, "alzare");
+  assert.equal(needs({ existing: { ...multi, maxChoices: 2 }, input: multiInput(""), answered: false }), false, "togliere il massimo");
+  assert.equal(needs({ existing: single, input: input(), answered: false, areas: { saved: [VENDITE, FINANZA], next: [FINANZA, VENDITE] } }), false);
+  // Una domanda nuova, o un salvataggio già deciso con risposte: niente da ricontrollare.
+  assert.equal(needs({ existing: null, input: input(), answered: false }), false);
+  assert.equal(choiceNeedsNoAnswers({ existing: single, input: input({ type: "multi_choice" }), answered: true }), false, "con risposte il piano stesso si rifiuta");
 });
 
 test("(RB-1) answers: only the question's options, at most N, «Altro» with its text; the draft keeps what is valid", () => {

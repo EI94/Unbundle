@@ -328,16 +328,24 @@ export function optionRowsFrom(ids: readonly unknown[], labels: readonly unknown
   return labels.map((label, i) => ({ id: typeof ids[i] === "string" ? (ids[i] as string) : "", label: typeof label === "string" ? label : "" }));
 }
 
+/** Una scelta non vuota: un testo, o un elenco con almeno un testo. La stessa regola, in SQL, nella scrittura delle domande. */
+function hasChoice(value: unknown): boolean {
+  return (typeof value === "string" && value !== "") || (Array.isArray(value) && value.some((v) => typeof v === "string" && v !== ""));
+}
+
 /**
  * (Privacy) Una domanda ha già almeno una risposta inviata: in un questionario inviato c'è una scelta per lei, qualunque
  * sia (anche un'opzione che la domanda non ha più) e in qualunque area. È l'unica cosa che decide che cosa resta fermo
- * nella domanda (`planChoice`) e che arriva al modulo di chi gestisce: mai quali opzioni sono state scelte.
+ * nella domanda (`planChoice`) e che arriva al modulo di chi gestisce: mai quali opzioni sono state scelte. La stessa
+ * regola, una per una, la ricontrolla in SQL la scrittura delle domande (`unanswered` di `saveQuestionOverrides`): una
+ * scelta non vuota, in una qualunque voce della domanda.
  */
 export function choiceAnswered(questionId: string, responses: ReadonlyArray<{ answers: unknown }>): boolean {
-  return responses.some((response) => {
-    const value = answerFor(response.answers, questionId)?.value;
-    return (typeof value === "string" && value.trim() !== "") || (Array.isArray(value) && value.some((v) => typeof v === "string" && v.trim() !== ""));
-  });
+  return responses.some(
+    (response) =>
+      Array.isArray(response.answers) &&
+      response.answers.some((item) => item !== null && typeof item === "object" && (item as Record<string, unknown>).questionId === questionId && hasChoice((item as Record<string, unknown>).value)),
+  );
 }
 
 export interface ChoiceInput {
@@ -415,6 +423,17 @@ export function planChoice(i: {
     return { ok: false, error: existing.maxChoices === undefined ? E.maxAdded : E.maxLowered(existing.maxChoices), field: "maxChoices" };
   }
   return { ok: true, type: i.input.type, options, allowOther: i.input.allowOther, ...(maxChoices ? { maxChoices } : {}) };
+}
+
+/**
+ * (Privacy, gare) Una modifica di una domanda a scelta decisa su «nessuna risposta inviata» che con una risposta non si
+ * potrebbe fare: lo stesso giudizio di `planChoice` con `answered` (il tipo cambiato, un'opzione o «Altro» tolti, «Al
+ * massimo» abbassato o nuovo, le aree cambiate). La sua scrittura deve trovare la domanda ancora senza risposte inviate
+ * (`unanswered` di `saveQuestionOverrides` e `writeQuestionOverrides`): una prima risposta arrivata dopo la lettura la
+ * fa riprovare, e riprovando il modulo dice che cosa resta fermo. Rinominare e aggiungere non ne hanno bisogno.
+ */
+export function choiceNeedsNoAnswers(i: Parameters<typeof planChoice>[0]): boolean {
+  return i.existing !== null && !i.answered && !planChoice({ ...i, answered: true }).ok;
 }
 
 // ── P3: i conteggi ───────────────────────────────────────────────────────────────────────────────────────────────────
