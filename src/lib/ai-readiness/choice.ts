@@ -15,9 +15,10 @@
  *   tutti. (Privacy) Le scale no: entrano nei punteggi dell'azienda, e una scala per un'area sola li farebbe con le
  *   risposte di quell'area, senza soglia. Una scala vale sempre per tutti.
  * - **I conteggi** (P3, P4): per opzione, con la percentuale sulle persone che hanno risposto, solo dalla soglia k della
- *   rilevazione; sotto, «sotto soglia», nemmeno quante persone hanno risposto. Nessuna lettura per area. Una domanda
- *   limitata conta chi sta adesso nelle sue aree (`inChoiceScope`): per questo i suoi conteggi sono un gruppo del
- *   controllo unico dei raggruppamenti (P6, `regroupingReveals`). I testi di «Altro» qui non ci sono mai.
+ *   rilevazione; sotto, «sotto soglia» con quante persone hanno risposto (decisione del titolare, 12/12/2026), nessun
+ *   conteggio per opzione. Nessuna lettura per area. Una domanda limitata conta chi sta adesso nelle sue aree
+ *   (`inChoiceScope`): per questo i suoi conteggi sono un gruppo del controllo unico dei raggruppamenti (P6,
+ *   `regroupingReveals`). I testi di «Altro» qui non ci sono mai.
  *
  * Modulo puro: lo usano il server, i componenti e i test.
  */
