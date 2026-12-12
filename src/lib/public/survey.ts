@@ -102,6 +102,7 @@ export const SURVEY_TEXT = Object.freeze({
     /** Una scelta singola che arriva con più scelte (era multipla quando la pagina si è aperta). */
     onlyOne: "Puoi sceglierne una sola: togli le altre.",
     otherMissing: "Scrivi la tua risposta in «Altro», oppure togli la scelta.",
+    /** Una scelta che la domanda non ha: da una pagina che mostra la domanda com'era prima di un cambio si dice `changed`. */
     invalid: "Questa scelta non c'è più: scegli di nuovo.",
     /** Le domande sono cambiate dopo che la pagina si è aperta (una domanda obbligatoria che la pagina non ha). */
     changed: "Il questionario è cambiato nel frattempo: ricarica la pagina.",

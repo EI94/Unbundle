@@ -220,6 +220,16 @@ export function readChoiceAnswer(
   return { ok: true, answer: { value: question.answerType === "multi_choice" ? chosen : chosen[0], ...(other ? { other } : {}) } };
 }
 
+/**
+ * (RB-1) Le scelte mandate che la domanda non ha più ma che una pagina aperta prima poteva offrire: un valore fatto come
+ * l'id di un'opzione, o «Altro» quando la domanda non ha più «Altro». Una scelta inventata (un testo qualunque) no.
+ */
+export function goneChoices(question: Pick<AiReadinessQuestion, "options" | "allowOther">, raw: unknown): string[] {
+  const allowed = new Set([...(question.options ?? []).map((option) => option.value), ...(question.allowOther ? [CHOICE_OTHER] : [])]);
+  const values = (Array.isArray(raw) ? raw : [raw]).filter((v): v is string => typeof v === "string").map((v) => v.trim());
+  return [...new Set(values.filter((v) => !allowed.has(v) && (ID.test(v) || v === CHOICE_OTHER)))];
+}
+
 // ── RB-2: chi vede la domanda ────────────────────────────────────────────────────────────────────────────────────────
 
 /** L'area presa quando la persona ha cominciato: un id, null (nessuna area), undefined se non è stata presa. */

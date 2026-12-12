@@ -1,6 +1,6 @@
 import type { AiReadinessDraftPayload } from "./draft";
 import type { AiReadinessQuestion, AiReadinessTemplateDefinition } from "./types";
-import { isAddedChoice, readChoiceAnswer, type ChoiceAnswerError } from "./choice.ts";
+import { goneChoices, isAddedChoice, readChoiceAnswer, type ChoiceAnswerError } from "./choice.ts";
 import { SURVEY_TEXT, fillSurvey } from "../public/survey.ts";
 
 /** (RB-1) L'errore di una domanda a scelta aggiunta, con le parole del questionario (al singolare quando N è 1). */
@@ -23,14 +23,30 @@ export function maxReachedMessage(max: number): string {
 export const SHOWN_QUESTIONS_FIELD = "shownQuestions";
 
 /**
- * (RB-2) Le domande di una persona sono cambiate dopo che la pagina si è aperta (una domanda aggiunta, un limite di aree,
- * un cambio d'area prima della prima risposta salvata): l'invio darebbe errori su domande che la pagina non ha. Vero
- * quando un errore è di una domanda che la pagina non ha mostrato (`shown`, da `SHOWN_QUESTIONS_FIELD`); null (una
- * pagina di prima, senza il campo) non lo sa e vale come prima.
+ * (RB-1) Una domanda a scelta che la pagina mostra com'era prima di un cambio: l'invio manda un'opzione che la domanda non
+ * ha più (le opzioni sostituite, «Altro» tolto: `goneChoices`) o più scelte in una domanda diventata singola. La pagina
+ * offre ancora le scelte di prima: «scegli di nuovo» non basterebbe (si tornerebbe a una scelta che non c'è), si
+ * ricarica. Gli altri errori (troppe scelte, «Altro» senza testo, una scelta inventata) si correggono dalla pagina.
  */
-export function questionsChangedSince(shown: ReadonlySet<string> | null, fieldErrors: Readonly<Record<string, string>>): boolean {
+export function choiceChangedSince(question: Pick<AiReadinessQuestion, "options" | "allowOther">, raw: unknown, error: ChoiceAnswerError): boolean {
+  return error === "single" || (error === "invalid" && goneChoices(question, raw).length > 0);
+}
+
+/**
+ * (RB-1, RB-2) Le domande di una persona sono cambiate dopo che la pagina si è aperta (una domanda aggiunta, un limite di
+ * aree, un cambio d'area prima della prima risposta salvata, una domanda a scelta cambiata): l'invio darebbe errori che
+ * dalla pagina non si correggono. Vero quando un errore è di una domanda che la pagina non ha mostrato (`shown`, da
+ * `SHOWN_QUESTIONS_FIELD`) o di una domanda a scelta che la pagina ha mostrato com'era prima (`changedChoices`, da
+ * `choiceChangedSince`); null (una pagina di prima, senza il campo) non lo sa e vale come prima.
+ */
+export function questionsChangedSince(shown: ReadonlySet<string> | null, fieldErrors: Readonly<Record<string, string>>, changedChoices: Iterable<string> = []): boolean {
   if (!shown) return false;
-  return Object.keys(fieldErrors).some((key) => key.startsWith("question__") && !shown.has(key.slice("question__".length)));
+  const changed = new Set(changedChoices);
+  return Object.keys(fieldErrors).some((key) => {
+    if (!key.startsWith("question__")) return false;
+    const id = key.slice("question__".length);
+    return !shown.has(id) || changed.has(id);
+  });
 }
 
 /** Gli id delle domande mostrate dalla pagina, dal campo `SHOWN_QUESTIONS_FIELD`; null se il campo non c'è. */

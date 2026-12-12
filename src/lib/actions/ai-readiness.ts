@@ -80,7 +80,7 @@ import {
   storedChoiceOptions,
   type ChoiceType,
 } from "@/lib/ai-readiness/choice";
-import { SHOWN_QUESTIONS_FIELD, choiceAnswerMessage, questionsChangedSince, shownQuestionsFrom } from "@/lib/ai-readiness/form-validation";
+import { SHOWN_QUESTIONS_FIELD, choiceAnswerMessage, choiceChangedSince, questionsChangedSince, shownQuestionsFrom } from "@/lib/ai-readiness/form-validation";
 import { SURVEY_TEXT, type OpenStartMenu } from "@/lib/public/survey";
 import { resolveOpenStartArea, saveQuestionOverrides, writeAggregationThreshold, writeQuestionOverrides } from "@/lib/db/queries/ai-readiness-areas";
 import { logSafeError } from "@/lib/log/safe-error";
@@ -1097,17 +1097,24 @@ export async function createAiReadinessRespondentInviteAction(
 }
 
 function collectAnswersFromForm(formData: FormData, bundle: Awaited<ReturnType<typeof getAssessmentBundleById>>) {
-  if (!bundle) return { answers: [] as AiReadinessAnswer[], fieldErrors: {} as Record<string, string> };
+  if (!bundle) return { answers: [] as AiReadinessAnswer[], fieldErrors: {} as Record<string, string>, changedChoices: [] as string[] };
   const fieldErrors: Record<string, string> = {};
+  // (RB-1) Le domande a scelta che la pagina mostra com'erano prima di un cambio (`choiceChangedSince`).
+  const changedChoices: string[] = [];
   const now = new Date().toISOString();
   const answers = bundle.templateDefinition.questions.map((question): AiReadinessAnswer => {
     const fieldName = `question__${question.id}`;
     // (RB-1) Una domanda a scelta aggiunta: le scelte della domanda (più d'una nella multipla, al più il massimo) e il
     // testo di «Altro», obbligatorio quando «Altro» è scelto.
     if (isAddedChoice(question)) {
-      const read = readChoiceAnswer(question, formData.getAll(fieldName), formData.get(`${fieldName}${CHOICE_OTHER_SUFFIX}`), true);
-      if (!read.ok) fieldErrors[fieldName] = choiceAnswerMessage(question, read.error);
-      else if (!read.answer && question.required) fieldErrors[fieldName] = choiceAnswerMessage(question, "missing");
+      const values = formData.getAll(fieldName);
+      const read = readChoiceAnswer(question, values, formData.get(`${fieldName}${CHOICE_OTHER_SUFFIX}`), true);
+      if (!read.ok) {
+        fieldErrors[fieldName] = choiceAnswerMessage(question, read.error);
+        if (choiceChangedSince(question, values, read.error)) changedChoices.push(question.id);
+      } else if (!read.answer && question.required) {
+        fieldErrors[fieldName] = choiceAnswerMessage(question, "missing");
+      }
       const answer = read.ok ? read.answer : null;
       return {
         questionId: question.id,
@@ -1135,7 +1142,7 @@ function collectAnswersFromForm(formData: FormData, bundle: Awaited<ReturnType<t
       answeredAt: now,
     } satisfies AiReadinessAnswer;
   });
-  return { answers, fieldErrors };
+  return { answers, fieldErrors, changedChoices };
 }
 
 /** Un esperto di business invia un caso d'uso (form OPIT). Puo inviarne piu
@@ -1335,9 +1342,10 @@ export async function submitAiReadinessResponseAction(
 
   const collected = collectAnswersFromForm(formData, found);
   if (Object.keys(collected.fieldErrors).length > 0) {
-    // (RB-2) Una pagina aperta prima che le domande della persona cambiassero: gli errori sarebbero su domande che non
-    // vede. Si dice di ricaricare, invece di errori che non si possono trovare.
-    if (questionsChangedSince(shownQuestionsFrom(formData.get(SHOWN_QUESTIONS_FIELD)), collected.fieldErrors)) {
+    // (RB-1, RB-2) Una pagina aperta prima che le domande della persona cambiassero: gli errori sarebbero su domande che
+    // non vede, o su scelte che una domanda a scelta non ha più mentre la pagina le offre ancora (sceglierne una di nuovo
+    // sulla stessa pagina non basterebbe). Si dice di ricaricare, invece di errori che dalla pagina non si correggono.
+    if (questionsChangedSince(shownQuestionsFrom(formData.get(SHOWN_QUESTIONS_FIELD)), collected.fieldErrors, collected.changedChoices)) {
       return errorState(SURVEY_TEXT.form.changed);
     }
     return errorState("Completa le risposte obbligatorie.", collected.fieldErrors);

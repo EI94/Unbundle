@@ -12,6 +12,7 @@ import {
   cleanOtherText,
   cleanQuestionText,
   filterTemplateForArea,
+  goneChoices,
   isAddedChoice,
   isOtherLabel,
   isScoredQuestion,
@@ -30,7 +31,7 @@ import { AREA_ERRORS, AREA_TRANSVERSAL, areaChoice, blockedMoveChoices, normaliz
 import { CHOICE_QUESTIONS_KEY, applyTemplateOverrides, filterTemplateDefinition, templateOverridesFromScoringConfig, templateOverridesStorage, type AiReadinessCustomQuestion } from "./template-scope.ts";
 import { scoreResponse } from "./scoring.ts";
 import { draftPrefillFromResponse, normalizeDraftPayload } from "./draft.ts";
-import { SHOWN_QUESTIONS_FIELD, choiceAnswerMessage, maxReachedMessage, questionsChangedSince, shownQuestionsFrom, validateSurveyPayload } from "./form-validation.ts";
+import { SHOWN_QUESTIONS_FIELD, choiceAnswerMessage, choiceChangedSince, maxReachedMessage, questionsChangedSince, shownQuestionsFrom, validateSurveyPayload } from "./form-validation.ts";
 import { buildAiReadinessExcelBuffer, buildAiReadinessPdfBuffer, splitPdfLines, type AiReadinessExportPayload } from "./export.ts";
 import { buildQuestionDocPdf, buildQuestionDocXlsx } from "./question-doc.ts";
 import { READINESS_TEXT } from "./dashboard-text.ts";
@@ -316,7 +317,7 @@ test("(RB-1) answers: only the question's options, at most N, «Altro» with its
   assert.deepEqual(errors({ [Qtools.id]: "opttool00001", [Qcrm.id]: CHOICE_OTHER }, { [Qcrm.id]: "Fatto in casa" }), {}, "una scelta sola arriva come testo");
 });
 
-test("(RB-2) a page opened before the person's questions changed: the submit says to reload instead of errors on questions the page does not show", () => {
+test("(RB-1, RB-2) a page opened before the person's questions changed: the submit says to reload instead of errors on questions the page does not show, or on choices a shown question no longer has", () => {
   const shown = shownQuestionsFrom(`${Qcrm.id}, ${Qtools.id}`);
   assert.deepEqual(shown && [...shown], [Qcrm.id, Qtools.id]);
   assert.equal(SHOWN_QUESTIONS_FIELD, "shownQuestions");
@@ -327,6 +328,24 @@ test("(RB-2) a page opened before the person's questions changed: the submit say
   // Una pagina di prima, senza il campo: come prima.
   assert.equal(questionsChangedSince(shownQuestionsFrom(null), { "question__custom-nuova001": "Risposta obbligatoria." }), false);
   assert.equal(questionsChangedSince(shown, { respondentFirstName: "Inserisci il nome." }), false, "solo le domande");
+  // (RB-1) Una domanda a scelta che la pagina mostra è cambiata mentre la pagina era aperta (nessuno aveva ancora risposto):
+  // le opzioni sostituite, «Altro» tolto, da multipla a singola. La pagina offre ancora le scelte di prima: «scegli di
+  // nuovo» girerebbe a vuoto (si sceglierebbe ancora una scelta che non c'è); si ricarica.
+  const replaced = { ...Qcrm, options: [{ value: "optnuova0001", label: "Posta" }, { value: "optnuova0002", label: "Chat" }], allowOther: false };
+  assert.deepEqual(readChoiceAnswer(replaced, "optcrm000001", null, true), { ok: false, error: "invalid" });
+  assert.equal(choiceChangedSince(replaced, "optcrm000001", "invalid"), true, "un'opzione che non c'è più");
+  assert.equal(choiceChangedSince(replaced, [CHOICE_OTHER], "invalid"), true, "«Altro» tolto");
+  assert.deepEqual(goneChoices(replaced, ["optcrm000001", "optnuova0001", "Inventata!", CHOICE_OTHER, "optcrm000001"]), ["optcrm000001", CHOICE_OTHER]);
+  assert.equal(choiceChangedSince(replaced, "Inventata!", "invalid"), false, "una scelta inventata non viene da una pagina di prima");
+  const nowSingle = { ...Qtools, answerType: "single_choice" as const };
+  assert.deepEqual(readChoiceAnswer(nowSingle, ["opttool00001", "opttool00002"], null, true), { ok: false, error: "single" });
+  assert.equal(choiceChangedSince(nowSingle, ["opttool00001", "opttool00002"], "single"), true, "da multipla a singola");
+  assert.equal(choiceChangedSince(Qtools, ["opttool00001", "opttool00002", "opttool00003"], "tooMany"), false, "il massimo sceso: si toglie una scelta dalla stessa pagina");
+  assert.equal(choiceChangedSince(Qcrm, CHOICE_OTHER, "otherMissing"), false, "si scrive dalla stessa pagina");
+  const onShown = { [`question__${Qcrm.id}`]: SURVEY_TEXT.form.invalid };
+  assert.equal(questionsChangedSince(shown, onShown, [Qcrm.id]), true, "una domanda che la pagina mostra, cambiata: si ricarica");
+  assert.equal(questionsChangedSince(shown, onShown), false, "un errore che si corregge dalla pagina: accanto alla domanda");
+  assert.equal(questionsChangedSince(shownQuestionsFrom(null), onShown, [Qcrm.id]), false, "una pagina senza il campo: come prima");
   assert.equal(SURVEY_TEXT.form.changed, "Il questionario è cambiato nel frattempo: ricarica la pagina.");
 });
 
