@@ -7,8 +7,9 @@
  *   tiene le sue risposte. «Altro (specificare)» e, per la multipla, «al massimo N scelte» sono facoltativi. Fuori da
  *   ogni punteggio (`unscored`). (Decisione del titolare, 12/12/2026: «più lasco») Anche con risposte inviate si
  *   rinominano, si aggiungono e si tolgono opzioni, «Altro» si spegne, «Al massimo» cambia come si vuole e la singola
- *   diventa multipla: le risposte restano salvate, e una scelta che la domanda non ha più smette di contare
- *   (`chosenValues`). Solo da multipla a singola serve che nessuno abbia ancora risposto.
+ *   diventa multipla: le risposte restano salvate, e una scelta che la domanda non ha più smette di contare nella riga
+ *   della sua opzione (`chosenValues`), mentre chi l'aveva fatta resta fra chi ha risposto (`hasChoice`). Solo da
+ *   multipla a singola serve che nessuno abbia ancora risposto.
  * - **RB-2** (P5): con le aree predefinite accese, una domanda aggiunta a scelta o a risposta libera può valere solo per
  *   alcune aree: la vede chi sta in una di quelle aree quando comincia (`areaAtStart`, scritta alla prima risposta
  *   salvata); «Trasversale» e «Da abbinare» no. Con le aree spente i limiti restano salvati ma non valgono: la vedono
@@ -16,9 +17,10 @@
  *   risposte di quell'area, senza soglia. Una scala vale sempre per tutti.
  * - **I conteggi** (P3, P4): per opzione, con la percentuale sulle persone che hanno risposto, solo dalla soglia k della
  *   rilevazione; sotto, «sotto soglia» con quante persone hanno risposto (decisione del titolare, 12/12/2026), nessun
- *   conteggio per opzione. Nessuna lettura per area. Una domanda limitata conta chi sta adesso nelle sue aree
+ *   conteggio per opzione. Chi ha risposto è chi ha inviato una scelta non vuota, qualunque siano adesso le opzioni
+ *   (`hasChoice`). Nessuna lettura per area. Una domanda limitata conta chi sta adesso nelle sue aree
  *   (`inChoiceScope`): per questo i suoi conteggi sono un gruppo del controllo unico dei raggruppamenti (P6,
- *   `regroupingReveals`). I testi di «Altro» qui non ci sono mai.
+ *   `regroupingReveals`), con le stesse persone (`answeredChoiceIds`). I testi di «Altro» qui non ci sono mai.
  *
  * Modulo puro: lo usano il server, i componenti e i test.
  */
@@ -190,15 +192,14 @@ export function choiceScopesOf(definition: Pick<AiReadinessTemplateDefinition, "
 }
 
 /**
- * (P6) Le domande a scelta (`scopes`, da `choiceScopesOf`) in cui conta una persona che ha inviato le risposte: la sua
- * risposta (`valueOf`) ha almeno una scelta che la domanda ha ancora (`chosenValues`), come la contano i risultati. Una
- * scelta di un'opzione tolta, o «Altro» mentre è spento, non conta.
+ * (P6) Le domande a scelta (`questionIds`) a cui una persona che ha inviato le risposte ha risposto: una scelta inviata
+ * non vuota (`hasChoice`), qualunque siano adesso le opzioni e «Altro». Sono i gruppi del controllo unico e del menu di
+ * «Cambia area», le stesse persone del numero delle risposte nei risultati (`choiceResults`). (Revisione della privacy)
+ * Mai solo le scelte che la domanda ha ancora: togliere un'opzione o spegnere «Altro» cambierebbe allora i gruppi, il
+ * menu e i rifiuti di una persona nota, e direbbe che cosa aveva scelto.
  */
-export function countedChoices(
-  scopes: ReadonlyArray<{ id: string; question: Pick<AiReadinessQuestion, "answerType" | "options" | "allowOther"> }>,
-  valueOf: (questionId: string) => unknown,
-): string[] {
-  return scopes.filter((scope) => chosenValues(scope.question, valueOf(scope.id)).length > 0).map((scope) => scope.id);
+export function answeredChoiceIds(questionIds: readonly string[], valueOf: (questionId: string) => unknown): string[] {
+  return questionIds.filter((id) => hasChoice(valueOf(id)));
 }
 
 // ── Le risposte ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -375,8 +376,13 @@ export function optionRowsFrom(ids: readonly unknown[], labels: readonly unknown
   return labels.map((label, i) => ({ id: typeof ids[i] === "string" ? (ids[i] as string) : "", label: typeof label === "string" ? label : "" }));
 }
 
-/** Una scelta non vuota: un testo, o un elenco con almeno un testo. La stessa regola, in SQL, nella scrittura delle domande. */
-function hasChoice(value: unknown): boolean {
+/**
+ * Una scelta inviata non vuota: un testo, o un elenco con almeno un testo, qualunque sia (anche un'opzione che la domanda
+ * non ha più, o «Altro» mentre è spento). È la regola di chi ha risposto a una domanda a scelta, per tutto: il numero
+ * delle risposte e la soglia dei risultati (`choiceResults`), i gruppi del controllo (`answeredChoiceIds`), «ci sono
+ * risposte» (`choiceAnswered`) e, in SQL, la scrittura delle domande (`noSubmittedAnswers`).
+ */
+export function hasChoice(value: unknown): boolean {
   return (typeof value === "string" && value !== "") || (Array.isArray(value) && value.some((v) => typeof v === "string" && v !== ""));
 }
 
@@ -418,8 +424,9 @@ function multiToSingle(i: { existing: { type: ChoiceType } | null; input: { type
  * chiama «Altro». (Decisione del titolare, 12/12/2026: «più lasco») Anche con una
  * risposta inviata (`answered`) si rinominano, si aggiungono e si tolgono opzioni, «Altro» si spegne e si riaccende,
  * «Al massimo» si alza, si abbassa, nasce o si toglie, e la singola diventa multipla. Le risposte inviate restano salvate
- * com'erano: una scelta di un'opzione tolta, o «Altro» mentre è spento, non conta più nei risultati (`chosenValues`;
- * riacceso, «Altro» torna a contare); «Al massimo» vale per le risposte nuove. Solo da multipla a singola si rifiuta,
+ * com'erano: la scelta di un'opzione tolta, o di «Altro» mentre è spento, non conta più nella riga della sua opzione
+ * (`chosenValues`; riacceso, «Altro» torna a contare), e chi l'aveva fatta resta fra chi ha risposto (`hasChoice`); «Al
+ * massimo» vale per le risposte nuove. Solo da multipla a singola si rifiuta,
  * con risposte: una risposta con più scelte non entrerebbe in una scelta singola (integrità dei dati). Le aree della
  * domanda non sono di questo piano: passano dal controllo unico dei raggruppamenti (`writeQuestionOverrides`).
  */
@@ -485,10 +492,15 @@ export function choiceNeedsNoAnswers(i: Parameters<typeof planChoice>[0]): boole
 /**
  * (P3, P4) I risultati delle domande a scelta aggiunte: per ognuna quante persone hanno risposto nelle sue aree (le
  * persone di adesso, `inChoiceScope`; `answered`) e, dalla soglia, il conteggio e la percentuale di ogni opzione e di
- * «Altro» (sulle persone che hanno risposto: nella multipla la somma può passare 100). Sotto la soglia nessun conteggio
- * per opzione e nessun «Altro», ma quante persone sì (decisione del titolare, 12/12/2026: «più lasco»; per una domanda
- * limitata ad aree piccole dice quante hanno partecipato). Contano solo le scelte che la domanda ha ancora
- * (`chosenValues`). Mai i testi di «Altro».
+ * «Altro». Sotto la soglia nessun conteggio per opzione e nessun «Altro», ma quante persone sì (decisione del titolare,
+ * 12/12/2026: «più lasco»; per una domanda limitata ad aree piccole dice quante hanno partecipato). Mai i testi di
+ * «Altro».
+ *
+ * (Revisione della privacy) Chi ha risposto è chi ha inviato una scelta non vuota (`hasChoice`), qualunque siano adesso
+ * le opzioni e «Altro»: il numero delle risposte, la soglia e la base delle percentuali non cambiano quando si toglie
+ * un'opzione o si spegne «Altro» (se cambiassero, con una persona nota direbbero che cosa aveva scelto). Le righe contano
+ * solo le scelte che la domanda ha ancora (`chosenValues`): togliere un'opzione o spegnere «Altro» toglie solo la sua
+ * riga, e le percentuali possono sommare meno di 100 (nella multipla possono passare 100).
  */
 export function choiceResults(i: {
   questions: readonly AiReadinessQuestion[];
@@ -506,12 +518,12 @@ export function choiceResults(i: {
     const counts = new Map<string, number>();
     for (const person of i.people) {
       if (!inChoiceScope(person.unit, i.areas, limits)) continue;
-      const chosen = chosenValues(question, answerFor(person.answers, question.id)?.value);
-      if (!chosen.length) continue;
+      const value = answerFor(person.answers, question.id)?.value;
+      if (!hasChoice(value)) continue;
       answered++;
-      for (const value of chosen) {
-        if (value === CHOICE_OTHER) other++;
-        else counts.set(value, (counts.get(value) ?? 0) + 1);
+      for (const chosen of chosenValues(question, value)) {
+        if (chosen === CHOICE_OTHER) other++;
+        else counts.set(chosen, (counts.get(chosen) ?? 0) + 1);
       }
     }
     const visible = answered > 0 && answered >= k;

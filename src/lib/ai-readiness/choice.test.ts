@@ -8,20 +8,19 @@ import {
   CHOICE_OTHER,
   CHOICE_OTHER_MAX,
   LEVEL_LABEL_MAX,
-  answerFor,
+  answeredChoiceIds,
   canLimitByArea,
   capText,
   choiceAnswered,
   choiceNeedsNoAnswers,
   choiceResults,
   choiceScopesOf,
-  chosenValues,
   cleanOptionLabel,
-  countedChoices,
   cleanOtherText,
   cleanQuestionText,
   filterTemplateForArea,
   goneChoices,
+  hasChoice,
   isAddedChoice,
   isOtherLabel,
   isScoredQuestion,
@@ -362,35 +361,52 @@ test("(races) only multi → single relies on «no submitted answers», and the 
   assert.equal(choiceNeedsNoAnswers({ existing: multi, input: input("single_choice"), answered: true }), false, "con risposte il piano stesso si rifiuta");
 });
 
-test("(owner's decision 12/12/2026) after the answers: an option removed or «Altro» off stop counting, the answers stay saved; «Altro» back on counts again; a lower maximum leaves the sent answers as they are", () => {
+test("(owner's decision 12/12/2026, privacy review B1) after the answers: an option removed or «Altro» off leave only their row; how many answered, the threshold and the % base stay; «Altro» back on counts again", () => {
   const all = people([
     ["Vendite", 3, [answer(Qcrm, "optcrm000001")]],
     ["Vendite", 1, [answer(Qcrm, "optcrm000002")]],
     ["Vendite", 2, [answer(Qcrm, CHOICE_OTHER, "Uno strumento nostro")]],
   ]);
-  const results = (question: AiReadinessQuestion) => choiceResults({ questions: [question], people: all, areas: AREAS, threshold: 3 })[0];
+  const results = (question: AiReadinessQuestion, threshold = 3, who = all) => choiceResults({ questions: [question], people: who, areas: AREAS, threshold })[0];
   const counts = (question: AiReadinessQuestion) => {
     const r = results(question);
-    return [r.answered, r.options?.map((o) => [o.label, o.count]), r.other?.count ?? null];
+    return [r.answered, r.visible, r.options?.map((o) => [o.label, o.count, o.percent]), r.other ? [r.other.count, r.other.percent] : null];
   };
-  assert.deepEqual(counts(Qcrm), [6, [["Foglio di calcolo", 3], ["Gestionale", 1], ["Nessuno", 0]], 2]);
-  // «Gestionale» tolto: chi l'aveva scelto non conta più; la sua risposta resta salvata (le persone sono le stesse).
+  assert.deepEqual(counts(Qcrm), [6, true, [["Foglio di calcolo", 3, 50], ["Gestionale", 1, 17], ["Nessuno", 0, 0]], [2, 33]]);
+  // «Gestionale» tolto: sparisce la sua riga e basta. Chi l'aveva scelto resta fra le 6 persone che hanno risposto (la
+  // sua risposta è salvata): le percentuali restano sulle 6 e ora sommano meno di 100.
   const withoutGestionale = { ...Qcrm, options: Qcrm.options!.filter((o) => o.value !== "optcrm000002") };
-  assert.deepEqual(counts(withoutGestionale), [5, [["Foglio di calcolo", 3], ["Nessuno", 0]], 2]);
-  // «Altro» spento: le due risposte con «Altro» non contano; riacceso, tornano.
-  assert.deepEqual(counts({ ...withoutGestionale, allowOther: false }), [3, [["Foglio di calcolo", 3], ["Nessuno", 0]], null]);
-  assert.deepEqual(counts({ ...withoutGestionale, allowOther: true }), [5, [["Foglio di calcolo", 3], ["Nessuno", 0]], 2]);
-  assert.equal(choiceAnswered(Qcrm.id, all.filter((p) => chosenValues(withoutGestionale, answerFor(p.answers, Qcrm.id)?.value).length === 0)), true, "le risposte che non contano restano «risposte»");
+  assert.deepEqual(counts(withoutGestionale), [6, true, [["Foglio di calcolo", 3, 50], ["Nessuno", 0, 0]], [2, 33]]);
+  // «Altro» spento: sparisce la riga di «Altro»; riacceso, torna. Le 6 persone restano 6.
+  assert.deepEqual(counts({ ...withoutGestionale, allowOther: false }), [6, true, [["Foglio di calcolo", 3, 50], ["Nessuno", 0, 0]], null]);
+  assert.deepEqual(counts({ ...withoutGestionale, allowOther: true }), [6, true, [["Foglio di calcolo", 3, 50], ["Nessuno", 0, 0]], [2, 33]]);
+  // Sotto la soglia (B1 della revisione): una domanda per Direzione con una persona sola, nota, che ha scelto «Altro».
+  // Spegnere «Altro» o togliere l'opzione scelta non cambia «1 risposta»: il numero non dice che cosa aveva scelto.
+  const direzione = cfg(["Direzione", "Vendite"]);
+  const onlyBoard = { ...Qcrm, areaIds: [direzione.list[0].id] };
+  const ceo = people([["Direzione", 1, [answer(Qcrm, CHOICE_OTHER, "Uno strumento nostro")]]]);
+  const below = (question: AiReadinessQuestion, who = ceo) => {
+    const r = choiceResults({ questions: [question], people: who, areas: direzione, threshold: 5 })[0];
+    return [r.answered, r.visible, r.options, r.other];
+  };
+  for (const question of [onlyBoard, { ...onlyBoard, allowOther: false }]) assert.deepEqual(below(question), [1, false, null, null]);
+  const ceoChoseA = people([["Direzione", 1, [answer(Qcrm, "optcrm000001")]]]);
+  for (const question of [onlyBoard, { ...onlyBoard, options: onlyBoard.options!.filter((o) => o.value !== "optcrm000001") }]) assert.deepEqual(below(question, ceoChoseA), [1, false, null, null]);
+  // Una scelta vuota non è una risposta, come per «ci sono risposte».
+  assert.equal(results(Qcrm, 1, people([["Vendite", 2, [answer(Qcrm, "")]], ["Vendite", 1, [answer(Qtools, [])]]])).answered, 0);
   // Da singola a multipla: le risposte di prima contano come una scelta.
-  assert.deepEqual(counts({ ...Qcrm, answerType: "multi_choice" }), [6, [["Foglio di calcolo", 3], ["Gestionale", 1], ["Nessuno", 0]], 2]);
+  assert.deepEqual(counts({ ...Qcrm, answerType: "multi_choice" }), [6, true, [["Foglio di calcolo", 3, 50], ["Gestionale", 1, 17], ["Nessuno", 0, 0]], [2, 33]]);
   // Una multipla con «Al massimo» abbassato a 1: le risposte già inviate contano con tutte le loro scelte.
   const both = people([["Finanza", 3, [answer(Qtools, ["opttool00001", "opttool00002"])]]]);
   const lower = choiceResults({ questions: [{ ...Qtools, maxChoices: 1 }], people: both, areas: AREAS, threshold: 3 })[0];
   assert.deepEqual([lower.answered, lower.options?.map((o) => o.count)], [3, [3, 3, 0]]);
-  // Il controllo conta le stesse persone dei risultati (`countedChoices`).
-  const scopes = choiceScopesOf({ questions: [withoutGestionale, Qtools] });
-  assert.deepEqual(countedChoices(scopes, (id) => ({ [Qcrm.id]: "optcrm000002", [Qtools.id]: ["opttool00003"] })[id]), [Qtools.id], "solo «Gestionale», tolta: non conta");
-  assert.deepEqual(countedChoices(scopes, (id) => ({ [Qcrm.id]: [CHOICE_OTHER], [Qtools.id]: [] })[id]), [Qcrm.id]);
+  // Il controllo conta le stesse persone dei risultati: chi ha inviato una scelta non vuota, qualunque sia
+  // (`answeredChoiceIds`, la regola di `hasChoice` e di «ci sono risposte»).
+  const ids = [Qcrm.id, Qtools.id];
+  assert.deepEqual(answeredChoiceIds(ids, (id) => ({ [Qcrm.id]: "optcrm000002", [Qtools.id]: ["opttool00003"] })[id]), ids, "anche un'opzione tolta");
+  assert.deepEqual(answeredChoiceIds(ids, (id) => ({ [Qcrm.id]: [CHOICE_OTHER], [Qtools.id]: [] })[id]), [Qcrm.id], "anche «Altro» spento; un elenco vuoto no");
+  assert.deepEqual(answeredChoiceIds(ids, () => ["", null]), []);
+  for (const value of ["optcrm000002", CHOICE_OTHER, ["x", ""], "", [], null, ["", 3]]) assert.equal(hasChoice(value), choiceAnswered(Qcrm.id, [{ answers: [{ questionId: Qcrm.id, value }] }]), JSON.stringify(value));
 });
 
 test("(RB-1) answers: only the question's options, at most N, «Altro» with its text; the draft keeps what is valid", () => {
@@ -615,12 +631,21 @@ test("(P6) switching the areas, and changing a question's areas, pass the same c
   const step = (from: ChoiceScope, to: ChoiceScope) => regroupingReveals({ people: group, unitAfter: same, before: AREAS, after: AREAS, threshold: 5, questions: { before: [from], after: [to] } });
   assert.deepEqual([step(pair, logistics), step(logistics, crmScope)], [{ ok: true }, { ok: true }], "due passi: ognuno va");
   assert.deepEqual(step(pair, crmScope), { ok: false, people: 1, question: Qcrm.id }, "in un passo solo si rifiuta");
-  // Lo stesso salvataggio cambia le aree e toglie un'opzione: chi conta dopo si legge con le opzioni di dopo
-  // (`choicesAfter`). Vendite 5; in Finanza 6, di cui 5 avevano scelto solo l'opzione tolta: dopo entra una persona sola.
-  const finance = [...many("v", "Vendite", 5, [Qcrm.id]), ...many("x", "Finanza", 5, [Qcrm.id]), ...many("f", "Finanza", 1, [Qcrm.id])];
-  const widen = { people: finance, unitAfter: same, before: AREAS, after: AREAS, threshold: 5, questions: { before: [crmScope], after: [wider] } };
-  assert.deepEqual(regroupingReveals(widen), { ok: true }, "con le opzioni di prima entrerebbero in 6: 5 → 11");
-  assert.deepEqual(regroupingReveals({ ...widen, choicesAfter: (p) => (p.id.startsWith("x") ? [] : p.choices) }), { ok: false, people: 1, question: Qcrm.id }, "5 → 6");
+  // (Revisione della privacy, B2) Le persone dei gruppi delle domande sono chi ha risposto, qualunque siano adesso le
+  // opzioni e «Altro» (`answeredChoiceIds` sulle scelte salvate): v0 ha scelto solo «Altro», v1 solo un'opzione poi
+  // tolta, e restano nel gruppo. Togliere un'opzione o spegnere «Altro», anche nello stesso salvataggio che allarga le
+  // aree, non cambia né il menu né il controllo, e il numero di un rifiuto conta chi entra o esce, mai per opzione.
+  const saved: Array<[string, string, unknown]> = [
+    ["v0", "Vendite", CHOICE_OTHER],
+    ["v1", "Vendite", "optcrm000002"],
+    ...[2, 3, 4, 5].map((n): [string, string, unknown] => [`v${n}`, "Vendite", "optcrm000001"]),
+    ["f0", "Finanza", "optcrm000003"],
+  ];
+  const byStored = saved.map(([id, unit, value]): MovePerson => ({ id, unit, answered: true, choices: answeredChoiceIds([Qcrm.id], () => value) }));
+  assert.ok(byStored.every((p) => p.choices?.includes(Qcrm.id)), "tutte le persone che hanno risposto");
+  assert.deepEqual(regroupingReveals({ people: byStored, unitAfter: same, before: AREAS, after: AREAS, threshold: 5, questions: { before: [crmScope], after: [wider] } }), { ok: false, people: 1, question: Qcrm.id }, "6 → 7: entra la persona di Finanza, qualunque cosa abbia scelto");
+  const menu = blockedMoves(byStored, AREAS, 5, [crmScope]);
+  assert.deepEqual([menu.get("v0"), menu.get("v1")], [menu.get("v2"), menu.get("v2")], "chi ha scelto solo «Altro» o un'opzione tolta ha il menu di tutti");
   // I messaggi dicono quale gruppo e per quante persone (decisione del titolare, 12/12/2026: i messaggi spiegano).
   assert.equal(AREA_ERRORS.revealsChange("options", 1, true, true), "Ora non si può: i conteggi di una domanda a scelta cambierebbero solo per questa persona e si capirebbe che cosa ha scelto. Questa rilevazione tiene la lettura di adesso; le aree predefinite si possono usare dalla prossima, anche copiando questo elenco con «Copia da un'altra rilevazione».");
   assert.ok(AREA_ERRORS.revealsChange("match", 3, true, true).startsWith("Ora non si può: i conteggi di una domanda a scelta cambierebbero solo per queste 3 persone e si capirebbe che cosa hanno scelto."));

@@ -20,7 +20,7 @@ import {
   type ReadinessArea,
   type ReadinessAreasConfig,
 } from "@/lib/ai-readiness/areas";
-import { choiceScopesOf, countedChoices } from "@/lib/ai-readiness/choice";
+import { answeredChoiceIds, choiceScopesOf } from "@/lib/ai-readiness/choice";
 import {
   CHOICE_QUESTIONS_KEY,
   applyTemplateOverrides,
@@ -106,12 +106,11 @@ async function regroup(i: {
   const moving = new Set(spellings);
   const unitAfter = (person: MovePerson) =>
     single ? (person.id === single.respondentId ? single.unit : person.unit) : group && person.unit !== null && moving.has(person.unit) ? group.toName : person.unit;
-  // (P6) Le domande a scelta dopo il cambio: dal questionario com'è con le domande nuove, come lo leggono i risultati; e
-  // chi conta in ognuna, con le opzioni e «Altro» di dopo (un'opzione tolta nello stesso salvataggio non conta più).
-  const scopesAfter = i.overrides ? choiceScopesOf(applyTemplateOverrides(i.state.base, i.overrides.after)) : null;
-  const questions = { before: i.state.questions, after: scopesAfter ?? i.state.questions };
-  const choicesAfter = scopesAfter ? (person: MovePerson) => countedChoices(scopesAfter, (questionId) => i.state.values.get(person.id)?.get(questionId)) : undefined;
-  const check = regroupingReveals({ people: i.state.people, unitAfter, before: i.state.config, after: i.areas?.after ?? i.state.config, threshold: i.state.threshold, questions, choicesAfter });
+  // (P6) Le domande a scelta dopo il cambio: dal questionario com'è con le domande nuove, come lo leggono i risultati. Chi
+  // ha risposto resta lo stesso (una scelta non vuota, qualunque siano le opzioni): un'opzione tolta nello stesso
+  // salvataggio non cambia nessun gruppo.
+  const questions = { before: i.state.questions, after: i.overrides ? choiceScopesOf(applyTemplateOverrides(i.state.base, i.overrides.after)) : i.state.questions };
+  const check = regroupingReveals({ people: i.state.people, unitAfter, before: i.state.config, after: i.areas?.after ?? i.state.config, threshold: i.state.threshold, questions });
   if (!check.ok) return { ok: false, reason: "reveals", people: check.people, ...(check.question ? { question: check.question } : {}) };
   if (!UUID.test(i.assessmentId) || (single && !UUID.test(single.respondentId))) return { ok: false, reason: "changed" };
   await ensureDbSchema();
@@ -203,11 +202,11 @@ function questionsUnchanged(before: SavedQuestions | null) {
 }
 
 /**
- * (Privacy, gare) Nessun questionario inviato della rilevazione `a` ha una scelta per queste domande (`questionIds`): la
- * regola di `choiceAnswered`, in SQL (una voce della domanda con un testo non vuoto, o un elenco con almeno un testo non
- * vuoto). Un salvataggio deciso su «nessuna risposta inviata» (`choiceNeedsNoAnswers`: il tipo, un'opzione o «Altro» tolti,
- * «Al massimo» abbassato o nuovo, le aree) lo ricontrolla nella sua stessa istruzione: una prima risposta arrivata dopo
- * la lettura non lo lascia scrivere. Senza domande: vero.
+ * (Gare) Nessun questionario inviato della rilevazione `a` ha una scelta per queste domande (`questionIds`): la regola di
+ * `choiceAnswered` e `hasChoice`, in SQL (una voce della domanda con un testo non vuoto, o un elenco con almeno un testo
+ * non vuoto). Il solo salvataggio deciso su «nessuna risposta inviata», da multipla a singola (`choiceNeedsNoAnswers`), lo
+ * ricontrolla nella sua stessa istruzione: una prima risposta arrivata dopo la lettura non lo lascia scrivere. Senza
+ * domande: vero.
  */
 function noSubmittedAnswers(questionIds: readonly string[]) {
   if (questionIds.length === 0) return sql`true`;
@@ -280,11 +279,6 @@ export interface MoveState {
   /** (P6) Le domande a scelta aggiunte, con le loro aree. */
   questions: ChoiceScope[];
   /**
-   * (P6) Le scelte inviate di ogni persona alle domande aggiunte (id della persona → id della domanda → valore), per
-   * contare chi resta in una domanda quando un salvataggio ne cambia insieme le aree e le opzioni. Solo sul server.
-   */
-  values: Map<string, Map<string, unknown>>;
-  /**
    * (P6) Il modello della rilevazione sui pilastri inclusi, senza le modifiche alle domande: con le domande nuove dà il
    * questionario di dopo, e le sue domande a scelta (`choiceScopesOf`), come lo leggono i risultati.
    */
@@ -318,22 +312,19 @@ WHERE a.id = ${assessmentId}::uuid`);
     includedPillarsFromScoringConfig(scoringConfig),
   );
   const scopes = choiceScopesOf(applyTemplateOverrides(base, templateOverridesFromScoringConfig(scoringConfig)));
-  const values = new Map<string, Map<string, unknown>>();
+  const scopeIds = scopes.map((scope) => scope.id);
   return {
     people: people.map((p) => {
-      const id = String(p.id);
       const answered = p.answered === true;
-      // La prima voce di ogni domanda, come la legge `answerFor`.
+      // La prima voce di ogni domanda, come la legge `answerFor`; chi ha risposto, qualunque siano adesso le opzioni.
       const mine = new Map<string, unknown>();
       for (const c of (Array.isArray(p.custom) ? p.custom : []) as Array<Record<string, unknown>>) if (typeof c.q === "string" && !mine.has(c.q)) mine.set(c.q, c.v);
-      if (answered) values.set(id, mine);
-      const choices = answered ? countedChoices(scopes, (questionId) => mine.get(questionId)) : [];
-      return { id, unit: typeof p.unit === "string" ? p.unit : null, answered, ...(choices.length ? { choices } : {}) };
+      const choices = answered ? answeredChoiceIds(scopeIds, (questionId) => mine.get(questionId)) : [];
+      return { id: String(p.id), unit: typeof p.unit === "string" ? p.unit : null, answered, ...(choices.length ? { choices } : {}) };
     }),
     threshold: regroupThreshold(Number(row.threshold), thresholdFloorOf(scoringConfig)),
     config: areasConfigOf(row.scoring_config),
     questions: scopes.map(({ id, areaIds }) => ({ id, areaIds: [...areaIds] })),
-    values,
     base,
     fingerprint: String(row.fingerprint),
   };

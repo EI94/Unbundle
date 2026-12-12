@@ -509,8 +509,8 @@ export interface MovePerson {
   unit: string | null;
   answered: boolean;
   /**
-   * (P6) Le domande a scelta aggiunte in cui conta, nelle risposte inviate (id): almeno una scelta che la domanda ha
-   * ancora, come la contano i risultati (`countedChoices`).
+   * (P6) Le domande a scelta aggiunte a cui ha risposto, nelle risposte inviate (id): una scelta non vuota, qualunque
+   * siano adesso le opzioni e «Altro» (`answeredChoiceIds`), come il numero delle risposte nei risultati.
    */
   choices?: readonly string[];
 }
@@ -605,11 +605,12 @@ export function respondentMoveCheck(i: {
  * con k ≤ 1 niente si rifiuta. Restituisce la differenza più piccola che rivela (quante persone).
  *
  * (RB-2, P6) Anche i conteggi di ogni domanda a scelta aggiunta sono un gruppo che si vede: chi ha risposto a quella
- * domanda (`choices`: almeno una scelta che i risultati contano) e sta nelle sue aree (`inChoiceScope`), quando sono
- * almeno k. Si confronta con lo stesso gruppo della stessa domanda dall'altra parte (le aree della domanda prima e dopo,
- * `questions`; chi conta dopo, `choicesAfter`, quando lo stesso salvataggio cambia anche le opzioni della domanda): la
- * differenza sarebbero le scelte di chi entra o esce. Mai con un'area o con un'altra domanda: misurano altro. A parità
- * vince l'area; `question` dice la domanda quando la differenza più piccola è la sua.
+ * domanda (`choices`: una scelta non vuota, qualunque siano adesso le opzioni e «Altro») e sta nelle sue aree
+ * (`inChoiceScope`), quando sono almeno k. Si confronta con lo stesso gruppo della stessa domanda dall'altra parte (le
+ * aree della domanda prima e dopo, `questions`): la differenza sarebbero le scelte di chi entra o esce. Mai con un'area
+ * o con un'altra domanda: misurano altro. Le opzioni non cambiano nessun gruppo: togliere un'opzione o spegnere «Altro»,
+ * anche nello stesso salvataggio che cambia le aree, lascia le stesse persone. A parità vince l'area; `question` dice la
+ * domanda quando la differenza più piccola è la sua.
  */
 export function regroupingReveals(i: {
   people: readonly MovePerson[];
@@ -618,8 +619,6 @@ export function regroupingReveals(i: {
   after: ReadinessAreasConfig;
   threshold: number;
   questions?: { before: readonly ChoiceScope[]; after: readonly ChoiceScope[] };
-  /** (P6) Le domande a scelta in cui una persona conta dopo il cambio; senza, le stesse di prima (`choices`). */
-  choicesAfter?: (person: MovePerson) => readonly string[] | undefined;
 }): { ok: true } | { ok: false; people: number; question?: string } {
   const k = i.threshold;
   if (k <= 1) return { ok: true };
@@ -668,7 +667,6 @@ export function regroupingReveals(i: {
   let choice = Infinity;
   let question: string | null = null;
   const scopesAfter = new Map((i.questions?.after ?? []).map((q) => [q.id, q]));
-  const after = new Map(i.people.map((person) => [person, i.choicesAfter ? i.choicesAfter(person) : person.choices]));
   for (const scope of i.questions?.before ?? []) {
     const next = scopesAfter.get(scope.id);
     // Una domanda che nasce o sparisce non si confronta con niente: si vede da una parte sola.
@@ -677,9 +675,9 @@ export function regroupingReveals(i: {
     let sizeA = 0;
     let both = 0;
     for (const person of i.people) {
-      if (!person.answered) continue;
-      const inB = Boolean(person.choices?.includes(scope.id)) && inChoiceScope(person.unit, i.before, scope.areaIds);
-      const inA = Boolean(after.get(person)?.includes(scope.id)) && inChoiceScope(i.unitAfter(person), i.after, next.areaIds);
+      if (!person.answered || !person.choices?.includes(scope.id)) continue;
+      const inB = inChoiceScope(person.unit, i.before, scope.areaIds);
+      const inA = inChoiceScope(i.unitAfter(person), i.after, next.areaIds);
       if (inB) sizeB++;
       if (inA) sizeA++;
       if (inB && inA) both++;
