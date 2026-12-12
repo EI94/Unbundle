@@ -6,7 +6,7 @@ import {
   customizeAssessmentQuestionAction,
   type AiReadinessActionState,
 } from "@/lib/actions/ai-readiness";
-import { CHOICE_OPTIONS_MAX, CHOICE_OPTION_MAX, QUESTION_HELP_MAX, QUESTION_LABEL_MAX, isAddedChoice, isChoiceType } from "@/lib/ai-readiness/choice";
+import { CHOICE_OPTIONS_MAX, CHOICE_OPTION_MAX, QUESTION_HELP_MAX, QUESTION_LABEL_MAX, canLimitByArea, isAddedChoice, isChoiceType } from "@/lib/ai-readiness/choice";
 import { READINESS_TEXT } from "@/lib/ai-readiness/dashboard-text";
 import type { AiReadinessQuestion } from "@/lib/ai-readiness/types";
 import { CONFIRM_TEXT } from "@/lib/confirm-text";
@@ -36,9 +36,6 @@ type SectionView = {
 
 /** (RB-2) Le aree della rilevazione: accese o spente, e l'elenco. */
 export type QuestionAreasView = { active: boolean; list: ReadonlyArray<{ id: string; name: string }> } | null;
-
-/** (RB-2) Le aree valgono per le domande aggiunte a scelta o a risposta libera; una scala vale sempre per tutti. */
-const limitable = (type: string | undefined) => type === "text" || isChoiceType(type);
 
 /**
  * I moduli aperti dopo un salvataggio: si chiude solo quello che ha salvato, e solo se è riuscito. «Modifica» chiude la
@@ -423,7 +420,7 @@ function AreasChoice({ idBase, saved, list, error }: { idBase: string; saved: re
   const [cleared, setCleared] = useState(false);
   const kept = cleared ? [] : gone;
   const errorId = `${idBase}-aree-errore`;
-  const hint = kept.length ? (kept.length === saved.length ? CH.areas.gone : CH.areas.partlyGone) : cleared ? CH.areas.cleared : CH.areas.hint;
+  const hint = kept.length ? (kept.length === saved.length ? CH.areas.gone : CH.areas.partlyGone) : cleared && checked.size === 0 ? CH.areas.cleared : CH.areas.hint;
   return (
     <fieldset className="grid gap-1" aria-describedby={[`${idBase}-aree-aiuto`, error ? errorId : null].filter(Boolean).join(" ")}>
       <input type="hidden" name="areasShown" value="1" />
@@ -513,7 +510,7 @@ export function QuestionForm({
   const otherLocked = locked && Boolean(question?.allowOther);
   // Con risposte date senza un massimo, il massimo resta vuoto; con un massimo, si alza o si toglie.
   const maxFixed = locked && !question?.maxChoices;
-  const showAreas = (op === "add" || Boolean(question?.id.startsWith("custom-"))) && limitable(op === "add" ? type : question?.answerType);
+  const showAreas = (op === "add" || Boolean(question?.id.startsWith("custom-"))) && canLimitByArea(op === "add" ? type : question?.answerType);
   return (
     <form
       onSubmit={(event) => {

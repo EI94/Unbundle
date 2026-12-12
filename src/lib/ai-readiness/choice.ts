@@ -282,6 +282,15 @@ export function planQuestionAreas(saved: readonly string[], input: readonly stri
   return [...kept, ...cfg.list.filter((area) => wanted.has(area.id) && !kept.includes(area.id)).map((area) => area.id)];
 }
 
+/**
+ * (RB-2, privacy) Le domande che possono valere solo per alcune aree: le aggiunte a scelta e a risposta libera. Una scala
+ * no: entra nei punteggi di sezione e di pilastro dell'azienda, e limitata a un'area li farebbe con le risposte di
+ * quell'area sola, senza soglia. Lo usano il server (che rifiuta un limite su una scala) e il modulo di chi gestisce.
+ */
+export function canLimitByArea(answerType: string | undefined): boolean {
+  return answerType === "text" || isChoiceType(answerType);
+}
+
 /** Due elenchi di aree uguali, a parte l'ordine. */
 export function sameAreaIds(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
   const x = new Set(a ?? []);
@@ -337,13 +346,16 @@ export type ChoicePlan =
  * P1: una domanda a scelta nuova (`existing` null) o modificata. Le righe con l'id di un'opzione che c'era la tengono
  * (rinominarla tiene le sue risposte); le altre nascono con un id nuovo. Con «Altro (specificare)» nessuna opzione si
  * chiama «Altro». (Privacy) Con una risposta inviata (`answered`): il tipo non cambia, nessuna opzione e nemmeno «Altro»
- * si toglie, il massimo si alza o si toglie ma non si abbassa; si rinomina e si aggiunge. Il rifiuto è lo stesso per
- * ogni opzione: dipende solo da «ci sono risposte», mai da quali opzioni sono state scelte.
+ * si toglie, il massimo si alza o si toglie ma non si abbassa, le aree (`areas`, le salvate e quelle chieste) non
+ * cambiano; si rinomina e si aggiunge. Il rifiuto è lo stesso per ogni opzione: dipende solo da «ci sono risposte», mai da
+ * quali opzioni sono state scelte. Le aree restano perché due cambi che passano il controllo uno per uno ({Sales,
+ * Marketing} → {Finance} → {Sales}) insieme rivelerebbero le scelte di chi sta in Marketing.
  */
 export function planChoice(i: {
   existing: { type: ChoiceType; options: readonly ChoiceOption[]; allowOther: boolean; maxChoices?: number } | null;
   input: ChoiceInput;
   answered: boolean;
+  areas?: { saved: readonly string[]; next: readonly string[] };
   newId?: () => string;
 }): ChoicePlan {
   const E = C.errors;
@@ -351,6 +363,7 @@ export function planChoice(i: {
   const existing = i.existing;
   const locked = Boolean(existing && i.answered);
   if (existing && existing.type !== i.input.type && locked) return { ok: false, error: E.typeLocked, field: "answerType" };
+  if (locked && i.areas && !sameAreaIds(i.areas.saved, i.areas.next)) return { ok: false, error: C.areas.locked, field: "areaIds" };
   const known = new Map((existing?.options ?? []).map((option) => [option.id, option]));
   const used = new Set<string>();
   const keys = new Set<string>();

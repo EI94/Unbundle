@@ -4,6 +4,7 @@ import * as XLSX from "xlsx";
 import { AI_READINESS_SYSTEM_TEMPLATE } from "./default-template.ts";
 import {
   CHOICE_OTHER,
+  canLimitByArea,
   choiceAnswered,
   choiceResults,
   choiceScopesOf,
@@ -123,6 +124,8 @@ test("(RB-1, P2) an added choice question is outside every score; «obbligatoria
   assert.deepEqual(added.questions.find((x) => x.id === "custom-testo001")?.areaIds, [FINANZA]);
   const forSales = filterTemplateForArea(added, VENDITE, AREAS).questions.map((x) => x.id);
   assert.ok(forSales.includes("custom-scala001") && !forSales.includes("custom-testo001"), "la scala anche a Vendite, la libera solo a Finanza");
+  // La regola del server e del modulo: solo le domande a scelta e le risposte libere.
+  assert.deepEqual(["scale", "text", "single_choice", "multi_choice", undefined].map(canLimitByArea), [false, true, true, true, false]);
   // Anche una scala con un limite arrivato in qualche modo nel questionario: entra nel punteggio, nessuno la perde.
   const forced = { ...added, questions: added.questions.map((x) => (x.id === "custom-scala001" ? { ...x, areaIds: [FINANZA] } : x)) };
   assert.ok(filterTemplateForArea(forced, VENDITE, AREAS).questions.some((x) => x.id === "custom-scala001"));
@@ -245,6 +248,17 @@ test("(P1, privacy) with one submitted answer: the type, every option, «Altro»
   assert.deepEqual(max(2, "1"), { ok: false, error: CH.errors.maxLowered(2), field: "maxChoices" });
   assert.deepEqual(max(undefined, "2"), { ok: false, error: CH.errors.maxAdded, field: "maxChoices" });
   assert.equal((max(2, "1", false) as { maxChoices?: number }).maxChoices, 1, "senza risposte si abbassa");
+  // Le aree, con risposte, non cambiano: due cambi che passano il controllo uno per uno ({Vendite, Finanza} → {Logistica}
+  // → {Vendite}) insieme rivelerebbero le scelte di chi sta in Finanza. Lo stesso elenco in un altro ordine non è un cambio.
+  const areas = (saved: string[], next: string[], answered = true) =>
+    planChoice({ existing, input: { type: "single_choice", rows: rows([a, b, c]), allowOther: true, maxChoices: "" }, answered, areas: { saved, next } });
+  assert.deepEqual(areas([VENDITE, FINANZA], [LOGISTICA]), { ok: false, error: CH.areas.locked, field: "areaIds" });
+  assert.deepEqual(areas([LOGISTICA], [VENDITE]), { ok: false, error: CH.areas.locked, field: "areaIds" });
+  assert.deepEqual(areas([VENDITE], []), { ok: false, error: CH.areas.locked, field: "areaIds" }, "nemmeno «per tutti»");
+  assert.deepEqual(areas([], [VENDITE]), { ok: false, error: CH.areas.locked, field: "areaIds" }, "nemmeno un limite nuovo");
+  assert.equal(areas([VENDITE, FINANZA], [FINANZA, VENDITE]).ok, true);
+  assert.equal(areas([VENDITE, FINANZA], [LOGISTICA], false).ok, true, "senza risposte le aree cambiano");
+  assert.equal(CH.areas.locked, "Questa domanda ha già delle risposte: le sue aree non cambiano più. Per altre aree si può aggiungere una domanda nuova.");
   // «Ci sono risposte»: una scelta qualunque in un questionario inviato, anche di un'opzione che non c'è più; mai un
   // valore vuoto.
   const sent = (value: unknown) => [{ answers: [answer(Qcrm, value as AiReadinessAnswer["value"])] }];

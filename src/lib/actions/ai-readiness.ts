@@ -64,6 +64,7 @@ import {
   QUESTION_HELP_MAX,
   QUESTION_LABEL_MAX,
   addedChoiceQuestion,
+  canLimitByArea,
   choiceAnswered,
   cleanQuestionText,
   currentAreaId,
@@ -686,21 +687,20 @@ export async function customizeAssessmentQuestionAction(
       if (isChoiceType(custom.answerType)) {
         const asked = formString(formData, "answerType");
         const view = addedChoiceQuestion(custom);
-        const answered = choiceAnswered(custom.id, submittedResponses);
         const plan = planChoice({
           existing: { type: custom.answerType, options: storedChoiceOptions(custom.options), allowOther: custom.allowOther === true, ...(view?.maxChoices ? { maxChoices: view.maxChoices } : {}) },
           input: choiceInput(isChoiceType(asked) ? asked : custom.answerType),
-          answered,
+          answered: choiceAnswered(custom.id, submittedResponses),
+          areas: { saved: savedAreas, next: nextAreas },
         });
         if (!plan.ok) return errorState(plan.error, { [plan.field]: plan.error });
-        if (answered && !sameAreaIds(savedAreas, nextAreas)) return errorState(CH.areas.locked, { areaIds: CH.areas.locked });
         custom.answerType = plan.type;
         custom.options = plan.options;
         if (plan.allowOther) custom.allowOther = true;
         else delete custom.allowOther;
         if (plan.maxChoices) custom.maxChoices = plan.maxChoices;
         else delete custom.maxChoices;
-      } else if (custom.answerType !== "text") {
+      } else if (!canLimitByArea(custom.answerType)) {
         // (Privacy) Una scala vale per tutti: un limite chiesto si rifiuta, uno salvato prima si toglie.
         if (areaIdsInput?.length) return areasRefused;
         nextAreas = [];
@@ -736,7 +736,7 @@ export async function customizeAssessmentQuestionAction(
     // (Igiene dei dati) Un numero massimo di domande aggiunte, per tipo e per rilevazione insieme.
     if (added.length >= ADDED_QUESTIONS_MAX) return errorState(Q.tooManyAdded(ADDED_QUESTIONS_MAX));
     // (RB-2) Le aree a cui vale: solo per le domande a scelta e le risposte libere (privacy: una scala vale per tutti).
-    if (areaIdsInput?.length && !isChoiceType(asked) && answerType !== "text") return areasRefused;
+    if (areaIdsInput?.length && !canLimitByArea(asked)) return areasRefused;
     const areaIds = planQuestionAreas([], areaIdsInput, areas);
     const limited = areaIds.length ? { areaIds } : {};
     if (isChoiceType(asked)) {
