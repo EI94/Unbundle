@@ -5,8 +5,9 @@
  *
  * In ordine, e al primo no si risponde e basta (niente scritto):
  * 1. **L'installazione** del workspace Slack (`team.id`): il workspace di Unbundle è il suo, mai un altro.
- * 2. **Un'altra azienda:** chi usa l'azione deve essere del workspace Slack dell'installazione (`user.team_id`, e quello
- *    che dice `users.info`): in un canale condiviso con un'altra azienda le proposte non partono.
+ * 2. **Un'altra azienda:** chi usa l'azione deve essere del workspace Slack dell'installazione, con una prova: almeno uno
+ *    tra `user.team_id` del payload e il `team_id` di `users.info`, e ognuno di quelli presenti uguale. In un canale
+ *    condiviso con un'altra azienda le proposte non partono.
  * 3. **I dossier accesi** per il workspace (`UC_ENABLED`, `UC_WORKSPACE_IDS`) e le tabelle delle proposte pronte.
  * 4. **Chi propone:** l'e-mail di Slack di una persona di Unbundle nel team di uno use case aperto del workspace
  *    (`loadSlackProposer`). Gli use case che può scegliere sono i suoi. Un'e-mail che Slack dice non confermata non vale;
@@ -93,8 +94,13 @@ export async function proposeTaskFromSlack(action: ProposeTaskAction, deps: Prop
 
   // 4. Chi propone: una persona di Slack del workspace, con l'e-mail confermata, nel team di uno use case aperto.
   const slackUser = await deps.slackUser(installation.botToken, action.userId);
-  if (slackUser?.teamId && slackUser.teamId !== action.teamId) return done({ kind: "esterno" });
-  if (!slackUser || slackUser.deleted || slackUser.bot || !slackUser.email || slackUser.emailConfirmed === false) return done({ kind: "non_nel_team" });
+  if (!slackUser) return done({ kind: "non_nel_team" });
+  // Della stessa azienda solo con una prova: almeno un id del workspace Slack della persona (`user.team_id` del payload o
+  // `team_id` di users.info), e ogni id presente uguale a quello dell'installazione. Senza nessuno dei due, «un'altra
+  // azienda»: non si dà per buono quello che manca.
+  const teamIds = [action.userTeamId, slackUser.teamId].filter((teamId): teamId is string => teamId !== null);
+  if (teamIds.length === 0 || teamIds.some((teamId) => teamId !== action.teamId)) return done({ kind: "esterno" });
+  if (slackUser.deleted || slackUser.bot || !slackUser.email || slackUser.emailConfirmed === false) return done({ kind: "non_nel_team" });
   // `is_email_confirmed` che manca: Slack lo documenta, ma l'oggetto della persona cambia con l'API e il contesto. Si
   // accetta, con un segno nel log (solo il workspace) per sapere se succede davvero; se non compare mai, la regola
   // diventa stretta (RUNBOOK §10.31).

@@ -184,6 +184,22 @@ test("chi non può proporre: un'altra azienda, Slack non collegato, dossier spen
   assert.equal(replies.size, 1, "chi non può proporre riceve sempre la stessa spiegazione: non si scopre chi ha un account");
 });
 
+test("la stessa azienda solo con una prova: almeno un id del workspace Slack, e ognuno di quelli presenti uguale", async () => {
+  const user = (teamId: string | null) => async () => ({ teamId, email: "lead@ls.test", emailConfirmed: true, deleted: false, bot: false });
+  // Nessuno dei due: né `user.team_id` nel payload né `team_id` da users.info.
+  const none = deps({ slackUser: user(null) });
+  assert.equal((await handleProposeTaskAction(action("Gestire i voli dirottati", { userTeamId: null }), none.deps)).outcome.kind, "esterno");
+  assert.deepEqual([none.rec.records.length, none.rec.calls.includes("proposer:lead@ls.test")], [0, false]);
+  // Uno solo, uguale: basta.
+  const fromInfo = deps({ consent: false, slackUser: user("T0PROVA01") });
+  assert.equal((await handleProposeTaskAction(action("Gestire i voli dirottati", { userTeamId: null }), fromInfo.deps)).outcome.kind, "creata");
+  const fromPayload = deps({ consent: false, slackUser: user(null) });
+  assert.equal((await handleProposeTaskAction(action("Gestire i voli dirottati"), fromPayload.deps)).outcome.kind, "creata");
+  // Uno diverso, anche se l'altro è uguale: no.
+  const mixed = deps({ slackUser: user("T0ALTRA001") });
+  assert.equal((await handleProposeTaskAction(action("Gestire i voli dirottati"), mixed.deps)).outcome.kind, "esterno");
+});
+
 test("l'e-mail di Slack: «non confermata» non vale; se Slack non lo dice vale, con un segno nel log senza dati personali", async () => {
   const user = (emailConfirmed: boolean | null) => async () => ({ teamId: "T0PROVA01", email: "lead@ls.test", emailConfirmed, deleted: false, bot: false });
   const refused = deps({ slackUser: user(false) });
