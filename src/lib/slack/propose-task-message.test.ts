@@ -75,7 +75,12 @@ test("il testo come lo legge una persona: niente menzioni, link e canali come si
   assert.equal(slackMessageText("scrivi a <mailto:a@cliente.test|a@cliente.test>"), "scrivi a a@cliente.test", "il contatto resta: lo ferma il controllo");
   assert.equal(slackMessageText("entro <!date^1765612800^{date}|13 dicembre>"), "entro 13 dicembre");
   assert.equal(slackMessageText("se x &lt; 3 &amp;&amp; y &gt; 2"), "se x < 3 && y > 2");
-  assert.equal(slackMessageText("  a​ capo\n\n e\u0007 spazi  "), "a capo e spazi");
+  assert.equal(slackMessageText("  a\u200B capo\n\n e\u0007 spazi  "), "a capo e spazi");
+  // Gli isolati bidirezionali (LRI, RLI, FSI, PDI), il segno di lettera araba e gli override si tolgono.
+  assert.equal(slackMessageText("\u2066Sistemare\u2069 il \u2067calcolo\u2069 \u2068IVA\u2069\u061C ora \u202Eadesso\u202C"), "Sistemare il calcolo IVA ora adesso");
+  for (const c of ["\u061C", "\u2066", "\u2067", "\u2068", "\u2069", "\u202A", "\u202E", "\u200E", "\u200F", "\u00AD", "\uFEFF"]) {
+    assert.equal(slackMessageText(`a${c}b`), "ab", `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`);
+  }
   assert.equal(slackMessageText("<@U0PERSONA1>"), "");
 });
 

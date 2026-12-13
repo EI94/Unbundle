@@ -90,8 +90,13 @@ export function parseProposeTaskAction(payload: unknown): ProposeTaskAction | nu
   };
 }
 
-/** I caratteri che non si vedono (controllo, larghezza zero, direzione del testo) si tolgono. */
-const INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F­​-‏‪-‮⁠-⁤﻿]/g;
+/**
+ * I caratteri che non si vedono si tolgono: i controlli, il trattino morbido, la larghezza zero, i segni e gli override
+ * della direzione del testo (U+200E-U+200F, U+202A-U+202E), gli isolati bidirezionali (U+2066-U+2069) e il segno di
+ * lettera araba (U+061C), che possono far leggere un testo diverso da quello che si salva. Nel sorgente solo come
+ * sequenze `\u`, mai i caratteri veri.
+ */
+const INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
 
 /**
  * Il testo come lo legge una persona: le menzioni di persone e di gruppi (`<@U…>`, `<!subteam^…>`, `<!here>`) si tolgono;
