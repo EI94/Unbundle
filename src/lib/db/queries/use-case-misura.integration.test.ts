@@ -585,6 +585,19 @@ test("il mese dopo: i minuti di adesso dall'ultimo mese che conta; i promemoria 
   // Le due misure del mese (le due voci) contano come due domande.
   assert.match(reminder.text, /ci sono ancora 2 domande aperte/);
   assert.equal((await q(`SELECT status FROM use_case_referent_requests WHERE id = $1`, [state.requestAJan]))[0].status, "inviata", "una misura aperta: la richiesta non si completa");
+  // L'ultimo promemoria (il primo è di due giorni fa): per una richiesta con la sola misura niente «Nessuna risposta» (né la
+  // campanella a chi rivede né l'avviso): il responsabile lo vede in «Da fare per te» dopo due mesi senza una risposta che conta.
+  await q(
+    `UPDATE use_case_referent_emails SET sent_at = now() - interval '2 days'
+     WHERE template = 'promemoria' AND id IN (SELECT email_id FROM use_case_referent_email_items WHERE request_id = $1)`,
+    [state.requestAJan],
+  );
+  await q(`UPDATE use_case_referent_requests SET last_email_at = now() - interval '2 days' WHERE id = $1`, [state.requestAJan]);
+  await referents.runReferentCron({ env: ENV, now: new Date(NOW_JAN.getTime() + 86_400_000), mailer: fakeMailer() });
+  const kinds = await q(`SELECT it.kind, it.state FROM use_case_referent_email_items it WHERE it.request_id = $1 ORDER BY it.kind`, [state.requestAJan]);
+  assert.deepEqual(kinds.map((r) => `${r.kind}:${r.state}`), ["primo:inviata", "ultimo:inviata"]);
+  assert.equal((await q(`SELECT reminder_count FROM use_case_referent_requests WHERE id = $1`, [state.requestAJan]))[0].reminder_count, 2);
+  assert.equal((await q(`SELECT count(*)::int AS n FROM use_case_notifications WHERE use_case_id = $1 AND kind = 'senza_risposta'`, [ids.ucA]))[0].n, 0, "niente «Nessuna risposta»");
   // La scadenza: la misura ancora da rispondere di una richiesta scaduta passa «senza risposta».
   await q(`UPDATE use_case_referent_requests SET expires_at = now() - interval '1 minute', created_at = now() - interval '20 days' WHERE id = $1`, [state.requestAJan]);
   const swept = await misura.runMeasureCron(exec, { now: NOW_JAN, env: ENV, lsDomains: ["ls.test"] });
@@ -643,6 +656,39 @@ test("«Da fare per te»: al responsabile del caso, «Nessun referente per la mi
   );
   assert.deepEqual(await misura.measureTodos(exec, { ...input, userId: ids.reviewer }), [], "chi non è responsabile del caso non le riceve");
   assert.deepEqual(await misura.measureTodos(exec, { ...input, cases: cases.filter((c) => c.useCaseId !== ids.ucE) }).then((t) => t.map((x) => x.kind)), ["valore_referente"], "mai un caso fuori da quelli della pagina");
+});
+
+test("«Cosa serve»: il pannello delle richieste lascia fuori quelle con la sola misura, tiene quelle con una domanda", opts, async () => {
+  const needsQueries = await import("./use-case-needs.ts");
+  const needsMod = await import("../../use-cases/needs.ts");
+  const viewer = { userId: ids.reviewer, role: "transformation_lead", isLateralSpace: false, emailVerified: true, email: EMAIL.reviewer };
+  const panelOf = async (useCaseId: string) => {
+    const all = await needsQueries.listWorkspaceNeeds(ids.ws, viewer as never);
+    const lists = needsMod.needListsOfUseCase(all ?? [], useCaseId);
+    const panel = await referents.loadUseCaseReferentPanel({
+      workspaceId: ids.ws,
+      useCaseId,
+      viewer: viewer as never,
+      session: { id: ids.reviewer, name: "Rita Revisora", email: EMAIL.reviewer, emailVerified: true },
+      role: "transformation_lead",
+      needs: lists,
+      eligible: true,
+      env: ENV,
+    });
+    assert.ok(panel?.available, "il pannello c'è");
+    return panel!;
+  };
+  const measureOnly = await q(
+    `SELECT r.id FROM use_case_referent_requests r WHERE r.use_case_id = $1
+       AND EXISTS (SELECT 1 FROM use_case_value_measures m WHERE m.request_id = r.id)
+       AND NOT EXISTS (SELECT 1 FROM use_case_referent_request_items i WHERE i.request_id = r.id)`,
+    [ids.ucA],
+  );
+  assert.ok(measureOnly.length >= 2, "le richieste con la sola misura di A");
+  const shownA = (await panelOf(ids.ucA)).requests.map((r) => r.id.toLowerCase());
+  for (const r of measureOnly) assert.ok(!shownA.includes(String(r.id).toLowerCase()), "mai una richiesta con la sola misura");
+  assert.ok(shownA.includes(ids.starA), "la richiesta al referente resta");
+  assert.ok((await panelOf(ids.ucE)).requests.some((r) => r.id.toLowerCase() === ids.liveE), "la richiesta con una domanda e la misura resta");
 });
 
 test("il pannello e la CLI: ore e stati dal mese più recente, gli euro solo a chi li vede; la CLI mai euro", opts, async () => {
