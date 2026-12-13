@@ -85,7 +85,7 @@ export const MEASURE_TEXT = Object.freeze({
     again: "Chiedi di nuovo",
     /** (B2) Un mese che conta senza ore (benefici in euro): gli euro solo a chi li vede, a parte. */
     confirmedNoHours: "{Mese}: misura confermata il {giorno}",
-    /** (B2) La richiesta è scaduta o è stata revocata senza risposta. */
+    /** (B2) La richiesta è scaduta o è stata revocata senza risposta, o il mese è passato senza un referente a cui chiederla. */
     unanswered: "{Mese}: senza risposta",
     /** (B2) Il referente ha risposto «Non so». */
     dontKnow: "{Mese}: il referente ha risposto «Non so»",

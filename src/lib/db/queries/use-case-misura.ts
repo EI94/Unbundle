@@ -83,7 +83,9 @@ import {
   monthToPrepare,
   monthWork,
   nextMonth,
+  previousMonth,
   proposedValueEur,
+  romeMonth,
   type BenefitToMeasure,
   type MonthRunFact,
 } from "../../use-cases/misura/calc.ts";
@@ -239,11 +241,18 @@ WHERE r.workspace_id = ${cast(workspaceId, "uuid")} AND r.use_case_id = ANY(${ca
 
 // ─── Il cron ─────────────────────────────────────────────────────────
 
-/** Le misure ancora da rispondere di richieste non più attive (scadute, revocate, cancellate): `senza_risposta`. */
-function unansweredSweepSql(): UcStatement {
+/**
+ * Le misure ancora da rispondere che nessuno risponderà più: `senza_risposta`, così il pannello lo dice e «Chiedi di nuovo» le
+ * riprende. Quelle chieste in una richiesta non più attiva (scaduta, revocata, cancellata), e quelle mai chieste (lo use case
+ * non aveva un referente) di un mese più vecchio del mese prima di oggi: il giro dei suoi giorni per chiederle è passato.
+ */
+function unansweredSweepSql(now: Date): UcStatement {
+  const lastAskable = previousMonth(romeMonth(now));
   return toStatement(ucSql`UPDATE use_case_value_measures m SET status = 'senza_risposta', updated_at = now()
-WHERE m.status = 'proposta' AND m.asked_at IS NOT NULL
-  AND NOT EXISTS (SELECT 1 FROM use_case_referent_requests r WHERE r.id = m.request_id AND r.workspace_id = m.workspace_id AND ${activeRequestSql("r")})
+WHERE m.status = 'proposta'
+  AND ((m.asked_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM use_case_referent_requests r WHERE r.id = m.request_id AND r.workspace_id = m.workspace_id AND ${activeRequestSql("r")}))
+    OR (m.asked_at IS NULL AND m.request_id IS NULL AND m.month < ${cast(lastAskable, "text")}))
 RETURNING m.id`);
 }
 
@@ -640,7 +649,7 @@ export async function runMeasureCron(executor: UcExecutor, o: { now: Date; env: 
   void o.lsDomains;
   const counts: MeasureCronCounts = { ...ZERO_COUNTS };
   if (!(await measureStoreReady(executor)) || !(await esercizioStoreReady(executor))) return counts;
-  const [swept] = await executor.batch([unansweredSweepSql()]);
+  const [swept] = await executor.batch([unansweredSweepSql(o.now)]);
   counts.unanswered += swept.length;
   const month = monthToPrepare(o.now);
   if (!month) return counts;
@@ -852,7 +861,7 @@ export async function readCliMeasure(executor: UcExecutor, target: MeasureTarget
  * Cucitura con B4: le voci `valore_misura` e `valore_referente` di «Da fare per te», al responsabile del caso (`ls_lead`).
  * Risponde `[]` con la 0046 non pronta.
  *
- * - `valore_referente`: l'ultimo mese preparato ha misure mai chieste e lo use case non ha un referente.
+ * - `valore_referente`: lo use case non ha un referente e l'ultimo mese preparato non ha una risposta che conta.
  * - `valore_misura`: gli ultimi due mesi preparati non hanno una risposta che conta (`NO_ANSWER_TODO_MONTHS`) e un referente
  *   c'è: «La misura di {il più vecchio dei due} non ha risposta da 2 mesi».
  */
@@ -886,7 +895,7 @@ LIMIT 2000`),
     const latest = mine.filter((r) => r.month === months[0]);
     const hasReferent = referents.has(useCaseId);
     if (!hasReferent) {
-      if (latest.some((r) => r.status === "proposta" && r.requestId === null && r.askedAt === null)) {
+      if (!latest.some(measureCounts)) {
         todos.push({
           kind: "valore_referente",
           useCaseId,

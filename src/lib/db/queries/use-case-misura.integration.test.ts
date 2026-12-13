@@ -563,8 +563,10 @@ test("il mese dopo: i minuti di adesso dall'ultimo mese che conta; i promemoria 
   await runs(ids.ucA, "2027-01", 20, { human: "accettata", units: 5 });
   await runs(ids.ucE, "2027-01", 10, { human: "accettata" });
   const counts = await misura.runMeasureCron(exec, { now: NOW_JAN, env: ENV, lsDomains: ["ls.test"] });
-  // B non ha lavorato a gennaio: niente da chiedere per lui questo mese.
-  assert.deepEqual([counts.prepared, counts.requests, counts.joined, counts.noReferent], [3, 1, 1, 0]);
+  // B non ha lavorato a gennaio: niente da chiedere per lui questo mese. La sua misura di dicembre, mai chiesta (nessun
+  // referente), passa «senza risposta» ora che il suo mese per chiederla è finito: «Chiedi di nuovo» la riprende.
+  assert.deepEqual([counts.prepared, counts.requests, counts.joined, counts.noReferent, counts.unanswered], [3, 1, 1, 0, 1]);
+  assert.deepEqual((await measuresOf(ids.ucB)).map((m) => [m.month, m.status, m.asked]), [["2026-12", "senza_risposta", false]]);
   const [jan] = (await measuresOf(ids.ucA, "2027-01")).filter((r) => r.benefit_key === "preparare_risposta");
   // I minuti di adesso dell'ultimo mese che conta (dicembre, corretto con 6): 100 controllate × (36 − 6) / 60 = 50 ore, 2.000 €.
   assert.deepEqual([jan.work_checked, jan.minutes_before, jan.minutes_now, jan.value, jan.asked], [100, 36, 6, 2000, true]);
@@ -628,13 +630,13 @@ test("«Chiedi di nuovo»: un mese senza risposta torna da chiedere, con una ric
   // E di dicembre è ancora da rispondere (nella richiesta viva di Dario): niente da chiedere di nuovo.
   const pending = await misura.askMeasureAgain(exec, { workspaceId: ids.ws, useCaseId: ids.ucE }, actor, { month: "2026-12", contactId: null }, new Date(), ENV);
   assert.equal(pending.ok ? null : pending.code, "niente_da_chiedere");
-  // B: senza referente no; a se stessi no (la persona che chiede è quella del contatto: niente e-mail a se stessi).
-  await q(`UPDATE use_case_value_measures SET status = 'non_so', answered_at = now() WHERE use_case_id = $1`, [ids.ucB]);
+  // B (dicembre «senza risposta», mai chiesto): senza referente no; a se stessi no (la persona che chiede è quella del
+  // contatto: niente e-mail a se stessi).
   const none = await misura.askMeasureAgain(exec, { workspaceId: ids.ws, useCaseId: ids.ucB }, actor, { month: "2026-12", contactId: null }, new Date(), ENV);
   assert.equal(none.ok ? null : none.code, "nessun_referente");
   const self = await misura.askMeasureAgain(exec, { workspaceId: ids.ws, useCaseId: ids.ucB }, { userId: ids.carla, requesterName: null }, { month: "2026-12", contactId: ids.contactCarla }, new Date(), ENV);
   assert.equal(self.ok ? null : self.code, "referente_sei_tu");
-  await q(`UPDATE use_case_value_measures SET status = 'proposta', answered_at = NULL WHERE use_case_id = $1`, [ids.ucB]);
+  assert.deepEqual((await measuresOf(ids.ucB)).map((m) => m.status), ["senza_risposta"], "niente è cambiato");
 });
 
 test("«Da fare per te»: al responsabile del caso, «Nessun referente per la misura» e «non ha risposta da 2 mesi»; a chi non è responsabile niente", opts, async () => {
