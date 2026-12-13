@@ -50,7 +50,8 @@ import {
   type ValueWord,
 } from "./labels.ts";
 import { PHASE_TONE } from "./phase.ts";
-import type { CostBand, Phase, PhaseTone, SubState } from "./types.ts";
+import type { CostBand, IsoDate, Phase, PhaseTone, SubState } from "./types.ts";
+import type { MonthCode } from "./value-model.ts";
 
 /** Separatore delle parti di una cifra: «€€ · 40.000 € · team». */
 export const FIGURE_SEPARATOR = " · ";
@@ -234,6 +235,20 @@ export interface ValueParts {
     pendingEur: number;
     hours: number;
   } | null;
+  /** (8.3b) Con gli euro misurati in esercizio: i mesi confermati e il giorno dell'ultima conferma (`measuredSourceText`). */
+  measured?: MeasuredParts;
+}
+
+/** (8.3b) I mesi confermati usati per il valore misurato (dal più vecchio) e il giorno dell'ultima conferma, a Roma. */
+export interface MeasuredParts {
+  months: readonly MonthCode[];
+  confirmedOn: IsoDate;
+}
+
+/** (8.3b) Gli euro all'anno misurati in esercizio, se il Valore li ha. */
+function measuredPerYear(value: Pick<ValueParts, "perYear"> | null | undefined): ValueParts["perYear"] {
+  const perYear = value?.perYear;
+  return perYear && perYear.source === "misurato" && Number.isFinite(perYear.amount) ? perYear : null;
 }
 
 /** «4.043 €/anno»: un importo all'anno nella forma corta. */
@@ -276,7 +291,9 @@ export function valueWordText(value: Pick<ValueParts, "word" | "benefits"> | nul
 export function valueShortText(value: Pick<ValueParts, "word" | "perYear" | "benefits"> | null | undefined): string {
   const benefits = value?.benefits;
   if (benefits) {
-    if (benefits.state !== "contato" || !value.word) return uncountedText(benefits);
+    // (8.3b) Gli euro misurati in esercizio prendono il posto della stima anche qui: la stessa cifra della card.
+    const measured = measuredPerYear(value);
+    if (benefits.state !== "contato" || !value.word) return measured ? perYearShortText(measured.amount) : uncountedText(benefits);
     const amount = value.perYear && Number.isFinite(value.perYear.amount) ? value.perYear.amount : benefits.benefitEur;
     return `${VALUE_WORD_LABEL[value.word]}${FIGURE_SEPARATOR}${perYearShortText(amount)}`;
   }
@@ -315,6 +332,61 @@ export function zoneText(zone: Zone | null, value: Pick<ValueParts, "benefits"> 
 export function perYearText(perYear: Pick<NonNullable<ValueParts["perYear"]>, "amount"> | null | undefined): string | null {
   if (!perYear || !Number.isFinite(perYear.amount)) return null;
   return `${formatEuro(perYear.amount)} all'anno`;
+}
+
+// ─── Il valore misurato in esercizio (8.3b) ──────────────────────────
+
+/** Le parole di da dove viene il Valore di uno use case nel pannello e nel «Programma» (RILASCIO-8.3-SPEC.md §4.3). */
+export const MEASURED_TEXT = Object.freeze({
+  measured: "Misurato in esercizio",
+  estimated: "Stimato",
+  noMeasure: "nessuna misura confermata",
+  average: "media di",
+  times12: "× 12",
+  confirmedOn: "confermato il",
+});
+
+const MONTH_NAMES = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"] as const;
+
+function monthName(month: string): string {
+  const m = /^[0-9]{4}-(0[1-9]|1[0-2])$/.exec(month);
+  return m ? MONTH_NAMES[Number(m[1]) - 1] : month;
+}
+
+function monthNumber(month: string): number {
+  return Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7));
+}
+
+/**
+ * «gennaio–marzo» per mesi di fila, «ottobre e dicembre» per due mesi con un buco, «marzo» per uno solo; dal più vecchio.
+ * I tre mesi della media stanno sempre nello stesso anno o in due anni di fila: l'anno non serve.
+ */
+export function measuredMonthsText(months: readonly string[]): string {
+  const list = [...months].sort();
+  if (list.length === 0) return "";
+  if (list.length === 1) return monthName(list[0]);
+  const consecutive = list.every((m, i) => i === 0 || monthNumber(m) - monthNumber(list[i - 1]) === 1);
+  if (consecutive) return `${monthName(list[0])}–${monthName(list[list.length - 1])}`;
+  return `${list.slice(0, -1).map(monthName).join(", ")} e ${monthName(list[list.length - 1])}`;
+}
+
+/** «03/04»: giorno e mese di una data `AAAA-MM-GG` (come «confermate il 03/04» della specifica); null se non si legge. */
+export function dayMonthNumeric(day: string): string | null {
+  const m = /^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/.exec(day);
+  return m ? `${m[2]}/${m[1]}` : null;
+}
+
+/**
+ * Da dove viene il Valore di uno use case: «Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04»
+ * (un mese solo: «marzo × 12»), oppure «Stimato · nessuna misura confermata».
+ */
+export function measuredSourceText(measured: MeasuredParts | null | undefined): string {
+  const t = MEASURED_TEXT;
+  if (!measured || measured.months.length === 0) return `${t.estimated}${FIGURE_SEPARATOR}${t.noMeasure}`;
+  const months = measuredMonthsText(measured.months);
+  const span = measured.months.length === 1 ? `${months} ${t.times12}` : `${t.average} ${months} ${t.times12}`;
+  const on = dayMonthNumeric(measured.confirmedOn);
+  return [t.measured, span, ...(on ? [`${t.confirmedOn} ${on}`] : [])].join(FIGURE_SEPARATOR);
 }
 
 // ─── Valore a schermo (rilascio «Pulizia») ───────────────────────────

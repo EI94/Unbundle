@@ -52,7 +52,12 @@ export function salPdf(view: ProgramView): Buffer {
   doc.text(T.results, { size: 12, font: "B", after: 6 });
   doc.pairs([
     [T.estimated, `${formatEuro(r.estimated)}${since(r.estimated, sal?.estimated, true)}`],
-    [T.inUse, r.inUseCount ? `${formatEuro(r.inUse)}${since(r.inUse, sal?.inUse, true)}` : `${T.noneInUse}${r.firstGoLive ? ` · ${T.firstGoLive(r.firstGoLive)}` : ""}`],
+    [
+      T.inUse,
+      r.inUseCount
+        ? `${formatEuro(r.inUse)}${since(r.inUse, sal?.inUse, true)}${r.measuredInUse > 0 ? ` · ${T.ofWhichMeasured(r.measuredInUse)}` : ""}`
+        : `${T.noneInUse}${r.firstGoLive ? ` · ${T.firstGoLive(r.firstGoLive)}` : ""}`,
+    ],
     [T.perEmployee, r.perEmployee === null ? T.employeesMissing : `${formatEuro(r.perEmployee)}${since(r.perEmployee, sal?.perEmployee, true)}`],
     [T.index, view.index.value === null ? "—" : `${view.index.value}/100${since(view.index.value, sal?.index, false)}`],
   ]);

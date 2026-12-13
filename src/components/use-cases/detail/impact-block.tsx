@@ -5,7 +5,7 @@ import { BigNumber } from "@/components/ui-10/big-number";
 import { Button } from "@/components/ui/button";
 import { REALIZATION_TEXT } from "@/lib/uc/views/realization";
 import type { CostBandInfo } from "@/lib/use-cases/cost-bands";
-import { FIGURE_SEPARATOR, costTextParts, formatEuro, lowerFirst, panelCostParts } from "@/lib/use-cases/format";
+import { FIGURE_SEPARATOR, costTextParts, formatEuro, lowerFirst, measuredSourceText, panelCostParts } from "@/lib/use-cases/format";
 import { GUIDED_TEXT, type ImpactItems, type ImpactView, type RealizationAccount } from "@/lib/use-cases/guided";
 import type { RiskChip } from "@/lib/use-cases/labels";
 import { keepTogether } from "@/lib/use-cases/line-breaks";
@@ -213,9 +213,12 @@ export function ImpactBlock({ view, value, cost, costBands, risks, account = nul
             </span>,
             source ? parts.source : null,
           ];
+    // (8.3b) Il valore misurato in esercizio: sotto la cifra da dove viene; le righe della stima (ore, «fino a …») stanno
+    // in «Come si calcola», non sotto una cifra che non è la loro.
+    const measured = value?.perYear?.source === "misurato" && value.measured ? measuredSourceText(value.measured) : null;
     const perYearFigure = (perYear: NonNullable<UseCaseDetail["value"]["perYear"]>) => (
       <div data-figure="valore" data-source={perYear.source} className="min-w-0">
-        <BigNumber value={formatEuro(perYear.amount)} label={REALIZATION_TEXT.benefit} />
+        <BigNumber value={formatEuro(perYear.amount)} label={REALIZATION_TEXT.benefit} note={perYear.source === "misurato" && measured ? keepTogether(measured) : undefined} />
       </div>
     );
     switch (view.variant) {
@@ -227,7 +230,7 @@ export function ImpactBlock({ view, value, cost, costBands, risks, account = nul
             <BigNumber value={view.hoursText} label={view.unit} />
           </div>
         );
-        notes = estimateNotes(view).map((line) => (
+        notes = (measured ? [] : estimateNotes(view)).map((line) => (
           <p key={line} className={NOTE}>
             {keepTogether(line)}
           </p>

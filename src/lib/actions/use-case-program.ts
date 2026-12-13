@@ -24,6 +24,7 @@ import {
   saveIndexWeights,
   saveLeadershipAsks,
   saveLsCosts,
+  saveProgramUsdEurRate,
   setKeyResultBase,
   updateKpiTargets,
   type ProgramActor,
@@ -39,6 +40,7 @@ import {
   parseMonth,
   parseOptionalValue,
   parseRevenue,
+  parseUsdEurRate,
   parseValue,
   parseWeights,
   type LsCostsInput,
@@ -110,6 +112,18 @@ export async function saveCaseDevAction(workspaceId: string, useCaseId: string, 
   }
   if (mode !== "percentuale" && mode !== "nessuno") return field("mode", "Scelta non valida.");
   return done(workspaceId, await saveCaseDev(actor, str(useCaseId), { mode: mode === "nessuno" ? null : "percentuale", amountEur: null }));
+}
+
+/**
+ * (8.3b) Il cambio da dollari a euro del «Programma» («0,92»; vuoto torna al predefinito). Solo Lateral Space: lo rifà
+ * `saveProgramUsdEurRate` con il ruolo riletto, poi `saveUsdEurRate`.
+ */
+export async function saveUsdEurRateAction(workspaceId: string, text: string): Promise<Result<true>> {
+  const actor = await getCollaboratorAccessActor(workspaceId);
+  if (!actor) return DENIED;
+  const parsed = parseUsdEurRate(str(text));
+  if (!parsed.ok) return field("usdEurRate", parsed.error);
+  return done(workspaceId, await saveProgramUsdEurRate(actor, parsed.value));
 }
 
 /** I pesi dell'indice AI-native. */

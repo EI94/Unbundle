@@ -137,10 +137,13 @@ test("(rilascio 10) il numero grande della Panoramica è il «Valore stimato all
     hub({ value: counted(0) }),
     toDecide({ value: counted(50_000) }),
     hub({ phase: "chiuso", subState: "non_avviato", value: counted(9_000) }),
+    // (8.3b) Il valore misurato in esercizio prende il posto della stima nella card: la stessa cifra nei due numeri.
+    hub({ phase: "realizzato", subState: "realizzato", realizedOn: "2026-08-10", value: { ...NO_VALUE, perYear: { amount: 14_400.5, source: "misurato" }, measured: { months: ["2026-07", "2026-08", "2026-09"], confirmedOn: "2026-10-03" } } }),
   ];
   const home = programResults(programCards(items, { ...DEFAULT_VALUE_PARAMS, originMonth: "2026-10" }, NO_PROGRAM_COSTS, TODAY).cards, { employees: null, revenueEur: null });
   assert.deepEqual(overviewNumber(items), { amountEur: home.estimated, count: home.estimatedCount });
-  assert.deepEqual(overviewNumber(items), { amountEur: 12_251 + 4_043 + 3_000 + 2_720 + 38_000 + 1_200, count: 6 });
+  assert.deepEqual(overviewNumber(items), { amountEur: 12_251 + 4_043 + 3_000 + 2_720 + 38_000 + 1_200 + 14_401, count: 7 });
+  assert.equal(home.measuredInUse, 14_401, "«di cui misurato» con la stessa cifra della card");
 });
 
 test("il numero grande segue i filtri, come le corsie", () => {

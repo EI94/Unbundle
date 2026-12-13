@@ -78,12 +78,14 @@ export const VALUE_SOURCE_LABEL: Readonly<Record<ValueSource, string>> = {
 };
 
 /**
- * Da dove vengono gli euro all'anno accanto al Valore (§7.1): dossier, poi team. (Rilascio 10, §4) A
+ * Da dove vengono gli euro all'anno accanto al Valore (§7.1), nell'ordine in cui vincono: (8.3b) il valore misurato in
+ * esercizio (la media dei mesi confermati dal referente, per 12), poi il dossier, poi il team. (Rilascio 10, §4) A
  * schermo il dossier è la «realizzazione»; la chiave `dossier` resta nel codice (D4).
  */
-export const VALUE_EUR_SOURCES = ["dossier", "team"] as const;
+export const VALUE_EUR_SOURCES = ["misurato", "dossier", "team"] as const;
 export type ValueEurSource = (typeof VALUE_EUR_SOURCES)[number];
 export const VALUE_EUR_SOURCE_LABEL: Readonly<Record<ValueEurSource, { short: string; long: string }>> = {
+  misurato: { short: "misurato", long: "misurato in esercizio" },
   dossier: { short: "realizzazione", long: "dalla realizzazione" },
   team: { short: "team", long: "team" },
 };

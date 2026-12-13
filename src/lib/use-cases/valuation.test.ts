@@ -21,8 +21,11 @@ import {
   zoneOf,
   type CostFigure,
   type LegacyScoreColumns,
+  type ModelEstimate,
   type ValuationModel,
 } from "./valuation.ts";
+import type { IsoDate } from "./types.ts";
+import type { MonthCode } from "./value-model.ts";
 import { COST_BANDS, DEFAULT_COST_BANDS_CONFIG, effortCostEur, resolveCostBands, type CostBandsConfig } from "./cost-bands.ts";
 
 // Valore, costo, rischio, zone e aggregatore: docs/use-case/DESIGN.md §7.1-7.4 e §7.6.
@@ -340,6 +343,28 @@ test("euro all'anno: prima il dossier («dal dossier»), poi il team", () => {
   assert.deepEqual(annualValue({ dossierAnnualBenefitEur: 0 }), { amount: 0, source: "dossier" });
   assert.equal(annualValue({}), null);
   assert.deepEqual(valueFigure({ valueEurYear: 40_000 }, v2Model).perYear, { amount: 40_000, source: "team" });
+});
+
+test("(8.3b) euro all'anno: prima il misurato in esercizio, poi il dossier, poi il team; senza misura la card resta com'era", () => {
+  const measured = { eurYear: 739_200, months: ["2027-01", "2027-02", "2027-03"] as MonthCode[], confirmedOn: "2027-04-03" as IsoDate };
+  assert.deepEqual(annualValue({ measured, dossierAnnualBenefitEur: 60_000, valueEurYear: 40_000 }), { amount: 739_200, source: "misurato" });
+  assert.deepEqual(annualValue({ measured: null, dossierAnnualBenefitEur: 60_000, valueEurYear: 40_000 }), { amount: 60_000, source: "dossier" });
+  assert.deepEqual(annualValue({ measured: { ...measured, eurYear: Number.NaN }, valueEurYear: 40_000 }), { amount: 40_000, source: "team" }, "mai un valore inventato");
+  // Il Valore: la cifra misurata con i suoi mesi e il giorno della conferma; la parola e il punteggio restano quelli della stima.
+  const team = valueFigure({ customScores: { impact: { efficiency: 4, profitability: 4 } }, valueEurYear: 40_000, measured }, v2Model);
+  assert.deepEqual(team.perYear, { amount: 739_200, source: "misurato" });
+  assert.deepEqual(team.measured, { months: measured.months, confirmedOn: measured.confirmedOn });
+  assert.equal(team.word, "alto");
+  // Senza misura nessuna chiave nuova: le card di oggi sono identiche.
+  assert.deepEqual(Object.keys(valueFigure({ valueEurYear: 40_000 }, v2Model)).sort(), ["perYear", "score", "source", "word"]);
+  // Con «Benefici e costi»: il misurato prende il posto del beneficio contato, e anche di un modello solo da misurare.
+  const counted: ModelEstimate = { state: "contato", benefitEur: 12_250, pendingEur: 0, hours: 350, score: 3, costs: null };
+  const fromModel = valueFigure({ estimate: counted, measured }, v2Model);
+  assert.deepEqual(fromModel.perYear, { amount: 739_200, source: "misurato" });
+  assert.equal(fromModel.benefits?.benefitEur, 12_250, "la stima del team resta da leggere");
+  const pending: ModelEstimate = { state: "da_misurare", benefitEur: 0, pendingEur: 5_840, hours: 0, score: null, costs: null };
+  assert.deepEqual(valueFigure({ estimate: pending, measured }, v2Model).perYear, { amount: 739_200, source: "misurato" });
+  assert.equal(valueFigure({ estimate: pending }, v2Model).perYear, null);
 });
 
 // ─── Costo di realizzazione (§7.2) ───────────────────────────────────

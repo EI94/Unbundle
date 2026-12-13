@@ -13,7 +13,7 @@ import { DIALOG_COMMON_TEXT, PUBLIC_NOTE_TEXT, toDecisionItem, type DuplicateCan
 import { ESTIMATES_TEXT } from "@/lib/use-cases/estimates";
 import type { PanelNeeds } from "@/lib/use-cases/needs";
 import { keepTogether } from "@/lib/use-cases/line-breaks";
-import { FIGURE_SEPARATOR, PANEL_FIGURE_TEXT, panelCostParts, panelValueText } from "@/lib/use-cases/format";
+import { FIGURE_SEPARATOR, PANEL_FIGURE_TEXT, measuredSourceText, panelCostParts, panelValueText } from "@/lib/use-cases/format";
 import { needsRowOf, othersDetailsNote, type NextStep } from "@/lib/use-cases/guided";
 import { SEMAFORO_TONE } from "@/components/uc/common/semaforo-tone";
 import { agentToneOf, titleAgent, type AgentPalette } from "@/lib/use-cases/agents";
@@ -384,14 +384,25 @@ function ReviewerBody({
   );
 }
 
-/** «Valore 9.600 € l'anno»: una riga (B.1.6), mai insieme al costo. */
+/**
+ * «Valore 9.600 € l'anno»: una riga (B.1.6), mai insieme al costo. (8.3b) Con il valore misurato in esercizio, sotto, da
+ * dove viene: «Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04».
+ */
 function PanelValueLine({ value }: { value: HubItem["value"] }) {
   const text = panelValueText(value);
   const counted = Boolean(value?.perYear && value.perYear.amount > 0);
+  const measured = value?.perYear?.source === "misurato" && value.measured ? measuredSourceText(value.measured) : null;
   return (
-    <p data-figure="valore" className="text-sm">
-      <span className="text-muted-foreground">{PANEL_FIGURE_TEXT.value}</span> <span className={counted ? "font-medium tabular-nums" : "text-muted-foreground tabular-nums"}>{keepTogether(text.slice(PANEL_FIGURE_TEXT.value.length + 1))}</span>
-    </p>
+    <>
+      <p data-figure="valore" data-source={value?.perYear?.source} className="text-sm">
+        <span className="text-muted-foreground">{PANEL_FIGURE_TEXT.value}</span> <span className={counted ? "font-medium tabular-nums" : "text-muted-foreground tabular-nums"}>{keepTogether(text.slice(PANEL_FIGURE_TEXT.value.length + 1))}</span>
+      </p>
+      {measured ? (
+        <p data-slot="value-measured" className="text-xs text-muted-foreground">
+          {keepTogether(measured)}
+        </p>
+      ) : null}
+    </>
   );
 }
 

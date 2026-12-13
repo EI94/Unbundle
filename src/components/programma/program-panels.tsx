@@ -7,7 +7,7 @@ import { ParticipationList } from "@/components/home/participation-list";
 import { Row, RowList, TextAction } from "@/components/ui-10/row";
 import { SideSheet } from "@/components/ui-10/side-sheet";
 import { Button } from "@/components/ui/button";
-import { formatEuro, formatInteger } from "@/lib/use-cases/format";
+import { formatEuro, formatInteger, measuredSourceText } from "@/lib/use-cases/format";
 import { keepTogether } from "@/lib/use-cases/line-breaks";
 import { quarterLabel } from "@/lib/use-cases/quarter";
 import { monthLabel, monthLongLabel } from "@/lib/use-cases/value-calc";
@@ -23,7 +23,9 @@ import {
   formatPct,
   kpiValueText,
   longDate,
+  maintenanceText,
   nextStepText,
+  rateNoteText,
   readinessPillarText,
   salChangeText,
   signedEuro,
@@ -173,8 +175,26 @@ function deltaOf(now: number | null, then: number | null | undefined, kind: "eur
 const joinFact = (...parts: Array<string | null | undefined | false>) => parts.filter(Boolean).join(" · ");
 
 /**
+ * (8.3b) Da dove viene il valore di uno use case e il suo mantenimento: «Misurato in esercizio · media di gennaio–marzo × 12
+ * · confermato il 03/04», o per uno use case in uso «Stimato · nessuna misura confermata»; poi, con l'esercizio,
+ * «Mantenimento: il più alto tra la stima (…) e il costo misurato delle esecuzioni (…).».
+ */
+function CardProvenance({ card }: { card: ViewCard }) {
+  const source = card.measured || card.stage === "in_uso" ? measuredSourceText(card.measured) : null;
+  const maintenance = card.maintenance ? maintenanceText(card.maintenance) : null;
+  if (!source && !maintenance) return null;
+  return (
+    <div data-slot="card-provenance" className="space-y-0.5 text-xs text-muted-foreground">
+      {source ? <p data-measured={card.measured ? "true" : "false"}>{keepTogether(source)}</p> : null}
+      {maintenance ? <p data-slot="card-maintenance">{keepTogether(maintenance)}</p> : null}
+    </div>
+  );
+}
+
+/**
  * La riga di uno use case nei pannelli: codice e titolo che aprono la scheda, poi le cifre su colonne separate. (Ondata
- * 6b) Lo sviluppo di Lateral Space del singolo use case si cambia in «Impostazioni del programma».
+ * 6b) Lo sviluppo di Lateral Space del singolo use case si cambia in «Impostazioni del programma». (8.3b) Sotto, da dove
+ * viene il valore e il mantenimento (`CardProvenance`).
  */
 function CardRow({ card, view }: { card: ViewCard; view: ProgramView }) {
   return (
@@ -213,6 +233,7 @@ function CardRow({ card, view }: { card: ViewCard; view: ProgramView }) {
           </span>
         ) : null}
       </div>
+      <CardProvenance card={card} />
     </li>
   );
 }
@@ -230,6 +251,9 @@ function SettingsLink({ view, open }: { view: ProgramView; open?: Open }) {
 function StagePanel({ view, stage, open }: { view: ProgramView; stage: "in_uso" | "in_realizzazione" | "da_avviare"; open?: Open }) {
   const row = view.initiatives.find((r) => r.stage === stage);
   if (!row) return <p className="text-sm text-muted-foreground">Nessuno use case.</p>;
+  // (8.3b) Il valore misurato e i costi delle esecuzioni: la media dei mesi confermati e il cambio, una volta per pannello.
+  const measured = row.cards.some((c) => c.measured);
+  const measuredRuns = row.cards.some((c) => c.maintenance != null && c.maintenance.measuredEurYear !== null);
   const groups =
     stage === "da_avviare"
       ? [...new Set(row.cards.map((c) => c.quarter ?? ""))].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b))).map((q) => ({ label: q ? quarterLabel(q) : "Più avanti", cards: row.cards.filter((c) => (c.quarter ?? "") === q) }))
@@ -242,6 +266,7 @@ function StagePanel({ view, stage, open }: { view: ProgramView; stage: "in_uso" 
           [T.colValue, formatEuro(row.value)],
           [T.colOneoff, formatEuro(row.oneoff)],
           [T.colRun, formatEuro(row.run)],
+          ...(stage === "in_uso" && view.results.measuredInUse > 0 ? ([[T.measuredInUse, formatEuro(view.results.measuredInUse)]] as Array<[string, ReactNode]>) : []),
           ...(row.lsDev > 0 ? ([["Di cui sviluppo Lateral Space", formatEuro(row.lsDev)]] as Array<[string, ReactNode]>) : []),
         ]}
       />
@@ -255,6 +280,8 @@ function StagePanel({ view, stage, open }: { view: ProgramView; stage: "in_uso" 
         </Section>
       ))}
       <Source>Valore e costi dalle schede degli use case. Il costo di realizzazione conta per gli use case da costruire.</Source>
+      {measured ? <Source>{T.measuredNote}</Source> : null}
+      {measuredRuns && view.exercise ? <Source>{rateNoteText(view.exercise.rate)}</Source> : null}
       <SettingsLink view={view} open={open} />
     </div>
   );
@@ -664,7 +691,17 @@ function NumbersPanel({ view, open, pendingValue = null }: { view: ProgramView; 
           <Row
             data-row="in-uso"
             title={T.inUse}
-            fact={keepTogether(r.inUseCount ? joinFact(formatEuro(r.inUse), deltaOf(r.inUse, sal?.inUse, "euro", sal?.on) ?? T.onUseCases(r.inUseCount)) : joinFact(T.noneInUse, r.firstGoLive ? T.firstGoLive(r.firstGoLive) : null))}
+            fact={
+              <>
+                {keepTogether(r.inUseCount ? joinFact(formatEuro(r.inUse), deltaOf(r.inUse, sal?.inUse, "euro", sal?.on) ?? T.onUseCases(r.inUseCount)) : joinFact(T.noneInUse, r.firstGoLive ? T.firstGoLive(r.firstGoLive) : null))}
+                {/* (8.3b) La seconda riga, solo se c'è: «di cui misurato: 190.000 €». */}
+                {r.inUseCount && r.measuredInUse > 0 ? (
+                  <span data-slot="measured-in-use" className="block">
+                    {keepTogether(T.ofWhichMeasured(r.measuredInUse))}
+                  </span>
+                ) : null}
+              </>
+            }
             onClick={() => open("in_uso")}
           />
         </li>
@@ -858,7 +895,12 @@ export function PanelBody({ panel, view, open, extras = {} }: { panel: ProgramPa
           <Pairs
             rows={[
               ...view.initiatives.map((row) => [T.stage[row.stage], formatEuro(row.value)] as [string, ReactNode]),
-              ...(view.metrics.valore_misurato_pct !== null ? ([["Di cui misurato nella realizzazione", formatPct(view.metrics.valore_misurato_pct)]] as Array<[string, ReactNode]>) : []),
+              // (8.3b) «Valore misurato sul totale»: il misurato in esercizio più la realizzazione, e quanto viene da ognuno.
+              ...(view.metrics.valore_misurato_pct !== null
+                ? ([[T.measuredShare, view.metrics.valore_misurato_pct > 0 ? joinFact(formatPct(view.metrics.valore_misurato_pct), T.measuredSplit(view.measuredParts.esercizio, view.measuredParts.realizzazione)) : formatPct(0)]] as Array<
+                    [string, ReactNode]
+                  >)
+                : []),
             ]}
           />
           <Trend rows={view.trend.map((t) => [t.period, t.estimated === null ? "—" : formatEuro(t.estimated)])} />
@@ -912,7 +954,7 @@ export function PanelBody({ panel, view, open, extras = {} }: { panel: ProgramPa
                     {x.title}
                   </Link>
                   <p className="text-xs text-muted-foreground tabular-nums">
-                    {formatEuro(x.value)} {"all'anno per"} {formatEuro(x.run)} di mantenimento: {x.ratio.toLocaleString("it-IT", { maximumFractionDigits: 1 })} € per ogni euro.
+                    {formatEuro(x.value)} {x.measured ? "all'anno, misurato in esercizio, per" : "all'anno per"} {formatEuro(x.run)} di mantenimento: {x.ratio.toLocaleString("it-IT", { maximumFractionDigits: 1 })} € per ogni euro.
                   </p>
                 </li>
               ))}

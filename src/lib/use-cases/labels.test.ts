@@ -50,6 +50,12 @@ test("Valore (§7.1): Alto, Medio, Basso; fonti «team», «AI», «da stimare»
   assert.deepEqual(VALUE_EUR_SOURCE_LABEL.dossier, { short: "realizzazione", long: "dalla realizzazione" });
 });
 
+test("(8.3b) gli euro all'anno: «misurato», per esteso «misurato in esercizio», prima di «dossier» e «team»", () => {
+  assert.deepEqual(labels.VALUE_EUR_SOURCES, ["misurato", "dossier", "team"]);
+  assert.deepEqual(VALUE_EUR_SOURCE_LABEL.misurato, { short: "misurato", long: "misurato in esercizio" });
+  assert.deepEqual(Object.keys(VALUE_EUR_SOURCE_LABEL), [...labels.VALUE_EUR_SOURCES]);
+});
+
 test("costo (§7.2): fonti corte e lunghe, nell'ordine in cui vincono; mai «da dossier»", () => {
   assert.deepEqual(COST_SOURCES, ["dossier", "stima", "team_importo", "team_fascia", "sforzo"]);
   assert.deepEqual(COST_SOURCE_LABEL, {

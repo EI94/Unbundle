@@ -29,11 +29,18 @@
  *   esserne stato sotto. Con la tolleranza `CURVE_EPSILON` della J-curve.
  * - **Gli scenari** (7c): il valore degli use case non ancora in uso per 0,7 (prudente), 1 (base) o
  *   1,3 (ambizioso). I costi non cambiano.
+ * - **(8.3b) Il valore misurato e il mantenimento**: il valore all'anno resta la cifra della card, che dal primo mese
+ *   confermato è il valore misurato in esercizio (`valueSource` «misurato»). Il mantenimento di uno use case in uso con
+ *   l'esercizio (`ProgramExercise`: il costo delle esecuzioni, il cambio, la stima del progetto) è il più alto tra la stima
+ *   di oggi e il costo misurato delle esecuzioni (`maintenanceYear`); senza l'esercizio resta quello di prima.
  *
  * Nessun arrotondamento qui: si arrotonda solo quando si mostra. Nessun conto per persona.
  * Modulo puro: import relativi `.ts`.
  */
-import { shownPerYearEur } from "../use-cases/format.ts";
+import { shownPerYear, shownPerYearEur } from "../use-cases/format.ts";
+import type { ValueEurSource } from "../use-cases/labels.ts";
+import type { IsoDate } from "../use-cases/types.ts";
+import { maintenanceEstimateEurYear, maintenanceYear, type MaintenanceFigure } from "../use-cases/valore/misurato.ts";
 import { CURVE_EPSILON, monthAt, monthIndex, planMonths, valueTotals } from "../use-cases/value-calc.ts";
 import type { MonthCode, ValueModel, ValueParams } from "../use-cases/value-model.ts";
 import type { HubItem } from "../use-cases/views.ts";
@@ -72,6 +79,19 @@ export const NO_PROGRAM_COSTS: ProgramCosts = Object.freeze({
   caseDev: new Map<string, CaseDevCost>(),
 });
 
+/**
+ * (8.3b) L'esercizio degli use case del workspace, per il mantenimento (`readProgramExercise`): il cambio da USD a euro,
+ * il costo delle esecuzioni per mese (USD, i mesi interi più recenti) e la stima al mese del progetto approvato. Assente
+ * senza la 0046 o la 0045: il mantenimento resta quello di prima.
+ */
+export interface ProgramExercise {
+  rate: { rate: number; fromSettings: boolean };
+  /** id dello use case (minuscolo) → il costo delle esecuzioni per mese, in USD. */
+  runCostsUsd: ReadonlyMap<string, ReadonlyArray<{ month: MonthCode; usd: number }>>;
+  /** id dello use case (minuscolo) → la stima al mese del progetto approvato, in euro. */
+  projectMonthlyEur: ReadonlyMap<string, number>;
+}
+
 /** Uno use case nei conti del programma. */
 export interface ProgramCard {
   id: string;
@@ -92,6 +112,12 @@ export interface ProgramCard {
   run: number;
   /** Ha «Benefici e costi». */
   hasModel: boolean;
+  /** (8.3b) Da dove viene il valore all'anno della card: «misurato», «dossier», «team»; null senza cifra. */
+  valueSource?: ValueEurSource | null;
+  /** (8.3b) Con il valore misurato in esercizio: i mesi confermati usati e il giorno dell'ultima conferma. */
+  measured?: { months: readonly MonthCode[]; confirmedOn: IsoDate } | null;
+  /** (8.3b) Il mantenimento di uno use case in uso con l'esercizio: la stima, il costo misurato, il cambio; null senza. */
+  maintenance?: MaintenanceFigure | null;
   /** Indici dei mesi da `ProgramCurve.months[0]`. */
   start: number;
   goLive: number;
@@ -170,14 +196,33 @@ interface CardDraft extends Omit<ProgramCard, "start" | "goLive" | "startMonth" 
   realizedOn: string | null;
 }
 
-function draftOf(item: HubItem, stage: ProgramStage, params: ValueParams, costs: ProgramCosts): CardDraft {
+/**
+ * (8.3b) Il mantenimento di uno use case in uso con l'esercizio: il più alto tra la stima di oggi (i ricorrenti della card,
+ * altrimenti la stima del progetto × 12) e il costo misurato delle esecuzioni. null per gli altri, o senza niente da
+ * misurare (né esecuzioni né stima del progetto): il mantenimento resta quello della card.
+ */
+function maintenanceOf(item: HubItem, stage: ProgramStage, cardRun: number, exercise: ProgramExercise | null | undefined, today: string): MaintenanceFigure | null {
+  if (stage !== "in_uso" || !exercise) return null;
+  const key = item.id.toLowerCase();
+  const runs = exercise.runCostsUsd.get(key) ?? [];
+  const project = exercise.projectMonthlyEur.get(key) ?? null;
+  if (!runs.length && project === null) return null;
+  const estimateEurYear = maintenanceEstimateEurYear({ modelRunEurYear: cardRun > 0 ? cardRun : null, projectMonthlyEur: project });
+  return maintenanceYear({ estimateEurYear, runCostUsdByMonth: runs, today: today as IsoDate, rate: exercise.rate });
+}
+
+function draftOf(item: HubItem, stage: ProgramStage, params: ValueParams, costs: ProgramCosts, exercise: ProgramExercise | null | undefined, today: string): CardDraft {
   const value = Math.max(0, shownPerYearEur(item.value) ?? 0);
+  const valueSource = shownPerYear(item.value)?.source ?? null;
   const model = item.valueModel;
   // Il costo di avvio della card (`item.cost`: il dossier, poi la stima di «Benefici e costi», poi l'importo
   // o la fascia del team), come la Panoramica; i ricorrenti dal modello, o dalla card.
   const cardOneoff = item.cost ? Math.max(0, item.cost.referenceEur) : null;
   const totals = model ? valueTotals(model, params) : null;
-  const run = totals ? totals.run : Math.max(0, item.cost?.runEurYear ?? 0);
+  const cardRun = totals ? totals.run : Math.max(0, item.cost?.runEurYear ?? 0);
+  // (8.3b) Uno use case in uso con l'esercizio: il più alto tra la stima e il costo misurato delle esecuzioni.
+  const maintenance = maintenanceOf(item, stage, cardRun, exercise, today);
+  const run = maintenance ? maintenance.eurYear : cardRun;
   // Le ore interne si sanno solo dalla stima del modello: restano anche con lo sviluppo di Lateral Space.
   const internal = model?.costs && (item.cost === null || item.cost.source === "stima") ? model.costs.internalHours * params.hourlyCostEur : 0;
   // Come `isCommittedCost` della Panoramica (in realizzazione, oppure approvato «Da costruire»), più i
@@ -200,6 +245,9 @@ function draftOf(item: HubItem, stage: ProgramStage, params: ValueParams, costs:
     lsDevMissingPct: ls?.missingPct ?? false,
     run,
     hasModel: model !== null,
+    valueSource,
+    measured: valueSource === "misurato" && item.value.measured ? { months: item.value.measured.months, confirmedOn: item.value.measured.confirmedOn } : null,
+    maintenance,
     plan: model?.plan ?? null,
     realizedOn: item.realizedOn,
   };
@@ -215,15 +263,15 @@ export interface ProgramCardsResult {
 
 /**
  * Le schede del programma con i loro mesi, da tutte le schede dei revisori del workspace (non
- * filtrate). `today` è `AAAA-MM-GG` a Roma.
+ * filtrate). `today` è `AAAA-MM-GG` a Roma. (8.3b) Con `exercise`, il mantenimento degli use case in uso.
  */
-export function programCards(items: readonly HubItem[], params: ValueParams, costs: ProgramCosts, today: string): ProgramCardsResult {
+export function programCards(items: readonly HubItem[], params: ValueParams, costs: ProgramCosts, today: string, exercise: ProgramExercise | null = null): ProgramCardsResult {
   const todayMonth = monthOf(today);
   const drafts: CardDraft[] = [];
   for (const item of items) {
     const stage = programStageOf(item);
     if (!stage) continue;
-    drafts.push(draftOf(item, stage, params, costs));
+    drafts.push(draftOf(item, stage, params, costs, exercise, today));
   }
   const planned = planMonths(
     drafts
@@ -267,6 +315,9 @@ export function programCards(items: readonly HubItem[], params: ValueParams, cos
       lsDevMissingPct: draft.lsDevMissingPct,
       run: draft.run,
       hasModel: draft.hasModel,
+      valueSource: draft.valueSource,
+      measured: draft.measured,
+      maintenance: draft.maintenance,
       startMonth: m.startMonth,
       goLiveMonth: m.goLiveMonth,
       start: monthIndex(origin, m.startMonth),

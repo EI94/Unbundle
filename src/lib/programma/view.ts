@@ -7,10 +7,17 @@
  * conteggi di risposte sopra soglia. Mai una persona, mai la percentuale dello sviluppo di Lateral Space né
  * come si divide il canone, tranne a Lateral Space (`ls`). Mai parole come «quota» o «fee» (test).
  *
+ * (8.3b) Il valore misurato in esercizio arriva già nelle card (`HubItem.value`, fonte «misurato»): le cifre restano
+ * quelle della Panoramica. In più: «di cui misurato» nel valore già in uso, il KPI «Valore misurato in esercizio» e la
+ * sua metrica nelle fotografie, «Valore misurato sul totale» con le due parti, e il mantenimento degli use case in uso
+ * con l'esercizio (`exercise`), con il cambio che il pannello dice.
+ *
  * Modulo puro: import relativi `.ts`.
  */
-import { shownPerYear } from "../use-cases/format.ts";
+import { roundAmount } from "../use-cases/format.ts";
 import { quarterOfDate } from "../use-cases/quarter.ts";
+import type { IsoDate } from "../use-cases/types.ts";
+import type { MaintenanceFigure } from "../use-cases/valore/misurato.ts";
 import { decideCount, roadmapGroupKey, type HubItem } from "../use-cases/views.ts";
 import type { MonthCode, ValueParams } from "../use-cases/value-model.ts";
 import type { GoalCheckinKind, ProgramFactSource } from "../db/use-case-hub-program-ddl.ts";
@@ -22,6 +29,7 @@ import {
   type ProgramCard,
   type ProgramCosts,
   type ProgramCurve,
+  type ProgramExercise,
   type ProgramStage,
   type Scenario,
 } from "./curve.ts";
@@ -108,6 +116,8 @@ export interface ProgramInput {
   kpiValues: readonly StoredKpiValue[];
   snapshots: readonly SnapshotInput[];
   viewer: { isLateralSpace: boolean; canEdit: boolean };
+  /** (8.3b) L'esercizio degli use case (costo delle esecuzioni, cambio, stima del progetto); null senza la 0046 o la 0045. */
+  exercise?: ProgramExercise | null;
 }
 
 // ─── Uscita ──────────────────────────────────────────────────────────
@@ -128,6 +138,10 @@ export interface ViewCard {
   quarter: string | null;
   /** Il link alla scheda nel pannello della pagina «Use case». */
   href: string;
+  /** (8.3b) Il valore all'anno misurato in esercizio: i mesi confermati e il giorno della conferma; null: stimato. */
+  measured: { months: readonly MonthCode[]; confirmedOn: IsoDate } | null;
+  /** (8.3b) Il mantenimento di uno use case in uso con l'esercizio: la stima e il costo misurato; null senza. */
+  maintenance: MaintenanceFigure | null;
 }
 
 export interface ViewCurve {
@@ -205,7 +219,15 @@ export interface ProgramView {
     coverage: { counted: number; total: number };
   };
   initiatives: Array<{ stage: ProgramStage; count: number; value: number; oneoff: number; run: number; lsDev: number; cards: ViewCard[] }>;
-  review: Array<{ id: string; code: string | null; title: string; value: number; run: number; ratio: number; href: string }>;
+  /** (8.3b) `measured`: il valore all'anno è quello misurato in esercizio. */
+  review: Array<{ id: string; code: string | null; title: string; value: number; run: number; ratio: number; href: string; measured: boolean }>;
+  /**
+   * (8.3b) Le due parti di «Valore misurato sul totale»: il misurato in esercizio (gli use case in uso con la misura
+   * confermata, come «di cui misurato») e la realizzazione (il dossier, su tutte le card, come prima).
+   */
+  measuredParts: { esercizio: number; realizzazione: number };
+  /** (8.3b) Il cambio con cui i costi delle esecuzioni diventano euro, per il pannello; null senza l'esercizio. */
+  exercise: { rate: { rate: number; fromSettings: boolean } } | null;
   people: {
     training: TrainingTotals | null;
     /** Persone formate sui dipendenti, da 0 a 100; null senza dipendenti o formazione. */
@@ -230,6 +252,8 @@ export interface ProgramView {
     devPct: number | null;
     weights: IndexWeights;
     caseDev: Array<{ id: string; code: string | null; title: string; stage: ProgramStage; value: number; mode: "percentuale" | "importo" | null; amountEur: number | null; lsDev: number; missingPct: boolean }>;
+    /** (8.3b) Il cambio da USD a euro del «Programma» (lo scrive solo Lateral Space); null senza la 0046. */
+    usdEurRate: { rate: number; fromSettings: boolean } | null;
   } | null;
 }
 
@@ -245,10 +269,14 @@ function viewCurve(curve: ProgramCurve): ViewCurve {
   return { months: curve.months, value: curve.value, cost: curve.cost, today: curve.today, breakeven: curve.breakeven, monthly: curve.monthly };
 }
 
-/** Il valore misurato: le card con il valore all'anno dal dossier del caso. */
-function measuredValue(items: readonly HubItem[], cards: readonly ProgramCard[]): number {
-  const ids = new Set(cards.map((c) => c.id));
-  return items.filter((item) => ids.has(item.id) && shownPerYear(item.value)?.source === "dossier").reduce((sum, item) => sum + (shownPerYear(item.value)?.amount ?? 0), 0);
+/**
+ * Il valore misurato, in due parti (8.3b): in esercizio, cioè le card in uso con il valore misurato dal referente (lo
+ * stesso «di cui misurato» dei risultati), e dalla realizzazione, cioè le card con il valore all'anno dal dossier del caso,
+ * su tutte le card come prima. Ogni cifra arrotondata all'euro, come la card.
+ */
+function measuredPartsOf(cards: readonly ProgramCard[], results: Pick<ProgramResults, "measuredInUse">): ProgramView["measuredParts"] {
+  const realizzazione = cards.filter((c) => c.valueSource === "dossier").reduce((sum, c) => sum + roundAmount(c.value), 0);
+  return { esercizio: results.measuredInUse, realizzazione };
 }
 
 function keyResultsOf(input: ProgramInput, kpis: readonly KpiRow[]): ViewObjective[] {
@@ -323,7 +351,7 @@ const SAL_KEYS: readonly SalChange["key"][] = ["valore_stimato", "valore_in_uso"
 /** La pagina «Programma» dai dati letti. */
 export function buildProgramView(input: ProgramInput): ProgramView {
   const { settings, params, today } = input;
-  const cardsResult = programCards(input.items, params, settings.costs, today);
+  const cardsResult = programCards(input.items, params, settings.costs, today, input.exercise ?? null);
   const { cards } = cardsResult;
   const curves = {
     prudente: programCurve(cardsResult, params, settings.costs, today, "prudente"),
@@ -334,6 +362,7 @@ export function buildProgramView(input: ProgramInput): ProgramView {
   const results = programResults(cards, { employees: settings.employees, revenueEur: settings.revenueEur });
   const review = agentsToReview(cards);
   const supportYear = supportPerYearByCard(cardsResult, settings.costs, today);
+  const measuredParts = measuredPartsOf(cards, results);
 
   // KPI: prima le metriche senza indice (l'indice usa l'uso settimanale scritto a mano).
   const trained = input.training?.trained ?? null;
@@ -342,7 +371,8 @@ export function buildProgramView(input: ProgramInput): ProgramView {
     valore_stimato: results.estimated,
     valore_in_uso: results.inUse,
     valore_per_dipendente: results.perEmployee,
-    valore_misurato_pct: results.estimated > 0 ? (measuredValue(input.items, cards) / results.estimated) * 100 : null,
+    valore_misurato_pct: results.estimated > 0 ? ((measuredParts.esercizio + measuredParts.realizzazione) / results.estimated) * 100 : null,
+    valore_misurato_esercizio: results.measuredInUse,
     indice_ai_native: index,
     dipendenti: settings.employees,
     persone_formate: trained,
@@ -407,6 +437,8 @@ export function buildProgramView(input: ProgramInput): ProgramView {
     goLiveMonth: c.goLiveMonth,
     quarter: c.targetQuarter,
     href: caseHref(input.workspaceId, c.id),
+    measured: c.measured ?? null,
+    maintenance: c.maintenance ?? null,
   });
 
   const support = settings.costs.supportMonthEur
@@ -449,7 +481,18 @@ export function buildProgramView(input: ProgramInput): ProgramView {
       coverage: { counted: cards.filter((c) => c.value > 0 || c.oneoff > 0 || c.run > 0).length, total: programItems.length },
     },
     initiatives: programInitiatives(cards).map((row) => ({ ...row, cards: row.cards.map(viewCard) })),
-    review: review.map((r) => ({ id: r.card.id, code: r.card.code, title: r.card.title, value: r.card.value, run: r.card.run, ratio: r.ratio, href: caseHref(input.workspaceId, r.card.id) })),
+    review: review.map((r) => ({
+      id: r.card.id,
+      code: r.card.code,
+      title: r.card.title,
+      value: r.card.value,
+      run: r.card.run,
+      ratio: r.ratio,
+      href: caseHref(input.workspaceId, r.card.id),
+      measured: r.card.valueSource === "misurato",
+    })),
+    measuredParts,
+    exercise: input.exercise ? { rate: input.exercise.rate } : null,
     people: {
       training: input.training,
       trainedPct: metrics.persone_formate_pct,
@@ -475,6 +518,7 @@ export function buildProgramView(input: ProgramInput): ProgramView {
             const dev = settings.costs.caseDev.get(c.id.toLowerCase()) ?? null;
             return { id: c.id, code: c.code, title: c.title, stage: c.stage, value: c.value, mode: dev?.mode ?? null, amountEur: dev?.amountEur ?? null, lsDev: c.lsDev, missingPct: c.lsDevMissingPct };
           }),
+          usdEurRate: input.exercise ? input.exercise.rate : null,
         }
       : null,
   };

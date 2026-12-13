@@ -4,9 +4,10 @@
  * Qui solo numeri; i testi in `text.ts`, i componenti disegnano.
  *
  * - **Risultati** (`programResults`): valore stimato all'anno (approvati, in realizzazione e
- *   realizzati), valore già in uso (realizzati), valore per dipendente (in uso ÷ dipendenti),
- *   indice AI-native. Le cifre sono le somme delle cifre delle card, ognuna arrotondata all'euro,
- *   come la Panoramica.
+ *   realizzati), valore già in uso (realizzati), (8.3b) di cui misurato in esercizio (i realizzati con
+ *   la misura confermata dal referente), valore per dipendente (in uso ÷ dipendenti), indice
+ *   AI-native. Le cifre sono le somme delle cifre delle card, ognuna arrotondata all'euro, come la
+ *   Panoramica.
  * - **Iniziative** (`programInitiatives`): «In uso», «In realizzazione», «Da avviare», con valore
  *   all'anno, costo di avvio e mantenimento all'anno su colonne separate; il canone di Lateral Space
  *   su una riga sua, così i totali tornano. Mai un netto.
@@ -35,6 +36,11 @@ export interface ProgramResults {
   /** Valore già in uso all'anno: i realizzati. */
   inUse: number;
   inUseCount: number;
+  /**
+   * (8.3b) «di cui misurato»: la parte di `inUse` misurata in esercizio (le card in uso con la fonte «misurato»), ognuna
+   * arrotondata all'euro come le altre. È anche il KPI «Valore misurato in esercizio».
+   */
+  measuredInUse: number;
   /** Il primo mese di entrata in uso previsto, se nessuno è in uso. */
   firstGoLive: ProgramCard["goLiveMonth"] | null;
   /** Valore in uso per dipendente, euro all'anno; null senza dipendenti. */
@@ -49,6 +55,7 @@ export function programResults(cards: readonly ProgramCard[], company: { employe
   let estimatedCount = 0;
   let inUse = 0;
   let inUseCount = 0;
+  let measuredInUse = 0;
   let firstGoLive: ProgramCard["goLiveMonth"] | null = null;
   for (const card of cards) {
     const value = roundAmount(card.value);
@@ -60,6 +67,7 @@ export function programResults(cards: readonly ProgramCard[], company: { employe
       if (value > 0) {
         inUse += value;
         inUseCount += 1;
+        if (card.valueSource === "misurato") measuredInUse += value;
       }
     } else if (value > 0 && (firstGoLive === null || card.goLiveMonth < firstGoLive)) {
       firstGoLive = card.goLiveMonth;
@@ -73,6 +81,7 @@ export function programResults(cards: readonly ProgramCard[], company: { employe
     estimatedCount,
     inUse,
     inUseCount,
+    measuredInUse,
     firstGoLive: inUseCount > 0 ? null : firstGoLive,
     perEmployee,
     perEmployeeOfRevenuePct: perEmployee !== null && revenuePerEmployee ? (perEmployee / revenuePerEmployee) * 100 : null,

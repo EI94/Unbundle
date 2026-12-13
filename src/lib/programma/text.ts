@@ -11,6 +11,7 @@
 import { formatEuro, formatInteger } from "../use-cases/format.ts";
 import { quarterLabel } from "../use-cases/quarter.ts";
 import { monthLabel, monthLongLabel } from "../use-cases/value-calc.ts";
+import type { MaintenanceFigure } from "../use-cases/valore/misurato.ts";
 import type { ProgramStage } from "./curve.ts";
 import type { IndexPillar, PillarGap } from "./figures.ts";
 import type { NextStep, SalChange } from "./view.ts";
@@ -93,7 +94,41 @@ export const PROGRAM_TEXT = Object.freeze({
   sources: "Valore e costi dagli use case · formazione dal registro · livelli dall'AI Readiness, solo per gruppi di almeno 5 persone.",
   notReady: "«Programma» si sta preparando su questo workspace. Riprova tra qualche minuto.",
   close: "Chiudi",
+  // (8.3b) Il valore misurato in esercizio e il cambio.
+  ofWhichMeasured: (eur: number) => `di cui misurato: ${formatEuro(eur)}`,
+  measuredInUse: "Di cui misurato in esercizio",
+  measuredShare: "Valore misurato sul totale",
+  measuredSplit: (esercizio: number, realizzazione: number) => `misurato in esercizio ${formatEuro(esercizio)} · dalla realizzazione ${formatEuro(realizzazione)}`,
+  measuredNote: "Il valore misurato è la media dei mesi confermati dal referente negli ultimi 3, per 12.",
+  rateLabel: "Cambio da dollari a euro",
+  rateHint: (defaultRate: number) => `Euro per un dollaro, per il costo delle esecuzioni degli agenti. Vuoto: il predefinito (${formatRate(defaultRate)}).`,
+  rateSaved: "Cambio salvato.",
 });
+
+/** «0,92»: il cambio da dollari a euro, con la virgola e fino a sei decimali. */
+export function formatRate(rate: number): string {
+  return rate.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+}
+
+/**
+ * (8.3b) Il mantenimento di uno use case in uso, come lo dice il pannello: «Mantenimento: il più alto tra la stima (1.200 €
+ * all'anno) e il costo misurato delle esecuzioni (840 € all'anno).», oppure una sola delle due cifre.
+ */
+export function maintenanceText(m: Pick<MaintenanceFigure, "estimateEurYear" | "measuredEurYear">): string {
+  const estimate = m.estimateEurYear !== null ? `${formatEuro(m.estimateEurYear)} all'anno` : null;
+  const measured = m.measuredEurYear !== null ? `${formatEuro(m.measuredEurYear)} all'anno` : null;
+  if (estimate && measured) return `Mantenimento: il più alto tra la stima (${estimate}) e il costo misurato delle esecuzioni (${measured}).`;
+  if (measured) return `Mantenimento: il costo misurato delle esecuzioni (${measured}).`;
+  if (estimate) return `Mantenimento: la stima (${estimate}); nessuna esecuzione misurata negli ultimi 3 mesi.`;
+  return "Mantenimento: nessuna stima e nessuna esecuzione misurata.";
+}
+
+/** (8.3b) Il cambio con cui i costi delle esecuzioni (in dollari) diventano euro, e chi l'ha scritto. */
+export function rateNoteText(rate: { rate: number; fromSettings: boolean }): string {
+  return rate.fromSettings
+    ? `Le esecuzioni costano in dollari: in euro al cambio di ${formatRate(rate.rate)} € per dollaro, scritto da Lateral Space.`
+    : `Le esecuzioni costano in dollari: in euro al cambio predefinito di ${formatRate(rate.rate)} € per dollaro.`;
+}
 
 export const PILLAR_TEXT: Readonly<Record<IndexPillar, string>> = Object.freeze({ persone: "Persone", use_case: "Use case", valore: "Valore", adozione: "Adozione" });
 

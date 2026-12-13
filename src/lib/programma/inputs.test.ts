@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { INPUT_ERRORS, parseAsks, parseDay, parseEmployees, parseItalianNumber, parseLsCosts, parsePct, parseRevenue, parseWeights } from "./inputs.ts";
+import { INPUT_ERRORS, parseAsks, parseDay, parseEmployees, parseItalianNumber, parseLsCosts, parsePct, parseRevenue, parseUsdEurRate, parseWeights } from "./inputs.ts";
 
 // I campi di «Programma» (rilascio 7): i numeri si scrivono come si dicono.
 
@@ -66,4 +66,13 @@ test("un giorno che esiste", () => {
   assert.deepEqual(parseDay("2026-11-09"), { ok: true, value: "2026-11-09" });
   assert.equal(parseDay("2026-02-30").ok, false);
   assert.equal(parseDay("9/11/2026").ok, false);
+});
+
+test("(8.3b) il cambio da dollari a euro: la virgola o il punto, fino a sei decimali, più di zero e al massimo 10; vuoto è il predefinito", () => {
+  assert.deepEqual(parseUsdEurRate("0,92"), { ok: true, value: 0.92 });
+  assert.deepEqual(parseUsdEurRate("0.923456"), { ok: true, value: 0.923456 });
+  assert.deepEqual(parseUsdEurRate(" 1 "), { ok: true, value: 1 });
+  assert.deepEqual(parseUsdEurRate("0,95 €"), { ok: true, value: 0.95 });
+  assert.deepEqual(parseUsdEurRate(""), { ok: true, value: null });
+  for (const bad of ["0", "0,0000001", "10,5", "11", "-0,9", "uno", "0,9234567", "0,92,1"]) assert.deepEqual(parseUsdEurRate(bad), { ok: false, error: INPUT_ERRORS.rate }, bad);
 });
