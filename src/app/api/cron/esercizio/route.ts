@@ -1,5 +1,6 @@
 import { ucLsDomains } from "@/lib/db/queries/uc-access";
 import { dispatchDue } from "@/lib/db/queries/uc-notifications-dispatch";
+import { runImprovementReminders } from "@/lib/db/queries/factory-improvements";
 import { runExerciseCron } from "@/lib/db/queries/use-case-esercizio-check";
 import { getAppUcExecutor } from "@/lib/db/uc-executor";
 import { logSafeError } from "@/lib/log/safe-error";
@@ -25,6 +26,9 @@ function plain(status: number, body: string): Response {
  * giro prende quello che lì non si vede, come un agente che tace. In quest'ordine: anteprima di Vercel → 404 (le anteprime
  * usano il database di produzione); `CRON_SECRET` mancante o diverso → 401; poi il giro. Le e-mail d'allarme partono subito
  * dopo, senza aspettare la finestra 9-18. Risponde e scrive nei log solo conteggi.
+ *
+ * (8.3b, B5) Poi l'avviso delle proposte di miglioramento ferme da 5 giorni lavorativi (`runImprovementReminders`): la
+ * campanella `miglioramento`, una volta per proposta, a chi costruisce i casi toccati. Un errore lì non ferma il giro.
  */
 export async function GET(request: Request): Promise<Response> {
   if (process.env.VERCEL_ENV === "preview") return plain(404, "Not found");
@@ -38,6 +42,10 @@ export async function GET(request: Request): Promise<Response> {
     const executor = await getAppUcExecutor();
     const s = await runExerciseCron(executor, { lsDomains: ucLsDomains(), budgetMs: CHECK_BUDGET_MS });
     if (!s.ready) return plain(503, "Unavailable");
+    const reminders = await runImprovementReminders(executor, new Date(), { lsDomains: ucLsDomains() }).catch((error: unknown) => {
+      logSafeError(LOG_SCOPE, "avvisi_proposte", error);
+      return { reminded: 0, errors: 1 };
+    });
     let sent = 0;
     for (const caseId of s.dossiersWithEmails) {
       try {
@@ -59,6 +67,8 @@ export async function GET(request: Request): Promise<Response> {
       alertsDeleted: s.alertsDeleted,
       keysDeleted: s.keysDeleted,
       dossiersWithEmails: sent,
+      improvementsReminded: reminders.reminded,
+      improvementErrors: reminders.errors,
     };
     console.info(`[${LOG_SCOPE}] giro`, JSON.stringify({ ...body, durationMs: Date.now() - started }));
     return Response.json({ job: "esercizio", ...body }, { headers: NO_STORE });
