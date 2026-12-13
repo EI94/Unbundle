@@ -8,8 +8,10 @@
  *   niente; un evento ripetuto non cambia niente). Mai chi ha aperto o approvato la PR, mai il titolo o il corpo.
  * - Il repository modello non è di nessun workspace: le sue PR (ambito `modello`) le vede solo Lateral Space, in ogni
  *   workspace. Un repository di famiglia è quello di `use_case_factory_repos` (o di `use_case_repos`) di un workspace.
- * - La campanella `miglioramento` (una riga per use case): quando una proposta di un caso o di una famiglia si apre (non in
- *   bozza) e, una volta, dopo 5 giorni lavorativi ferma (`reminded_at`), a chi costruisce i casi toccati. Mai al modello.
+ * - La campanella `miglioramento` (una riga per use case in `use_case_notifications`; B5 aggiunge il modulo all'elenco
+ *   `TABLE_FILES` di `referent.source.test.ts`, subito dopo `use-case-tasks-notices.ts`): quando una proposta di un caso o di
+ *   una famiglia si apre (non in bozza) e, una volta, dopo 5 giorni lavorativi ferma (`reminded_at`), a chi costruisce i casi
+ *   toccati. Mai al modello.
  *
  * Modulo senza import dell'app (`@/…`, `server-only`).
  */

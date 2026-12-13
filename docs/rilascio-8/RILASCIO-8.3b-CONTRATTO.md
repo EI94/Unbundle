@@ -18,6 +18,9 @@ che la specifica lasciava aperte. Nessun nome di cliente: i casi sono `XX-0049`.
 I cinque rami sono già in `vercel.json` senza anteprime (le anteprime usano il database di produzione). Nessun pacchetto
 pubblica, nessuno tocca la produzione. Le prove come per B1: `deploy/e.sh npm run check`; i database con
 `tools/full-run.sh <worktree> <etichetta>`, l'etichetta con il trattino basso (`b2_1`: `db-clone.mjs` rifiuta il trattino).
+Le prove pure stanno accanto ai moduli in `src/lib/use-cases/**` o `src/components/agent-factory/**` (le prende `npm run
+check`); quelle sul database si chiamano `*.integration.test.ts` (le prende `run-db-tests.mjs`). Un `*.test.ts` qualunque in
+`src/lib/db/queries/` non lo prende nessuno dei due.
 
 **Ordine:** nessun vincolo fra B2, B3, B4 e B5: ognuno lavora sui propri file e chiama le cuciture degli altri, che oggi
 rispondono neutro (§2). Si uniscono in `feat/rilascio-8-3b` in qualunque ordine; consigliato B2, B3, B5, poi B4 (che
@@ -216,3 +219,10 @@ $E env UC_TEST_PG_PORT=55479 UC_TEST_PG_DB=hub_<id> node --no-warnings scripts/u
     suggerimento la fissa B5 (proposta: 20 giudizi bocciati dello stesso giudice in 14 giorni).
 17. **Il pannello «Ricette» e le sue misure** solo sui casi che chi guarda vede nell'Agent Factory.
 18. **Il ritorno indietro** revoca con il motivo `revisore` e segna `senza_risposta` le misure aperte delle richieste revocate.
+19. **La campanella `miglioramento`** dice «… È nelle «Ricette» dell'Agent Factory.» invece di «È nella coda della fabbrica.»:
+    «fabbrica» è fra le parole ritirate dalla dashboard (rilascio 10, §4.2, `copy-guard.ts`). La stessa regola vale per i
+    testi di B4 e B5 nella pagina («coda della fabbrica» della specifica: la coda, nelle «Ricette»).
+20. **Le tabelle del referente e la campanella** si nominano solo nei moduli dell'elenco `TABLE_FILES` di
+    `referent.source.test.ts` (senza commenti: un modulo va in elenco quando le nomina nel codice). Per unire senza conflitti
+    ognuno aggiunge la sua riga in un punto suo: B2 `use-case-misura.ts` subito dopo `use-case-referent-dispatch.ts`, B5
+    `factory-improvements.ts` subito dopo `use-case-tasks-notices.ts`.

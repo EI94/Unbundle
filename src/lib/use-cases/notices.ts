@@ -115,10 +115,11 @@ export const USE_CASE_NOTICE_TEXT = Object.freeze({
     agente_acceso: "Registrato; l'agente non lo legge ancora: lavora come prima. Lo storico è in «Esercizio», nel progetto.",
     gradino_nuovo: "Registrato; l'agente non lo legge ancora: lavora come prima. Quale gradino e perché è in «Esercizio», nel progetto.",
   }),
-  // (Rilascio 8.3b) I testi della campanella di «Valore e ricette» (§4.3 «Campanella»).
+  // (Rilascio 8.3b) I testi della campanella di «Valore e ricette» (§4.3 «Campanella»). (Rilascio 10, §4.2) «fabbrica» non
+  // si dice più nella dashboard: la proposta sta nelle «Ricette» dell'Agent Factory, dove porta il link.
   value: Object.freeze({
     misura: "È arrivata la risposta sulla misura: il valore misurato è nella scheda e nel «Programma».",
-    miglioramento: "È una pull request da rivedere: la approva una persona di Lateral Space diversa da chi l'ha aperta. È nella coda della fabbrica.",
+    miglioramento: "È una pull request da rivedere: la approva una persona di Lateral Space diversa da chi l'ha aperta. È nelle «Ricette» dell'Agent Factory.",
   }),
   contextSeparator: " · ",
 });

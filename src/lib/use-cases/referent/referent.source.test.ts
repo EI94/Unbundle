@@ -129,6 +129,9 @@ const TABLE_FILES = new Set([
   // pulizia del ritorno indietro) e le loro righe in campanella, nella transazione dell'azione o del controllo.
   "src/lib/db/use-case-hub-esercizio-ddl.ts",
   "src/lib/db/queries/use-case-esercizio-notify.ts",
+  // (0046, rilascio 8.3b) «Valore e ricette»: la misura del mese accanto alla richiesta al referente (la chiave esterna, la
+  // revoca del ritorno indietro) e il CHECK della campanella allargato con `misura` e `miglioramento`.
+  "src/lib/db/use-case-hub-valore-ddl.ts",
 ]);
 
 test("le tabelle nuove si nominano solo nei moduli della funzione", () => {

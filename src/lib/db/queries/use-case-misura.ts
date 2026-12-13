@@ -16,6 +16,11 @@
  *   quella SQL e la sua prova.
  * - Le notifiche: `misura` in campanella quando arriva una risposta (al responsabile del caso e a chi rivede il portafoglio:
  *   chi può usare «Chiedi al referente»), mai a chi ha risposto. Nessuna e-mail al team.
+ * - Le tabelle del referente che questo modulo tocca (B2 lo aggiunge all'elenco `TABLE_FILES` di
+ *   `referent.source.test.ts`, subito dopo `use-case-referent-dispatch.ts`, quando le nomina nel codice):
+ *   `use_case_referent_requests` (la richiesta, nuova o già viva), `use_case_referent_tokens` (il link),
+ *   `use_case_referent_emails` e `use_case_referent_email_items` (l'e-mail e i promemoria), `use_case_referent_checks` (i
+ *   minuti di prima, dalla 5.1), `use_case_notifications` (la campanella `misura`).
  *
  * Modulo senza import dell'app (`@/…`, `server-only`): lo usano il cron, le rotte e le prove.
  */

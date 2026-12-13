@@ -261,6 +261,6 @@ test("(8.3b) la misura del mese porta al capitolo «Valore» della scheda; la pr
   ]);
   assert.deepEqual([row("miglioramento").title, row("miglioramento").description], [
     "Una proposta di miglioramento",
-    "È una pull request da rivedere: la approva una persona di Lateral Space diversa da chi l'ha aperta. È nella coda della fabbrica.",
+    "È una pull request da rivedere: la approva una persona di Lateral Space diversa da chi l'ha aperta. È nelle «Ricette» dell'Agent Factory.",
   ]);
 });
