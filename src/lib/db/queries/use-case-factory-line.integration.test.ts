@@ -6,7 +6,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 // §B4), sui dati finti della 8.3b (`valore/fixtures.ts`, `valore/fixtures-sql.ts`):
 // - «Da fare per te» chiede le voci `valore_*` ai loro produttori (B2, B3, B5) sui casi della pagina di chi guarda, con chi
 //   guarda, i casi che costruisce e i domini di Lateral Space; tiene solo le voci di quei casi, con un tipo noto e una
-//   frase; un produttore che lancia non fa cadere la pagina; i produttori veri sono le tre cuciture del contratto.
+//   frase; un produttore che lancia non fa cadere la pagina; i produttori veri sono le tre cuciture del contratto;
+// - il modello della pagina mette insieme le voci e il pannello «Ricette» di chi guarda: chi costruisce tre casi vede le
+//   ricette di quei tre, il responsabile di tutti le vede tutte.
 // Produttori finti (le cuciture di B2, B3 e B5 oggi rispondono vuoto); dati inventati.
 //
 // - Con scripts/use-case-test/run-db-tests.mjs (HUB_TEST_ISOLATED=true, database hub_<id> su 127.0.0.1).
@@ -35,6 +37,8 @@ type Line = typeof import("./use-case-factory-line.ts");
 let q: (text: string, params?: unknown[]) => Promise<Row[]>;
 let exec: import("../uc-executor.ts").UcExecutor;
 let line: Line;
+let view: typeof import("../../../components/agent-factory/factory-view.ts");
+let recipes: typeof import("./factory-recipes.ts");
 let fx: typeof import("../../use-cases/valore/fixtures.ts");
 let kinds: Contract["VALUE_TODO_KINDS"];
 
@@ -92,6 +96,8 @@ before(async () => {
   await (await import("../ensure-schema.ts")).ensureDbSchema();
   exec = (await import("../uc-executor.ts")).ucExecutorForUrl(url!);
   line = await import("./use-case-factory-line.ts");
+  view = await import("../../../components/agent-factory/factory-view.ts");
+  recipes = await import("./factory-recipes.ts");
   fx = await import("../../use-cases/valore/fixtures.ts");
   kinds = (await import("../../use-cases/valore/contract.ts")).VALUE_TODO_KINDS;
   const fxSql = await import("../../use-cases/valore/fixtures-sql.ts");
@@ -170,4 +176,32 @@ test("le voci `valore_*`: chieste sui casi della pagina; solo quelle dei suoi ca
   assert.equal(line.VALUE_TODO_PRODUCERS[2], (await import("./factory-improvements.ts")).improvementTodos);
   const plain = await line.loadFactoryOverview(exec, { workspaceId: ids.ws, userId: ids.lead, seeAll: false, canSeeNeeds: true, lsDomains: LS, now: NOW });
   assert.ok(plain.todos.every((t) => !(kinds as readonly string[]).includes(t.kind)));
+});
+
+test("la pagina sui dati finti: «Da fare per te» con le voci della 8.3b e il pannello «Ricette» sui casi di chi guarda", opts, async () => {
+  const model = async (userId: string) => {
+    const overview = await line.loadFactoryOverview(exec, { workspaceId: ids.ws, userId, seeAll: false, canSeeNeeds: true, lsDomains: LS, now: NOW, valueTodoProducers: producers([]) });
+    const read = await recipes.loadFactoryRecipes(exec, { workspaceId: ids.ws, cases: overview.cases.map((c) => ({ useCaseId: c.useCaseId, caseId: c.caseId, code: c.code, title: c.title, station: c.station })), now: NOW });
+    return view.factoryScreenModel({ workspaceId: ids.ws, manager: false, overview, ciTodos: [], palette: null, station: null, clientName: "Cliente di prova", now: NOW, recipes: read, improvements: null });
+  };
+  const lead = await model(ids.lead);
+  const valore = lead.todos.filter((t) => t.kind.startsWith("valore_"));
+  assert.deepEqual(valore.map((t) => [t.row, t.code, t.why]), [
+    ["Chiedi di nuovo la misura", "XX-0014", fixtureTodo("valore_misura").text],
+    ["Indica il referente", "XX-0013", fixtureTodo("valore_referente").text],
+    ["Lancia «migliora»", "XX-0014", fixtureTodo("valore_migliora").text],
+  ]);
+  for (const t of valore) assert.ok(t.href.startsWith(`/dashboard/${ids.ws}/`) && !t.external, t.href);
+  assert.ok(lead.recipes);
+  assert.deepEqual(lead.recipes.recipes.map((r) => r.row), ["Rispondi alle richieste in arrivo · v2 · 4 use case", "Leggi i documenti e prepara la bozza · v1 · 1 use case"]);
+  // La stazione come nella riga della pagina: XX-0049 è «In rodaggio».
+  assert.deepEqual(lead.recipes.recipes[0].useCases.map((u) => `${u.code} ${u.fact}`), ["XX-0014 In rodaggio · v1", "XX-0049 In rodaggio · v2", "XX-0050 Da costruire · v1", "XX-0052 Da costruire · v2"]);
+  assert.deepEqual(lead.recipes.oldRecipes.map((o) => o.text), ["2 use case hanno «Rispondi alle richieste in arrivo» v1, c'è la v2: guarda che cosa cambia e decidi nel caso."]);
+  assert.ok(view.factoryPanelKeys(lead).includes("ricette"));
+
+  // Chi costruisce tre casi: solo le loro ricette e le loro misure; XX-0013 e la sua ricetta non ci sono.
+  const builder = await model(ids.builder);
+  assert.deepEqual(builder.recipes?.recipes.map((r) => r.row), ["Rispondi alle richieste in arrivo · v2 · 3 use case"]);
+  assert.ok(!JSON.stringify(builder.recipes).includes("XX-0013") && !JSON.stringify(builder.recipes).includes("Leggi i documenti"));
+  assert.deepEqual(builder.todos.filter((t) => t.kind.startsWith("valore_")).map((t) => t.code), ["XX-0014", "XX-0014"]);
 });

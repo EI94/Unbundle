@@ -15,6 +15,10 @@
  *   qualità delle evals come puntino più parola. I fatti tecnici (compiti, modifiche, sessioni, costi, banco) stanno nel
  *   pannello del caso, `?apri=<codice>`.
  *
+ * - **(8.3b) Le voci `valore_*`** di «Da fare per te» hanno il verbo e il link del loro produttore (B2, B3, B5), che qui
+ *   resta dentro il workspace; **il pannello «Ricette»** (`?apri=ricette`) mette in parole la lettura di B4
+ *   (`loadFactoryRecipes`) e passa com'è quella delle proposte di B5 (`loadFactoryImprovements`).
+ *
  * Mai una cifra per persona: tutto si conta per caso. Modulo puro: import relativi `.ts`, i tipi del server solo come
  * tipi.
  */
@@ -22,7 +26,9 @@ import type { FactoryCaseRow, FactoryOverview, FactoryTodo } from "../../lib/db/
 import { agentToneOf, titleAgent, type AgentPalette, type AgentTone } from "../../lib/use-cases/agents.ts";
 import { formatCost, formatQuality } from "../../lib/use-cases/factory/benchmark.ts";
 import { AGENT_FACTORY_TEMPLATE_VERSION, STATIONS, STATION_LABEL, benchFacts, compareVersions, evalsFact, exerciseRowFact, type Station } from "../../lib/use-cases/factory/line.ts";
-import { EXERCISE_FACTORY_TEXT } from "../../lib/use-cases/esercizio/text.ts";
+import { EXERCISE_FACTORY_TEXT, FORMAT as NUMBERS } from "../../lib/use-cases/esercizio/text.ts";
+import type { FactoryImprovementsView, FactoryRecipesView, RecipeMeasures } from "../../lib/use-cases/valore/contract.ts";
+import { RECIPES_PANEL } from "../../lib/use-cases/valore/vocab.ts";
 import { accountHref, caseOnlyAccountHref } from "../../lib/shell/account.ts";
 import { CASE_ONLY_ADD_PARAM } from "../../lib/auth/case-only.ts";
 import { CI_TEXT, ciRepoShortName, familyAnchor } from "./ci-text.ts";
@@ -34,8 +40,8 @@ const T = FACTORY_TEXT;
 /** Le righe di «Da fare per te» in vista sotto il pulsante pieno (§1, regola 4). */
 export const FACTORY_TODO_ROWS = 3;
 
-/** I pannelli della pagina che non sono un caso (`?apri=`). */
-export const FACTORY_PANELS = Object.freeze({ builders: "chi-costruisce", queue: "repository", judges: "giudici", todos: "da-fare" } as const);
+/** I pannelli della pagina che non sono un caso (`?apri=`). (8.3b) «Ricette»: ci porta anche la campanella `miglioramento`. */
+export const FACTORY_PANELS = Object.freeze({ builders: "chi-costruisce", queue: "repository", judges: "giudici", todos: "da-fare", recipes: RECIPES_PANEL } as const);
 
 /** Le stazioni nell'indirizzo (`?stazione=`), a parole. */
 export const STATION_PARAM: Readonly<Record<Station, string>> = Object.freeze({
@@ -373,6 +379,101 @@ export function factoryCaseView(workspaceId: string, c: FactoryCaseRow, palette:
   };
 }
 
+// ─── (8.3b) Il pannello «Ricette» ────────────────────────────────────
+
+const R = T.recipes;
+
+/** Un passo della ricetta, numerato: i fissi con «fisso: l'agente non lo salta». */
+export interface RecipeStepView {
+  n: number;
+  title: string;
+  fixed: boolean;
+}
+
+/** Uno use case della ricetta: il codice, il titolo e, in grigio, la stazione e la versione che usa. */
+export interface RecipeCaseLineView {
+  key: string;
+  code: string;
+  title: string;
+  /** «In uso · v1». */
+  fact: string;
+  /** La costruzione del caso: lì si decide se passare alla versione nuova. */
+  href: string;
+}
+
+export interface RecipeView {
+  key: string;
+  /** L'ancora della ricetta nel pannello, `ricetta-<chiave>`; i dettagli stanno in `<ancora>-dettagli`. */
+  anchor: string;
+  /** «Rispondi alle richieste in arrivo · v2 · 4 use case». */
+  row: string;
+  steps: RecipeStepView[];
+  useCases: RecipeCaseLineView[];
+  /** Le misure a parole, solo quelle che ci sono. */
+  measures: string[];
+}
+
+export interface RecipesPanelModel {
+  recipes: RecipeView[];
+  /** La coda «ricetta vecchia» (B4): ogni voce apre la sua ricetta nel pannello. */
+  oldRecipes: { key: string; recipeKey: string; anchor: string; text: string }[];
+  /** La coda delle proposte (B5), così com'è: la disegna `<ImprovementsQueue>`. */
+  improvements: FactoryImprovementsView | null;
+  /** Qualcosa da guardare: una ricetta vecchia, una proposta, i conti degli ultimi 90 giorni. */
+  hasQueue: boolean;
+  /** Qualcosa da mostrare: una ricetta o qualcosa da guardare. Solo allora «Ricette» sta nel «⋯». */
+  hasContent: boolean;
+}
+
+/** Le misure di una ricetta a parole, nell'ordine della specifica: solo quelle che ci sono. */
+export function recipeMeasureLines(m: RecipeMeasures): string[] {
+  return [
+    m.daysToExercise !== null ? R.days(m.daysToExercise) : null,
+    m.costPerMergedPrUsd !== null ? R.perChange(NUMBERS.usd(m.costPerMergedPrUsd)) : null,
+    m.cleanRatio !== null ? R.clean(NUMBERS.pct(m.cleanRatio)) : null,
+    m.costPerRunUsd !== null ? R.perRun(NUMBERS.usd(m.costPerRunUsd)) : null,
+  ].filter((line): line is string => line !== null);
+}
+
+const recipeAnchor = (key: string) => `ricetta-${key}`;
+
+/**
+ * Il pannello «Ricette» per chi guarda, dalla lettura di B4 e da quella di B5: null quando non c'è nessuna delle due (la
+ * 0045 o la 0046 non pronte). Gli use case dicono la stazione come le righe della pagina («In rodaggio» compreso).
+ */
+export function recipesPanelModel(
+  workspaceId: string,
+  recipes: FactoryRecipesView | null,
+  improvements: FactoryImprovementsView | null,
+  cases: readonly FactoryCaseView[],
+): RecipesPanelModel | null {
+  if (!recipes && !improvements) return null;
+  const byCaseId = new Map(cases.map((c) => [c.caseId, c]));
+  const rows: RecipeView[] = (recipes?.recipes ?? []).map((r) => ({
+    key: r.key,
+    anchor: recipeAnchor(r.key),
+    row: R.row(r.name, r.latestVersion, r.useCases.length),
+    steps: r.steps.map((s, i) => ({ n: i + 1, title: s.titolo, fixed: s.fisso })),
+    useCases: r.useCases.map((u) => {
+      const page = byCaseId.get(u.caseId);
+      return {
+        key: u.caseId,
+        code: u.code,
+        title: u.title,
+        fact: R.caseFact(page?.stationLabel ?? STATION_LABEL[u.station], u.version),
+        href: page?.href ?? `/dashboard/${workspaceId}/casi-duso/${u.caseId}/costruzione`,
+      };
+    }),
+    measures: recipeMeasureLines(r.measures),
+  }));
+  const oldRecipes = (recipes?.oldRecipeQueue ?? []).map((q) => {
+    const recipeKey = q.key.replace(/^ricetta:/, "");
+    return { key: q.key, recipeKey, anchor: recipeAnchor(recipeKey), text: q.text };
+  });
+  const hasQueue = oldRecipes.length > 0 || Boolean(improvements && (improvements.items.length > 0 || improvements.last90));
+  return { recipes: rows, oldRecipes, improvements: improvements ?? null, hasQueue, hasContent: rows.length > 0 || hasQueue };
+}
+
 export interface FactoryFamilyView {
   key: string;
   /** L'ancora della famiglia: `famiglia-<nome>` (la CI vi porta), `da-avviare` senza repository. */
@@ -413,11 +514,14 @@ export interface FactoryScreenModel {
   judges: { key: string; code: string; text: string }[];
   /** (8.3a) I casi con l'agente al lavoro oltre quelli letti: la pagina dice «e altri N», mai un taglio muto. */
   exerciseMore: number;
+  /** (8.3b) Il pannello «Ricette», a chi vede l'Agent Factory, sui suoi casi; null senza la lettura (0045 o 0046). */
+  recipes: RecipesPanelModel | null;
 }
 
 /**
  * La pagina per chi guarda. `palette`: i toni degli agenti del workspace (gli stessi delle card degli use case);
- * `station`: il filtro di `?stazione=`; `ciTodos`: le voci della CI, solo a chi gestisce le chiavi.
+ * `station`: il filtro di `?stazione=`; `ciTodos`: le voci della CI, solo a chi gestisce le chiavi. (8.3b) `recipes` e
+ * `improvements`: le letture di B4 e B5 per il pannello «Ricette», già sui casi di chi guarda.
  */
 export function factoryScreenModel(input: {
   workspaceId: string;
@@ -430,6 +534,8 @@ export function factoryScreenModel(input: {
   station: Station | null;
   clientName: string;
   now: Date;
+  recipes?: FactoryRecipesView | null;
+  improvements?: FactoryImprovementsView | null;
 }): FactoryScreenModel {
   const { workspaceId, overview, now } = input;
   const base = `/dashboard/${workspaceId}/agent-factory`;
@@ -488,17 +594,22 @@ export function factoryScreenModel(input: {
     queue: input.manager ? [...overview.queue] : [],
     judges: input.manager ? [...(overview.judgeQueue ?? [])] : [],
     exerciseMore: overview.exerciseMore ?? 0,
+    recipes: recipesPanelModel(workspaceId, input.recipes ?? null, input.improvements ?? null, cases),
   };
 }
 
-/** Le chiavi dei pannelli che la pagina sa aprire (`?apri=`): i casi, e per il manager «Chi costruisce» e la coda. */
-export function factoryPanelKeys(model: Pick<FactoryScreenModel, "cases" | "manager" | "queue" | "todos"> & Partial<Pick<FactoryScreenModel, "judges">>): string[] {
+/**
+ * Le chiavi dei pannelli che la pagina sa aprire (`?apri=`): i casi, e per il manager «Chi costruisce» e la coda. (8.3b)
+ * «Ricette» a chi ha la sua lettura, anche vuota: il link della campanella `miglioramento` apre sempre il pannello.
+ */
+export function factoryPanelKeys(model: Pick<FactoryScreenModel, "cases" | "manager" | "queue" | "todos"> & Partial<Pick<FactoryScreenModel, "judges" | "recipes">>): string[] {
   return [
     ...model.cases.map((c) => c.key),
     ...(model.todos.length > FACTORY_TODO_ROWS + 1 ? [FACTORY_PANELS.todos] : []),
     ...(model.manager ? [FACTORY_PANELS.builders] : []),
     ...(model.manager && model.queue.length ? [FACTORY_PANELS.queue] : []),
     ...(model.manager && model.judges?.length ? [FACTORY_PANELS.judges] : []),
+    ...(model.recipes ? [FACTORY_PANELS.recipes] : []),
   ];
 }
 

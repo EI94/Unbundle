@@ -17,6 +17,8 @@ import { readExternalGrant } from "@/lib/db/queries/use-case-builders";
 import { caseOnlyInviteChoices, listCaseOnlyInvites } from "@/lib/db/queries/use-case-builder-invites";
 import { CASE_ONLY_ACCEPTED_PARAM, isCaseOnly } from "@/lib/auth/case-only";
 import { loadMemberCandidates } from "@/lib/db/queries/uc-shell";
+import { loadFactoryRecipes } from "@/lib/db/queries/factory-recipes";
+import { loadFactoryImprovements } from "@/lib/db/queries/factory-improvements";
 import { logSafeError } from "@/lib/log/safe-error";
 import type { FactoryBuildersData } from "@/components/agent-factory/builders-panel";
 import { readCiFamilies } from "@/components/agent-factory/ci-load";
@@ -58,6 +60,11 @@ import { factoryScreenModel, stationOfParam } from "@/components/agent-factory/f
  * (8.0d-2) Appena accettato l'invito (`?invito=1`): «Fatto. Per cominciare collega Claude Code…». Al manager, in «Chi
  * costruisce», «Invita da fuori, per un solo use case»: gli use case offerti (spenti, con il perché, quelli di cui non è
  * responsabile o con un repository condiviso) e gli inviti in attesa o scaduti, con «Rimanda» e «Annulla».
+ *
+ * (8.3b, docs/rilascio-8/RILASCIO-8.3b-CONTRATTO.md §B4) Il pannello «Ricette» (`?apri=ricette`, dal «⋯» e dalla
+ * campanella `miglioramento`) a chi vede la pagina, solo sui casi che vede: le ricette con passi, use case e misure
+ * (`loadFactoryRecipes`), sotto la coda «ricetta vecchia» e le proposte (`loadFactoryImprovements`). In «Da fare per te» le
+ * voci `valore_*` (`loadFactoryOverview`). Ogni lettura nuova ha il suo `.catch`: una che non riesce non fa cadere la pagina.
  */
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Agent Factory" };
@@ -123,8 +130,12 @@ export default async function AgentFactoryPage({
       </PageContainer>
     );
   }
-  const view = await loadFactoryOverview(executor, { workspaceId, userId: session.user.id, seeAll: lsManager, canSeeNeeds: abilitiesForUseCase(viewer).canSeeNeeds, lsDomains, caseOnly });
-  const [builders, candidates, choices, workspace, palette, invites, inviteChoices] = await Promise.all([
+  const now = new Date();
+  const view = await loadFactoryOverview(executor, { workspaceId, userId: session.user.id, seeAll: lsManager, canSeeNeeds: abilitiesForUseCase(viewer).canSeeNeeds, lsDomains, caseOnly, now });
+  // (8.3b) Le ricette e le proposte: solo i casi di questa pagina.
+  const recipeCases = view.cases.map((c) => ({ useCaseId: c.useCaseId, caseId: c.caseId, code: c.code, title: c.title, station: c.station }));
+  const proposalCases = view.cases.map((c) => ({ useCaseId: c.useCaseId, caseId: c.caseId, code: c.code, repo: c.repo }));
+  const [builders, candidates, choices, workspace, palette, invites, inviteChoices, recipes, improvements] = await Promise.all([
     lsManager ? listBuilders(executor, workspaceId, lsDomains) : Promise.resolve(null),
     lsManager ? loadMemberCandidates(executor, { workspaceId, lsDomains }) : Promise.resolve([]),
     lsManager ? listWhereChoices(executor, workspaceId) : Promise.resolve([]),
@@ -137,6 +148,15 @@ export default async function AgentFactoryPage({
     // (8.0d-2) Gli inviti «Solo questo use case» e gli use case da offrire, solo al manager.
     lsManager ? listCaseOnlyInvites(executor, workspaceId) : Promise.resolve([]),
     lsManager ? caseOnlyInviteChoices(executor, { workspaceId, actorUserId: session.user.id }) : Promise.resolve([]),
+    // (8.3b) Il pannello «Ricette» (B4) e la coda delle proposte (B5): senza, il pannello non c'è o resta senza coda.
+    loadFactoryRecipes(executor, { workspaceId, cases: recipeCases, now }).catch((error) => {
+      logSafeError("agent-factory", "ricette_non_lette", error, { workspaceId });
+      return null;
+    }),
+    loadFactoryImprovements(executor, { workspaceId, userId: session.user.id, isLateralSpace: viewer.isLateralSpace, cases: proposalCases, builderOf: new Set(view.builderOf), now }).catch((error) => {
+      logSafeError("agent-factory", "proposte_non_lette", error, { workspaceId });
+      return null;
+    }),
   ]);
   // (8.0c) Chi da fuori oggi «Aggiungi» rifiuterebbe (Contributore, e-mail da verificare): si vede, non si sceglie.
   const refused = lsManager
@@ -165,7 +185,9 @@ export default async function AgentFactoryPage({
     palette,
     station: stationOfParam(one(search.stazione)),
     clientName: workspace?.name ?? "",
-    now: new Date(),
+    now,
+    recipes,
+    improvements,
   });
   const buildersData: FactoryBuildersData | null = builders
     ? {

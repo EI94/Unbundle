@@ -20,6 +20,8 @@ export const FACTORY_TEXT = Object.freeze({
     builders: "Chi costruisce",
     queue: "Repository da aggiornare",
     judges: "Giudici da tarare",
+    /** (8.3b) A chi vede delle ricette, o qualcosa da guardare nel loro pannello. */
+    recipes: "Ricette",
   }),
 
   /** «Da fare per te»: al massimo 3 righe sotto il pulsante pieno, poi «Altre N». */
@@ -173,4 +175,31 @@ export const FACTORY_TEXT = Object.freeze({
   }),
   /** (8.3a) Oltre i casi con l'agente letti per la pagina: mai un taglio muto. */
   exerciseMore: (shown: number, more: number) => `L'esercizio si vede per i ${shown} casi più urgenti: e altri ${more}.`,
+
+  /**
+   * (8.3b) «Ricette», un pannello suo dal «⋯» e dalla campanella `miglioramento` (`?apri=ricette`, RILASCIO-8.3-SPEC.md §4.3):
+   * le ricette dei casi che vedi, una riga ciascuna che si apre sul posto; sotto, «Da guardare». «Modifica unita» come nel
+   * pannello del caso, mai «PR».
+   */
+  recipes: Object.freeze({
+    title: "Ricette",
+    lead: "Come si costruiscono gli use case di questo cliente: passi fissi, componenti e soglie. Si cambiano con una pull request sul modello, approvata da un'altra persona di Lateral Space.",
+    empty: "Ancora nessuna ricetta: si sceglie nell'impostazione di un caso.",
+    /** «Rispondi alle richieste in arrivo · v2 · 4 use case». */
+    row: (name: string, version: number, cases: number) => `${name} · v${version} · ${cases === 1 ? "1 use case" : `${cases} use case`}`,
+    steps: "Passi",
+    /** Accanto ai passi fissi. */
+    fixed: "fisso: l'agente non lo salta",
+    useCases: "Use case",
+    /** La stazione del caso e la versione della ricetta che usa: «In uso · v1». */
+    caseFact: (station: string, version: number) => `${station} · v${version}`,
+    measures: "Misure",
+    days: (days: number) => `Dall'approvazione del progetto all'esercizio: di solito ${days < 1 ? "meno di un giorno" : days === 1 ? "1 giorno" : `${days} giorni`}`,
+    perChange: (cost: string) => `Costo per modifica unita: in media ${cost}`,
+    clean: (pct: string) => `In esercizio: senza correzioni ${pct}`,
+    perRun: (cost: string) => `Costo per esecuzione: in media ${cost}`,
+    noMeasures: "Ancora nessuna misura.",
+    /** La coda «ricetta vecchia» (B4) e le proposte (B5). */
+    queue: "Da guardare",
+  }),
 });

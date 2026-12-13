@@ -35,8 +35,18 @@ import { CiRow } from "./ci-row";
 import type { CiFamilyRow } from "./ci-view";
 import { FACTORY_TEXT } from "./factory-text";
 import { FACTORY_OLD_ANCHORS, FACTORY_PANELS, FACTORY_TODO_ROWS, factoryPanelKeys, factoryPanelOf, type FactoryCaseView, type FactoryFamilyView, type FactoryScreenModel, type FactoryTodoView } from "./factory-view";
+import { RecipesPanelBody } from "./recipes-panel";
 
 const T = FACTORY_TEXT;
+
+/** Il titolo dei pannelli che non sono un caso. */
+const PANEL_TITLE: Readonly<Record<string, string>> = {
+  [FACTORY_PANELS.builders]: T.builders.title,
+  [FACTORY_PANELS.queue]: T.queue.title,
+  [FACTORY_PANELS.judges]: T.judges.title,
+  [FACTORY_PANELS.todos]: T.todo.allTitle,
+  [FACTORY_PANELS.recipes]: T.recipes.title,
+};
 
 /** L'icona del pulsante pieno, per tipo di voce: decorativa, il verbo dice tutto. */
 const TODO_ICON: Readonly<Record<string, LucideIcon>> = {
@@ -231,9 +241,11 @@ export function FactoryScreen({ model, initialPanel, builders, ciRows, notice = 
     ...(model.manager && builders ? [{ label: T.menu.builders, onSelect: () => open(FACTORY_PANELS.builders) }] : []),
     ...(model.manager && model.queue.length ? [{ label: T.menu.queue, onSelect: () => open(FACTORY_PANELS.queue) }] : []),
     ...(model.manager && model.judges.length ? [{ label: T.menu.judges, onSelect: () => open(FACTORY_PANELS.judges) }] : []),
+    // (8.3b) «Ricette», a chi vede l'Agent Factory, quando ha una ricetta o qualcosa da guardare.
+    ...(model.recipes?.hasContent ? [{ label: T.menu.recipes, onSelect: () => open(FACTORY_PANELS.recipes) }] : []),
   ];
   const openCase = panel ? model.cases.find((c) => c.key === panel) ?? null : null;
-  const title = openCase ? openCase.fullTitle : panel === FACTORY_PANELS.builders ? T.builders.title : panel === FACTORY_PANELS.queue ? T.queue.title : panel === FACTORY_PANELS.judges ? T.judges.title : panel === FACTORY_PANELS.todos ? T.todo.allTitle : "";
+  const title = openCase ? openCase.fullTitle : panel && Object.hasOwn(PANEL_TITLE, panel) ? PANEL_TITLE[panel] : "";
 
   return (
     <PageContainer>
@@ -386,6 +398,7 @@ export function FactoryScreen({ model, initialPanel, builders, ciRows, notice = 
         {panel === FACTORY_PANELS.builders && builders ? <BuildersPanelBody workspaceId={model.workspaceId} data={builders} /> : null}
         {panel === FACTORY_PANELS.queue ? <QueuePanelBody queue={model.queue} /> : null}
         {panel === FACTORY_PANELS.judges ? <JudgesPanelBody judges={model.judges} /> : null}
+        {panel === FACTORY_PANELS.recipes && model.recipes ? <RecipesPanelBody panel={model.recipes} /> : null}
       </SideSheet>
     </PageContainer>
   );
