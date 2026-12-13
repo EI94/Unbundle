@@ -33,7 +33,7 @@ viene dopo tutti.
 |---|---|---|---|
 | `use_case_value_measures` | **solo B2** | B2, B3 | una riga per use case, mese (`AAAA-MM`) e beneficio; stati `proposta`, `confermata`, `corretta`, `non_so`, `senza_risposta`; `request_id` verso la richiesta al referente (SET NULL); mai chi ha risposto |
 | `factory_improvements` | **solo B5** | B5 (B4 riceve la vista) | una riga per PR: per workspace (caso, famiglia) o senza workspace (modello); `kind` `miglioramento` o `ricetta` (con `recipe_key`); `reminded_at` per l'avviso dei 5 giorni |
-| `program_settings.usd_eur_rate` | **solo B3** (solo Lateral Space) | B3 (e l'allarme «Costa più del previsto» della 8.3a, che passa a B3) | null = `DEFAULT_USD_TO_EUR` (0,92); **mai** in `schema.ts` (§7, D10) |
+| `program_settings.usd_eur_rate` | **solo B3** (solo Lateral Space) | B3 (e l'allarme «Costa più del previsto» della 8.3a, che passa a B3) | null = `DEFAULT_USD_TO_EUR` (0,92); **mai** in `schema.ts` (§6, scelta 10) |
 | campanella `misura` | B2 | — | testi, link e chi la vede: già in `notices.ts` e `bell.ts` (B1) |
 | campanella `miglioramento` | B5 | — | idem |
 
@@ -89,7 +89,7 @@ l'e-mail `richiesta` con `kind: "misura"`), la pagina `src/app/rispondi/[token]/
   `link_non_valido` (404). Una risposta per beneficio, la si può cambiare finché la richiesta è aperta.
 - `GET /api/cli/misura?caso=&mese=` → `CliMisuraResponse`, le difese di `/api/cli/*`, a chi legge il progetto
   (`canReadFactory`): ore e stati; gli euro solo a chi vede già gli euro dello use case.
-- Le regole del volume e della formula sono scritte in testa a `calc.ts` (§7: D5, D6).
+- Le regole del volume e della formula sono scritte in testa a `calc.ts` (§6, scelte 5 e 6).
 - La campanella `misura` all'arrivo di una risposta: al responsabile del caso e a chi può usare «Chiedi al referente» su
   quello use case. Nessuna e-mail al team.
 - **Prove attese** (§5.2): la formula (ore, euro, «Non so», il tempo di controllo tolto), il volume dalle esecuzioni, il primo
@@ -110,7 +110,7 @@ rivedere», il KPI «Valore misurato in esercizio», la metrica nelle fotografie
 `runProgramCron`), l'azione del cambio (solo Lateral Space), `src/lib/db/queries/use-case-esercizio-check.ts` (il cambio per
 «Costa più del previsto»), le card e la Panoramica che dicono la fonte.
 
-- Le regole del valore misurato e del mantenimento sono in testa a `misurato.ts` e in `MeasuredValue` (§7: D6).
+- Le regole del valore misurato e del mantenimento sono in testa a `misurato.ts` e in `MeasuredValue` (§6, scelta 6).
 - **Prove attese:** la media per 12, la precedenza «misurato», il mantenimento (il più alto), il cambio (scritto o
   predefinito); le cifre uguali tra card, Panoramica e «Programma» (le prove di oggi, estese); «Da rivedere» con il
   misurato; nessuna «quota» o «fee»; il cambio scritto solo da Lateral Space; la pagina con la 0046 non pronta.
