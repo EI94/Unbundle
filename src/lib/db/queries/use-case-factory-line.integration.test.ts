@@ -10,7 +10,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 // - i produttori veri sono le tre cuciture del contratto e, sui dati finti, danno al responsabile le voci dei suoi casi
 //   (il referente che manca, il costo sopra la stima) e a chi costruisce solo le sue;
 // - il modello della pagina mette insieme le voci e il pannello «Ricette» di chi guarda: chi costruisce tre casi vede le
-//   ricette di quei tre, il responsabile di tutti le vede tutte.
+//   ricette di quei tre, il responsabile di tutti le vede tutte;
+// - (B4↔B5) ogni persona che la campanella `miglioramento` raggiunge apre il pannello da `?apri=ricette`, con o senza ricette
+//   (sviluppo di Lateral Space senza essere manager, chi costruisce da fuori); le proposte al modello solo a Lateral Space.
 // Dati inventati.
 //
 // - Con scripts/use-case-test/run-db-tests.mjs (HUB_TEST_ISOLATED=true, database hub_<id> su 127.0.0.1).
@@ -43,13 +45,27 @@ let view: typeof import("../../../components/agent-factory/factory-view.ts");
 let recipes: typeof import("./factory-recipes.ts");
 let fx: typeof import("../../use-cases/valore/fixtures.ts");
 let kinds: Contract["VALUE_TODO_KINDS"];
+let fi: typeof import("./factory-improvements.ts");
+let isLateralSpaceEmail: typeof import("../../uc/lateral-space.ts").isLateralSpaceEmail;
+let canReviewWorkspacePortfolio: typeof import("../../workspace-permissions.ts").canReviewWorkspacePortfolio;
 
 const suffix = randomBytes(3).toString("hex");
 const SUFFIX = suffix.toUpperCase();
 const MODEL_REPO = `Voltaen/agent-factory-modello-${suffix}`;
 const LS = ["ls.test"];
 const NOW = new Date("2027-04-10T10:00:00.000Z");
-const ids = { org: randomUUID(), ws: randomUUID(), template: randomUUID(), lead: randomUUID(), builder: randomUUID() };
+const ids = { org: randomUUID(), ws: randomUUID(), template: randomUUID(), lead: randomUUID(), builder: randomUUID(), external: randomUUID(), dev: randomUUID() };
+/** Le persone della prova: l'e-mail (verificata) e il ruolo nel workspace, come li legge la pagina. */
+const PEOPLE = {
+  lead: { email: `responsabile-${suffix}@ls.test`, role: "analyst" },
+  builder: { email: `sviluppo-${suffix}@ls.test`, role: "analyst" },
+  // (B4↔B5) Chi costruisce XX-0049 da fuori (8.0c: revisore nel workspace, la concessione, la riga osservatore).
+  external: { email: `da-fuori-${suffix}@esterni.test`, role: "analyst" },
+  // (B4↔B5) Sviluppo di Lateral Space in XX-0012 (senza ricetta), Contributore: non è il manager della pagina.
+  dev: { email: `sviluppo-due-${suffix}@ls.test`, role: "contributor" },
+} as const;
+/** (B4↔B5) Il repository di famiglia di XX-0012, solo di questa prova. */
+const OTHER_FAMILY = `Prova/famiglia-${suffix}`;
 const useCase = new Map<string, string>();
 const dossier = new Map<string, string>();
 /** Il dossier dei casi finti: i quattro in esercizio «In rodaggio», gli altri come la loro stazione. */
@@ -102,13 +118,16 @@ before(async () => {
   recipes = await import("./factory-recipes.ts");
   fx = await import("../../use-cases/valore/fixtures.ts");
   kinds = (await import("../../use-cases/valore/contract.ts")).VALUE_TODO_KINDS;
+  fi = await import("./factory-improvements.ts");
+  ({ isLateralSpaceEmail } = await import("../../uc/lateral-space.ts"));
+  ({ canReviewWorkspacePortfolio } = await import("../../workspace-permissions.ts"));
   const fxSql = await import("../../use-cases/valore/fixtures-sql.ts");
 
   await q(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'Organizzazione di prova 8.3b pagina', $2)`, [ids.org, `org-83b-pagina-${suffix}`]);
   await q(`INSERT INTO workspaces (id, organization_id, name) VALUES ($1, $2, 'Cliente di prova 8.3b')`, [ids.ws, ids.org]);
-  for (const [person, email] of [["lead", `responsabile-${suffix}@ls.test`], ["builder", `sviluppo-${suffix}@ls.test`]] as const) {
-    await q(`INSERT INTO users (id, email, name, email_verified) VALUES ($1, $2, $3, now())`, [ids[person], email, `Persona ${person}`]);
-    await q(`INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'analyst'::member_role)`, [ids.ws, ids[person]]);
+  for (const person of Object.keys(PEOPLE) as Array<keyof typeof PEOPLE>) {
+    await q(`INSERT INTO users (id, email, name, email_verified) VALUES ($1, $2, $3, now())`, [ids[person], PEOPLE[person].email, `Persona ${person}`]);
+    await q(`INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES ($1::uuid, $2::uuid, $3::member_role)`, [ids.ws, ids[person], PEOPLE[person].role]);
   }
   await q(
     `INSERT INTO uc_templates (id, key, version, name, archetype, definition, definition_hash)
@@ -129,9 +148,16 @@ before(async () => {
     await q(`INSERT INTO uc_case_members (case_id, user_id, role) VALUES ($1, $2, 'ls_lead')`, [caseId, ids.lead]);
     if (BUILT.includes(c.code)) await q(`INSERT INTO uc_case_members (case_id, user_id, role) VALUES ($1, $2, 'ls_sviluppatore')`, [caseId, ids.builder]);
   }
-  for (const s of fxSql.valueFixtureStatements({ workspaceId: ids.ws, useCaseIds: fx.FIXTURE_CASES.map((c) => useCase.get(c.code)!), now: NOW, modelRepo: MODEL_REPO })) {
+  // I dati finti, con i fatti dell'Agent Factory (XX-0049 sul repository di famiglia, le firme del G3, le modifiche unite).
+  const target = { workspaceId: ids.ws, useCaseIds: fx.FIXTURE_CASES.map((c) => useCase.get(c.code)!), now: NOW, modelRepo: MODEL_REPO };
+  for (const s of [...fxSql.valueFixtureStatements(target), ...fxSql.factoryFixtureStatements(target)]) {
     await q(s.text, [...s.params]);
   }
+  // (B4↔B5) Chi costruisce XX-0049 da fuori; lo sviluppo di Lateral Space in XX-0012, registrato su un'altra famiglia.
+  await q(`INSERT INTO uc_case_members (case_id, user_id, role) VALUES ($1, $2, 'osservatore')`, [dossier.get("XX-0049"), ids.external]);
+  await q(`INSERT INTO use_case_external_builders (workspace_id, user_id, use_case_id, added_by_user_id) VALUES ($1, $2, $3, $4)`, [ids.ws, ids.external, useCase.get("XX-0049"), ids.lead]);
+  await q(`INSERT INTO uc_case_members (case_id, user_id, role) VALUES ($1, $2, 'ls_sviluppatore')`, [dossier.get("XX-0012"), ids.dev]);
+  await q(`INSERT INTO use_case_repos (use_case_id, workspace_id, repo, folder) VALUES ($1, $2, $3, 'casi/xx-0012')`, [useCase.get("XX-0012"), ids.ws, OTHER_FAMILY]);
 });
 
 after(async () => {
@@ -140,7 +166,7 @@ after(async () => {
   await q(`DELETE FROM workspaces WHERE id = $1`, [ids.ws]);
   await q(`DELETE FROM uc_templates WHERE id = $1`, [ids.template]);
   await q(`DELETE FROM organizations WHERE id = $1`, [ids.org]);
-  await q(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [[ids.lead, ids.builder]]);
+  await q(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [[ids.lead, ids.builder, ids.external, ids.dev]]);
 });
 
 test("le voci `valore_*`: chieste sui casi della pagina; solo quelle dei suoi casi; un produttore che lancia non fa cadere la pagina", opts, async () => {
@@ -237,4 +263,71 @@ test("la pagina sui dati finti: «Da fare per te» con le voci della 8.3b e il p
   assert.deepEqual(builder.recipes?.recipes.map((r) => r.row), ["Rispondi alle richieste in arrivo · v2 · 3 use case"]);
   assert.ok(!JSON.stringify(builder.recipes).includes("XX-0013") && !JSON.stringify(builder.recipes).includes("Leggi i documenti"));
   assert.deepEqual(builder.todos.filter((t) => t.kind.startsWith("valore_")).map((t) => t.code), ["XX-0014", "XX-0014"]);
+});
+
+test("(B4↔B5) la campanella `miglioramento` porta al pannello di chi raggiunge; le proposte al modello solo a Lateral Space", opts, async () => {
+  // Due proposte aperte, come dal webhook di GitHub: una del caso XX-0049 sul repository di famiglia, una del caso XX-0012
+  // sull'altro. Aperte 100 e 99 giorni fa (fuori dai 90 giorni), ferme da ieri.
+  const DAY = 86_400_000;
+  const pr = (repo: string, number: number, branch: string, openedDaysAgo: number) => ({
+    action: "opened",
+    repository: { full_name: repo, default_branch: "main" },
+    pull_request: {
+      number,
+      state: "open",
+      draft: false,
+      merged_at: null,
+      closed_at: null,
+      created_at: new Date(NOW.getTime() - openedDaysAgo * DAY).toISOString(),
+      updated_at: new Date(NOW.getTime() - DAY + number * 1000).toISOString(),
+      labels: [],
+      head: { ref: branch, repo: { full_name: repo } },
+      base: { ref: "main" },
+    },
+  });
+  for (const payload of [pr(fx.FIXTURE_FAMILY_REPO, 77, "migliora/xx-0049/regole-prezzo", 100), pr(OTHER_FAMILY, 5, "migliora/xx-0012/campi", 99)]) {
+    assert.equal((await fi.applyImprovementEvent(exec, { event: "pull_request", payload, lsDomains: LS })).esito, "applicato");
+  }
+  const bells = await q(`SELECT recipient_user_id, use_case_id FROM use_case_notifications WHERE workspace_id = $1 AND kind = 'miglioramento'`, [ids.ws]);
+  const who = (userId: unknown) => (Object.keys(PEOPLE) as Array<keyof typeof PEOPLE>).find((p) => ids[p] === String(userId)) ?? String(userId);
+  assert.deepEqual(bells.map((b) => `${who(b.recipient_user_id)}:${codeOf(String(b.use_case_id))}`).sort(), ["builder:XX-0049", "dev:XX-0012", "external:XX-0049", "lead:XX-0012", "lead:XX-0049"]);
+
+  // La pagina di ognuno, come la fa la pagina: Lateral Space è l'e-mail verificata; il manager è Lateral Space con un ruolo
+  // da revisore; `builderOf` viene dalla lettura della pagina.
+  const MODEL = (n: number) => `proposta:${MODEL_REPO}#${n}`;
+  const FAM77 = `proposta:${fx.FIXTURE_FAMILY_REPO}#77`;
+  const OTHER5 = `proposta:${OTHER_FAMILY}#5`;
+  const expected: Record<keyof typeof PEOPLE, { cases: number; recipes: number; items: string[]; last90: { proposed: number; merged: number } }> = {
+    // Il modello, il caso XX-0049 (#7) e la famiglia (#9): «6, approvate 4»; le due nuove sono fuori dai 90 giorni.
+    lead: { cases: 6, recipes: 2, items: [MODEL(43), FAM77, OTHER5, MODEL(41)], last90: { proposed: 6, merged: 4 } },
+    builder: { cases: 6, recipes: 2, items: [MODEL(43), FAM77, MODEL(41)], last90: { proposed: 6, merged: 4 } },
+    // Da fuori: il suo caso e la sua famiglia, mai il modello.
+    external: { cases: 1, recipes: 1, items: [FAM77], last90: { proposed: 2, merged: 2 } },
+    // Lateral Space senza essere il manager: il modello sì; XX-0012 non ha una ricetta.
+    dev: { cases: 1, recipes: 0, items: [MODEL(43), OTHER5, MODEL(41)], last90: { proposed: 4, merged: 2 } },
+  };
+  for (const person of [...new Set(bells.map((b) => who(b.recipient_user_id)))] as Array<keyof typeof PEOPLE>) {
+    const isLateralSpace = isLateralSpaceEmail({ email: PEOPLE[person].email, emailVerified: true }, LS);
+    const lsManager = isLateralSpace && canReviewWorkspacePortfolio(PEOPLE[person].role);
+    const overview = await line.loadFactoryOverview(exec, { workspaceId: ids.ws, userId: ids[person], seeAll: lsManager, canSeeNeeds: true, lsDomains: LS, now: NOW });
+    const read = await recipes.loadFactoryRecipes(exec, { workspaceId: ids.ws, cases: overview.cases.map((c) => ({ useCaseId: c.useCaseId, caseId: c.caseId, code: c.code, title: c.title, station: c.station })), now: NOW });
+    const improvements = await fi.loadFactoryImprovements(exec, {
+      workspaceId: ids.ws,
+      userId: ids[person],
+      isLateralSpace,
+      cases: overview.cases.map((c) => ({ useCaseId: c.useCaseId, caseId: c.caseId, code: c.code, repo: c.repo })),
+      builderOf: new Set(overview.builderOf),
+      now: NOW,
+    });
+    const model = view.factoryScreenModel({ workspaceId: ids.ws, manager: lsManager, overview, ciTodos: [], palette: null, station: null, clientName: "Cliente di prova", now: NOW, recipes: read, improvements });
+    // `?apri=ricette`, il link della campanella, apre il pannello; con qualcosa da guardare anche dal «⋯».
+    assert.equal(view.factoryPanelOf(view.factoryPanelKeys(model), "ricette"), "ricette", person);
+    assert.ok(model.recipes?.hasQueue && model.recipes.hasContent, person);
+    assert.deepEqual(
+      { cases: overview.cases.length, recipes: model.recipes.recipes.length, items: model.recipes.improvements?.items.map((i) => i.key), last90: model.recipes.improvements?.last90 },
+      expected[person],
+      person,
+    );
+    if (!isLateralSpace) assert.ok(!JSON.stringify(model.recipes).includes(MODEL_REPO), `${person}: niente del modello`);
+  }
 });
