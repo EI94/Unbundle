@@ -287,7 +287,16 @@ test("RUNBOOK §10.32: la 0046 dal self-heal, la sonda, a mano solo di riserva, 
   assert.ok(section.includes(VALORE_ROLLBACK_REVOKE_SQL), "la revoca delle richieste con la sola misura, come nella specifica");
   assert.ok(section.includes(VALORE_ROLLBACK_SWEEP_SQL), "la pulizia della campanella, come nella specifica");
   assert.ok(section.indexOf(VALORE_ROLLBACK_REVOKE_SQL) < section.indexOf(VALORE_ROLLBACK_SWEEP_SQL), "prima la revoca, poi la campanella");
+  assert.ok(section.indexOf(VALORE_ROLLBACK_SWEEP_SQL) < section.indexOf("Promote del deploy di prima"), "poi il Promote");
   assert.match(section, /Mai drizzle-kit, mai `db:push`/);
+  // (B6) La sezione intera: che cosa cambia per pacchetto, prima e dopo il deploy, i rischi che restano.
+  for (const part of ["**Che cosa cambia:**", "**Prima del deploy:**", "**Ritorno indietro:**", "**Dopo il deploy, a mano**", "**Rischi residui:**"]) assert.ok(section.includes(part), part);
+  for (const pkg of ["(B2)", "(B3)", "(B4)", "(B5)"]) assert.ok(section.includes(pkg), pkg);
+  // Quello che si guarda dopo il deploy: i conteggi dei due cron, i log della pagina.
+  for (const name of ["measuresPrepared", "measureRequests", "measuresJoined", "measuresNoReferent", "measuresUnanswered", "improvementsReminded", "improvementErrors", "ricette_non_lette", "proposte_non_lette", "voci_valore_non_lette"]) {
+    assert.ok(section.includes(name), name);
+  }
+  assert.doesNotMatch(section, /### 10\.31 /, "la 8.3b è la §10.32: la §10.31 è il rilascio Slack");
 });
 
 test("vercel.json: il ramo della 8.3b e i rami dei pacchetti non si pubblicano (le anteprime usano il database di produzione)", () => {
