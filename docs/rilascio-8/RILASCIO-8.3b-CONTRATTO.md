@@ -49,7 +49,7 @@ viene dopo tutti.
 
 I tipi stanno in `src/lib/use-cases/valore/contract.ts`. Una firma di cucitura non cambia senza dirlo qui.
 
-| Cucitura | Scrive | Chiama | Firma (file) | Oggi (stub) |
+| Cucitura | Scrive | Chiama | Firma (file) | Con lo stub di B1 |
 |---|---|---|---|---|
 | Le misure confermate → il valore misurato | B2 (righe) | B3 | `ValueMeasureRow`; `MeasuredValue` (`contract.ts`); `measuredYear` (`valore/misurato.ts`) | — |
 | «Da fare per te» `valore_misura`, `valore_referente` | B2 | B4 | `measureTodos(executor, ValueTodoInput): Promise<ValueTodo[]>` (`db/queries/use-case-misura.ts`) | `[]` |
@@ -63,8 +63,9 @@ in `FactoryTodo` e in `factoryTodoView` senza sapere niente del tipo. Ogni produ
 la sonda e non mostra mai un caso fuori da `input.cases`; B4 avvolge ogni chiamata in `.catch(() => [])` (una lettura che
 non riesce non fa cadere la pagina, come la 8.3a).
 
-Le funzioni interne di un pacchetto sono stub che lanciano `NotYetImplemented` (`valore/stub.ts`); il pacchetto le può
-cambiare. Quando l'ultimo stub è scritto, `valore/stub.ts` si cancella (B6: `grep -rn "notYet(\|stubbed(" src`).
+Le funzioni interne di un pacchetto erano stub che lanciavano `NotYetImplemented` (`valore/stub.ts`); il pacchetto le
+poteva cambiare. B6 ha cancellato `valore/stub.ts` dopo l'unione di B2-B5 (`grep -rn "notYet(\|stubbed(\|NotYetImplemented" src`
+non trova niente): ogni cucitura della tabella è quella vera.
 
 ## 3. I pacchetti
 

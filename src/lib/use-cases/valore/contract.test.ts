@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { VALORE_DDL } from "../../db/use-case-hub-valore-ddl.ts";
 import { VALUE_TODO_KINDS } from "./contract.ts";
 import { improvementColumns, improvementFromRow, valueMeasureColumns, valueMeasureFromRow } from "./rows.ts";
-import { NotYetImplemented, notYet } from "./stub.ts";
 import { MEASURE_TEXT, fillMeasureText } from "../misura/text.ts";
 import { measureTodos } from "../../db/queries/use-case-misura.ts";
 import { costTodos } from "../../db/queries/use-case-valore.ts";
@@ -11,7 +10,7 @@ import { improvementTodos, loadFactoryImprovements } from "../../db/queries/fact
 import type { UcExecutor } from "../../db/uc-executor.ts";
 
 // Il contratto della 8.3b (B1, docs/rilascio-8/RILASCIO-8.3b-CONTRATTO.md): le righe lette in un modo solo, le cuciture che
-// rispondono neutro finché il loro pacchetto non c'è, i testi della specifica per la misura del mese. Dati inventati.
+// rispondono neutro senza casi o senza database, i testi della specifica per la misura del mese. Dati inventati.
 
 const tableColumns = (name: string) => {
   const statement = VALORE_DDL.find((s) => s.startsWith(`CREATE TABLE IF NOT EXISTS ${name} (`)) ?? "";
@@ -71,22 +70,35 @@ test("le righe: la lista delle colonne è quella della 0046 (tranne le date di s
   assert.equal(improvementFromRow({ id: "I1", kind: "idea", scope: "modello", repo: "a/b", number: 1, state: "aperta", opened_at: "2027-04-08T10:00:00Z" }), null);
 });
 
-test("le cuciture fra pacchetti rispondono neutro finché il loro pacchetto non c'è; le altre funzioni dicono quale pacchetto le scrive", async () => {
+test("le cuciture fra pacchetti rispondono neutro senza casi, e con un database che non risponde non fanno cadere la pagina", async () => {
+  const reads: string[] = [];
   const executor: UcExecutor = {
-    batch: async () => {
-      throw new Error("uno stub neutro non legge il database");
+    batch: async (statements) => {
+      reads.push(...statements.map((s) => s.text.slice(0, 40)));
+      throw new Error("il database di prova non risponde");
     },
   };
+  // Senza casi: niente da chiedere, e B2 e B3 non leggono nemmeno.
   const input = { workspaceId: "w", userId: "u", cases: [], builderOf: new Set<string>(), lsDomains: [], now: new Date("2027-04-10T08:00:00Z") };
   assert.deepEqual(await measureTodos(executor, input), []);
   assert.deepEqual(await costTodos(executor, input), []);
+  assert.deepEqual(reads, []);
   assert.deepEqual(await improvementTodos(executor, input), []);
   assert.equal(await loadFactoryImprovements(executor, { workspaceId: "w", userId: "u", isLateralSpace: true, cases: [], builderOf: new Set(), now: new Date() }), null);
+  // Con un caso e la sonda della 0046 che non risponde: le voci e la coda rispondono neutro (la sonda vale «no»).
+  const one = {
+    ...input,
+    workspaceId: "0b5e0000-0000-4000-8000-000000000001",
+    userId: "0b5e0000-0000-4000-8000-000000000002",
+    cases: [{ useCaseId: "0b5e0000-0000-4000-8000-000000000101", caseId: "0b5e0000-0000-4000-8000-000000000201", code: "XX-0049" }],
+    builderOf: new Set(["0b5e0000-0000-4000-8000-000000000101"]),
+  };
+  assert.deepEqual(await measureTodos(executor, one), []);
+  assert.deepEqual(await costTodos(executor, one), []);
+  assert.deepEqual(await improvementTodos(executor, one), []);
+  assert.equal(await loadFactoryImprovements(executor, { ...one, isLateralSpace: true, cases: one.cases.map((c) => ({ ...c, repo: null })) }), null);
+  assert.ok(reads.length > 0, "con un caso le cuciture chiedono la sonda");
   assert.deepEqual([...VALUE_TODO_KINDS], ["valore_misura", "valore_referente", "valore_costo", "valore_migliora"]);
-  assert.throws(
-    () => notYet("B2", "monthWork", []),
-    (error: unknown) => error instanceof NotYetImplemented && error.pkg === "B2" && error.fn === "monthWork" && /RILASCIO-8\.3b-CONTRATTO\.md/.test(error.message),
-  );
 });
 
 test("i testi della misura del mese sono quelli della specifica: «caso d'uso» fuori dalla dashboard, «use case» dentro", () => {
