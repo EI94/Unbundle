@@ -69,6 +69,15 @@ test("il prompt: il messaggio dentro il tag, che il testo non chiude; use case, 
   assert.ok(long.length < 10_000, "il messaggio si taglia ai caratteri che il modello legge");
 });
 
+test("i tagli per caratteri: un'emoji al taglio resta intera, nei titoli e nel messaggio", () => {
+  const c: TriageCase = { ...alfa, title: `${"x".repeat(198)}🛫🛫🛫`, tasks: [{ ...alfa.tasks[1], title: `${"y".repeat(198)}🛫🛫🛫` }] };
+  const prompt = triagePrompt({ message: `${"m".repeat(3999)}🛫🛫`, cases: [c] });
+  assert.ok(prompt.isWellFormed(), "nessun surrogato spaiato");
+  assert.ok(prompt.includes(`· ${"x".repeat(198)}🛫…`));
+  assert.ok(prompt.includes(`· ${"y".repeat(198)}🛫…`));
+  assert.ok(prompt.endsWith(`<messaggio>${"m".repeat(3999)}🛫</messaggio>`), "il messaggio fino a 4000 caratteri");
+});
+
 test("lo schema: tre scelte, ognuna può essere null; niente campi in più", () => {
   assert.deepEqual(TRIAGE_JSON_SCHEMA.required, ["caso", "area", "compitoEsistente"]);
   assert.equal(TRIAGE_JSON_SCHEMA.additionalProperties, false);

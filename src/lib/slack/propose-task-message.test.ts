@@ -85,10 +85,18 @@ test("il titolo: il testo fino a 200 caratteri; più lungo si taglia a una parol
   const title = slackProposalTitle(long);
   assert.ok(Array.from(title).length <= SLACK_PROPOSAL_TITLE_MAX && title.length <= PROPOSAL_LIMITS.title, title);
   assert.ok(title.endsWith("parola…"), title);
-  const emoji = "🛫".repeat(300);
-  assert.ok(Array.from(slackProposalTitle(emoji)).length <= SLACK_PROPOSAL_TITLE_MAX);
-  assert.doesNotMatch(slackProposalTitle(emoji), /�/);
+  // Un'emoji proprio al taglio (il 199° carattere): resta intera, mai mezza coppia UTF-16.
+  const atCut = slackProposalTitle(`${"x".repeat(198)}🛫🛫🛫`);
+  assert.equal(atCut, `${"x".repeat(198)}🛫…`);
+  assert.ok(atCut.isWellFormed(), "nessun surrogato spaiato");
+  assert.equal(Array.from(atCut).length, SLACK_PROPOSAL_TITLE_MAX);
+  const emoji = slackProposalTitle("🛫".repeat(300));
+  assert.ok(emoji.isWellFormed() && Array.from(emoji).length <= SLACK_PROPOSAL_TITLE_MAX);
   assert.equal(slackProposalTitle("x".repeat(200)), "x".repeat(200));
+  // Il testo del messaggio si legge fino a 40.000 caratteri, tagliato per caratteri anche lui.
+  const huge = parseProposeTaskAction(messageAction({}, { text: `${"x".repeat(39_999)}🛫🛫` }))!.text;
+  assert.ok(huge.isWellFormed());
+  assert.equal(Array.from(huge).length, 40_000);
 });
 
 test("il link al messaggio e la chiave dell'origine: fatti dai campi, dentro i limiti e il CHECK della colonna", () => {
@@ -141,6 +149,18 @@ test("le risposte effimere: ogni esito ha la sua, in italiano, con «use case»;
   assert.doesNotMatch(proposeReplyText(outcomes[1]), /<http/, "senza l'indirizzo dell'app, niente link");
   assert.match(proposeReplyText(outcomes[11]), /per esempio PX-0042/);
   assert.equal(slackEscape("a < b > c & d"), "a &lt; b &gt; c &amp; d");
+  // I testi lunghi si tagliano per caratteri: un'emoji al taglio resta intera.
+  const cut = proposeReplyText({
+    kind: "creata",
+    code: "PX-0042",
+    caseTitle: `${"x".repeat(118)}🛫🛫🛫`,
+    area: `${"a".repeat(158)}🛫🛫🛫`,
+    existing: { ref: "T-2", title: `${"y".repeat(118)}🛫🛫🛫` },
+    ai: "usata",
+    link: null,
+  });
+  assert.ok(cut.isWellFormed(), "nessun surrogato spaiato");
+  for (const part of [`${"x".repeat(118)}🛫…`, `${"a".repeat(158)}🛫…`, `${"y".repeat(118)}🛫…`]) assert.ok(cut.includes(part), part);
   // Un link che non è https, o con il markup dentro, non diventa un link.
   assert.doesNotMatch(proposeReplyText({ ...outcomes[3], link: "javascript:alert(1)" } as ProposeOutcome), /<javascript/);
   assert.doesNotMatch(proposeReplyText({ ...outcomes[3], link: "https://x.test/a|b>" } as ProposeOutcome), /<https/);

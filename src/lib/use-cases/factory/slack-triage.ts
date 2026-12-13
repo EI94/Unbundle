@@ -24,7 +24,7 @@
  * Modulo puro: import relativi `.ts`.
  */
 import { neutralizeUserTextTag, portfolioRankingCallSettings } from "../../portfolio/ai-ranking-contract.ts";
-import { caseCodesIn } from "./github.ts";
+import { caseCodesIn, cutText } from "./github.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -107,9 +107,10 @@ export function pickCase<T extends { code: string }>(text: string, candidates: r
   return { among: named.length > 1 ? [...named] : [...candidates] };
 }
 
+/** Su una riga, al massimo `max` caratteri (non unità UTF-16: un'emoji al taglio resta intera), con «…» se è più lungo. */
 const oneLine = (text: string, max: number) => {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+  return Array.from(flat).length > max ? `${cutText(flat, max - 1)}…` : flat;
 };
 
 /**
@@ -140,7 +141,7 @@ export function triagePrompt(i: { message: string; cases: readonly TriageCase[] 
       for (const t of tasks) lines.push(`  - ${safe(t.ref, 12)} · ${safe(t.title, 200)}${t.status === "fatto" ? " (fatto)" : ""}`);
     }
   }
-  lines.push("", `<${tag}>${neutralizeUserTextTag(i.message.slice(0, SLACK_TRIAGE_LIMITS.messageMax), tag)}</${tag}>`);
+  lines.push("", `<${tag}>${neutralizeUserTextTag(cutText(i.message, SLACK_TRIAGE_LIMITS.messageMax), tag)}</${tag}>`);
   return lines.join("\n");
 }
 

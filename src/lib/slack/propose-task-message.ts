@@ -85,7 +85,7 @@ export function parseProposeTaskAction(payload: unknown): ProposeTaskAction | nu
     channelId,
     messageTs: ts,
     threadTs: thread && SLACK_TS.test(thread) ? thread : null,
-    text: (str(message?.text) ?? "").slice(0, MESSAGE_TEXT_MAX),
+    text: cutText(str(message?.text) ?? "", MESSAGE_TEXT_MAX),
     responseUrl,
   };
 }

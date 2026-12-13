@@ -7,6 +7,7 @@
  *
  * Modulo puro.
  */
+import { cutText } from "../use-cases/factory/github.ts";
 
 /** Senza il modello, perché: spento o non permesso nel workspace (`spenta`), o senza risposta (`non_riuscita`). */
 export type TriageAi = "usata" | "spenta" | "non_riuscita";
@@ -51,9 +52,10 @@ function slackLink(url: string, label: string): string | null {
   return /^https:\/\/[^\s<>|]+$/.test(url) ? `<${url}|${label}>` : null;
 }
 
+/** Su una riga, al massimo `max` caratteri (non unità UTF-16: un'emoji al taglio resta intera), con «…» se è più lungo. */
 const oneLine = (text: string, max: number) => {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+  return Array.from(flat).length > max ? `${cutText(flat, max - 1)}…` : flat;
 };
 
 /** Il messaggio effimero dell'esito (mrkdwn di Slack). */
