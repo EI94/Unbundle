@@ -43,7 +43,7 @@ test("a PDF cut before its end marker is incomplete, not «little text»: it goe
   const whole = buildPdf([{ content: pdfTextContent(LONG_LINES) }, { content: pdfTextContent(LONG_LINES) }]);
   assert.equal(hasPdfEndMarker(whole), true);
   extract(whole);
-  // Come il PDF del 16/11/2026 (TJ-0011): tagliato prima di arrivare, a un numero tondo di byte.
+  // Come un PDF di un referente (XX-0011): tagliato prima di arrivare, a un numero tondo di byte.
   for (const cut of [Math.floor(whole.length / 2), whole.length - 6, 1024]) {
     const truncated = whole.subarray(0, cut);
     assert.equal(hasPdfEndMarker(truncated), false, `taglio a ${cut}`);
