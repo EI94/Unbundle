@@ -195,3 +195,76 @@ test("la pagina chiama le ricette e le proposte con `.catch`: una lettura che no
   assert.doesNotMatch(page, /fabbrica/i);
   assert.equal(`${BASE}?apri=${RECIPES_PANEL}`, FIXTURE_RECIPES_VIEW.oldRecipeQueue[0].href, "la campanella e la coda portano allo stesso pannello");
 });
+
+test("(B4↔B5) la pagina passa alle proposte Lateral Space dall'e-mail verificata, non il manager, e chi costruisce anche da fuori", () => {
+  const page = readFileSync(new URL("../../app/(dashboard)/dashboard/[workspaceId]/agent-factory/page.tsx", import.meta.url), "utf8");
+  // Lateral Space è `viewer.isLateralSpace`: l'e-mail verificata nei domini di Lateral Space (`viewerFromSession`).
+  assert.match(page, /const viewer = viewerFromSession\(session\.user, access\.role\);/);
+  const improvements = /loadFactoryImprovements\(executor, \{([\s\S]*?)\}\)\s*\.catch\(/.exec(page)?.[1] ?? "";
+  assert.match(improvements, /\bisLateralSpace: viewer\.isLateralSpace\b/);
+  assert.match(improvements, /\bbuilderOf: new Set\(view\.builderOf\)/);
+  assert.match(improvements, /\bcases: proposalCases\b/);
+  assert.match(improvements, /\bnow\b/);
+  assert.doesNotMatch(improvements, /lsManager|seeAll|manager/, "le proposte al modello sono di Lateral Space, non solo del manager");
+  // I casi delle proposte sono quelli della pagina, con il loro repository (per le proposte di una famiglia).
+  assert.match(page, /const proposalCases = view\.cases\.map\(\(c\) => \(\{ useCaseId: c\.useCaseId, caseId: c\.caseId, code: c\.code, repo: c\.repo \}\)\);/);
+  // `improvementTodos` (B5) riceve `builderOf` dentro `loadFactoryOverview`: chi costruisce lo dice il predicato con i domini
+  // di Lateral Space (chi costruisce da fuori compreso), con lo stesso istante della pagina.
+  const overview = /loadFactoryOverview\(executor, \{([^}]*)\}\)/.exec(page)?.[1] ?? "";
+  assert.match(overview, /\blsDomains\b/);
+  assert.match(overview, /\bnow\b/);
+  assert.ok(page.indexOf("const now = new Date();") < page.indexOf("loadFactoryOverview(executor"), "un istante solo per la pagina");
+});
+
+test("(B4↔B5) la coda delle proposte sta sotto «Da guardare»: niente titolo suo, nessun pulsante pieno, niente quando non ha voci", () => {
+  const base = model().recipes!;
+  const html = render(createElement(RecipesPanelBody, { panel: base }));
+  // Dentro la sezione «Da guardare» (il titolo di B4), dopo la coda «ricetta vecchia»: le voci di B5, poi la riga dei 90 giorni.
+  const queue = /<section aria-labelledby="ricette-da-guardare"[^>]*data-slot="factory-recipes-queue"[^>]*>([\s\S]*)<\/section>/.exec(html)?.[1] ?? "";
+  assert.match(queue, /^<h3 id="ricette-da-guardare"[^>]*>Da guardare<\/h3>/);
+  const proposals = /<div data-slot="proposte"[^>]*>([\s\S]*?)<\/div>/.exec(queue)?.[1] ?? "";
+  assert.ok(proposals, "la coda di B5 sta nella sezione di B4");
+  assert.ok(queue.indexOf("ricetta-rispondi-dettagli") < queue.indexOf('data-slot="proposte"'), "prima «ricetta vecchia», poi le proposte");
+  assert.doesNotMatch(proposals, /<h[1-6]\b/, "nessun titolo suo");
+  assert.doesNotMatch(proposals, /<button\b/, "nessun pulsante: si approvano su GitHub");
+  for (const item of FIXTURE_IMPROVEMENTS_VIEW.items) assert.ok(proposals.includes(`data-proposta="${item.key}"`), item.key);
+  assert.ok(proposals.includes("Proposte degli ultimi 90 giorni: 6, approvate 4."));
+  assert.equal(filledButtons(html).length, 0);
+  // Ogni ricetta: la sua riga (h3) e «Passi», «Use case», «Misure» (h4); poi «Da guardare». Nessun altro titolo.
+  assert.equal([...html.matchAll(/<h[1-6]\b/g)].length, base.recipes.length * 4 + 1);
+
+  // Senza voci la coda di B5 non disegna niente (nemmeno la riga dei 90 giorni): per B4 non c'è niente da guardare, e senza
+  // la coda «ricetta vecchia» la sezione «Da guardare» non c'è. Il pannello si apre lo stesso (`?apri=ricette`).
+  for (const improvements of [null, { items: [], last90: null }, { items: [], last90: { proposed: 6, merged: 4 } }] satisfies Array<FactoryImprovementsView | null>) {
+    const recipes = { recipes: [], oldRecipeQueue: [] };
+    const m = model({ manager: false, recipes, improvements });
+    assert.ok(m.recipes, JSON.stringify(improvements));
+    assert.deepEqual([m.recipes.hasQueue, m.recipes.hasContent], [false, false], JSON.stringify(improvements));
+    assert.equal(factoryPanelOf(factoryPanelKeys(m), RECIPES_PANEL), RECIPES_PANEL, "il link della campanella apre il pannello");
+    const body = render(createElement(RecipesPanelBody, { panel: m.recipes }));
+    assert.doesNotMatch(body, /Da guardare|data-slot="factory-recipes-queue"|data-slot="proposte"|Proposte degli ultimi/);
+    assert.doesNotMatch(screen(m), /Altre azioni dell'Agent Factory/, "nel «⋯» niente «Ricette» senza niente da mostrare");
+  }
+  // Con le ricette e una coda di B5 senza voci: le ricette sì, «Da guardare» no.
+  const onlyRecipes = model({ improvements: { items: [], last90: { proposed: 6, merged: 4 } }, recipes: { ...FIXTURE_RECIPES_VIEW, oldRecipeQueue: [] } }).recipes!;
+  assert.deepEqual([onlyRecipes.hasQueue, onlyRecipes.hasContent], [false, true]);
+  assert.doesNotMatch(render(createElement(RecipesPanelBody, { panel: onlyRecipes })), /Da guardare/);
+});
+
+test("(B4↔B5) le proposte al modello: il pannello mostra la coda di B5 così com'è, senza aggiungere né togliere niente", () => {
+  // La coda di chi non è di Lateral Space (B5 la legge senza il modello): una proposta di un caso, niente del modello.
+  const fromOutside: FactoryImprovementsView = {
+    items: [{ key: `proposta:${FIXTURE_FAMILY_REPO}#77`, text: `Una proposta di miglioramento da rivedere: ${FIXTURE_FAMILY_REPO} #77.`, href: `https://github.com/${FIXTURE_FAMILY_REPO}/pull/77`, external: true }],
+    last90: { proposed: 2, merged: 2 },
+  };
+  for (const improvements of [FIXTURE_IMPROVEMENTS_VIEW, fromOutside]) {
+    const panel = model({ manager: false, improvements }).recipes!;
+    assert.equal(panel.improvements, improvements);
+    const html = render(createElement(RecipesPanelBody, { panel }));
+    const shown = [...html.matchAll(/data-proposta="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(shown, improvements.items.map((i) => i.key));
+  }
+  // Il pannello non nomina il repository modello da sé: lo fa solo con le voci di B5.
+  const outside = render(createElement(RecipesPanelBody, { panel: model({ manager: false, improvements: fromOutside }).recipes! }));
+  assert.doesNotMatch(outside, /agent-factory-modello/);
+});

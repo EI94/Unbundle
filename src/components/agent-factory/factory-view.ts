@@ -419,7 +419,10 @@ export interface RecipesPanelModel {
   oldRecipes: { key: string; recipeKey: string; anchor: string; text: string }[];
   /** La coda delle proposte (B5), così com'è: la disegna `<ImprovementsQueue>`. */
   improvements: FactoryImprovementsView | null;
-  /** Qualcosa da guardare: una ricetta vecchia, una proposta, i conti degli ultimi 90 giorni. */
+  /**
+   * Qualcosa da guardare: una ricetta vecchia o una proposta. La regola di `<ImprovementsQueue>` (B5): la riga dei 90 giorni
+   * da sola non è niente da guardare, e senza voci il componente non disegna niente; così «Da guardare» non resta vuoto.
+   */
   hasQueue: boolean;
   /** Qualcosa da mostrare: una ricetta o qualcosa da guardare. Solo allora «Ricette» sta nel «⋯». */
   hasContent: boolean;
@@ -470,7 +473,7 @@ export function recipesPanelModel(
     const recipeKey = q.key.replace(/^ricetta:/, "");
     return { key: q.key, recipeKey, anchor: recipeAnchor(recipeKey), text: q.text };
   });
-  const hasQueue = oldRecipes.length > 0 || Boolean(improvements && (improvements.items.length > 0 || improvements.last90));
+  const hasQueue = oldRecipes.length > 0 || (improvements?.items.length ?? 0) > 0;
   return { recipes: rows, oldRecipes, improvements: improvements ?? null, hasQueue, hasContent: rows.length > 0 || hasQueue };
 }
 

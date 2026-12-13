@@ -131,8 +131,11 @@ export default async function AgentFactoryPage({
     );
   }
   const now = new Date();
-  const view = await loadFactoryOverview(executor, { workspaceId, userId: session.user.id, seeAll: lsManager, canSeeNeeds: abilitiesForUseCase(viewer).canSeeNeeds, lsDomains, caseOnly });
-  // (8.3b) Le ricette e le proposte: solo i casi di questa pagina.
+  // (8.3b) Le voci `valore_*` hanno lo stesso istante delle ricette e delle proposte. `builderOf` (chi costruisce, anche da
+  // fuori: per questo i domini di Lateral Space) va a «migliora» (B5) dentro la lettura e alle proposte qui sotto.
+  const view = await loadFactoryOverview(executor, { workspaceId, userId: session.user.id, seeAll: lsManager, canSeeNeeds: abilitiesForUseCase(viewer).canSeeNeeds, lsDomains, caseOnly, now });
+  // (8.3b) Le ricette e le proposte: solo i casi di questa pagina. Le proposte al modello le vede Lateral Space, l'e-mail
+  // verificata di `viewer` (non solo il manager): sviluppatori compresi, mai chi costruisce da fuori.
   const recipeCases = view.cases.map((c) => ({ useCaseId: c.useCaseId, caseId: c.caseId, code: c.code, title: c.title, station: c.station }));
   const proposalCases = view.cases.map((c) => ({ useCaseId: c.useCaseId, caseId: c.caseId, code: c.code, repo: c.repo }));
   const [builders, candidates, choices, workspace, palette, invites, inviteChoices, recipes, improvements] = await Promise.all([

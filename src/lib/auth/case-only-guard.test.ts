@@ -425,7 +425,7 @@ test("il perimetro dentro le porte: il guscio del dossier con la sola testata, l
   const factory = code(read(`${WORKSPACE_PAGES}/agent-factory/page.tsx`));
   assert.match(factory, /const lsManager = !caseOnly && viewer\.isLateralSpace && canReviewWorkspacePortfolio\(access\.role\);/);
   assert.match(factory, /if \(caseOnly\) await joinCaseOnlyDossiers\(/);
-  assert.match(factory, /seeAll: lsManager, canSeeNeeds: abilitiesForUseCase\(viewer\)\.canSeeNeeds, lsDomains, caseOnly \}\);/);
+  assert.match(factory, /seeAll: lsManager, canSeeNeeds: abilitiesForUseCase\(viewer\)\.canSeeNeeds, lsDomains, caseOnly, now \}\);/);
   // «Chi costruisce» e «Repository da aggiornare» solo al manager: per «Solo questo use case» non si leggono nemmeno.
   assert.match(factory, /lsManager \? listBuilders\(executor, workspaceId, lsDomains\) : Promise\.resolve\(null\)/);
   assert.match(factory, /manager: lsManager,\s*caseOnly,/);
