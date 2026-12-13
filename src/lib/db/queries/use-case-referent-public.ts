@@ -14,6 +14,9 @@ import { dispatchRequesterAlerts } from "@/lib/db/queries/use-case-notifications
 import { dispatchReferentEmails } from "@/lib/db/queries/use-case-referent-dispatch";
 import { processReferentSuggestions, suggestionQueueSql } from "@/lib/db/queries/use-case-referent-ai";
 import { referentSourceStatements } from "@/lib/db/queries/context-referent";
+import { measureStoreReady, openMeasuresCountSql, referentMeasureViews, saveMeasureAnswer } from "@/lib/db/queries/use-case-misura";
+import { parseMeasureAnswer } from "@/lib/use-cases/misura/inputs";
+import type { RispondiMisuraValue } from "@/lib/use-cases/valore/contract";
 import { deleteFileObjects, referentBeginClient, referentCompleteClient, referentUploadServer } from "@/lib/db/queries/use-case-referent-files";
 import type { Issue } from "@/lib/uc/answers/issues";
 import { romeDate } from "@/lib/uc/calendar";
@@ -470,6 +473,9 @@ export async function loadReferentAskView(link: ReferentLink, o: { env: Env; now
   const executor = await getAppUcExecutor();
   const facts = await readRequestFacts(executor, link, { templates: await templateFilesStoreReady() });
   if (!facts) throw new Error("richiesta_mancante");
+  // (Rilascio 8.3b) La misura del mese della richiesta: si dà, o si cambia, finché la richiesta è attiva. Senza la 0046, niente.
+  const measures = await referentMeasureViews(executor, link, { active: facts.active && facts.expiresAt.getTime() > o.now.getTime(), valueModel: facts.valueModel });
+  const measureOnly = measures.length > 0 && facts.items.length === 0 && facts.check === null;
   const items: PublicItemRow[] = facts.items.map((i) => {
     const draft = facts.answers.find((a) => a.needId === i.needId && a.status === "bozza") ?? null;
     const answer = facts.answers.find((a) => a.needId === i.needId && a.status === "inviata") ?? null;
@@ -509,7 +515,10 @@ export async function loadReferentAskView(link: ReferentLink, o: { env: Env; now
     clientMode: clientUploadAvailable(o.env),
     check: checkViewOf(facts),
     now: o.now,
-    thread: { open: facts.active && facts.expiresAt.getTime() > o.now.getTime(), messages: facts.messages.map(referentMessageView) },
+    // (Rilascio 8.3b) Una richiesta con la sola misura del mese non apre il filo: il team la segue in «Misura del mese», non tra
+    // le richieste di «Cosa serve», e un dubbio lì resterebbe senza nessuno che lo legge.
+    thread: { open: !measureOnly && facts.active && facts.expiresAt.getTime() > o.now.getTime(), messages: facts.messages.map(referentMessageView) },
+    measures,
   });
 }
 
@@ -943,6 +952,8 @@ export async function submitReferentAnswers(link: ReferentLink, body: unknown, n
   // anche quando il referente ha detto solo «Sì» e «Sì».
   const answers = ready.filter((t) => t.hasText || t.alreadyAttached).length + (check ? 1 : 0);
   const unknowns = unknownIds.length;
+  // (Rilascio 8.3b) Una misura del mese ancora da rispondere tiene aperta la richiesta, come una domanda.
+  const openMeasures = (await measureStoreReady(executor)) ? ucSql` + ${openMeasuresCountSql("r")}` : raw("");
   const documents = ready.reduce((n, t) => n + t.documents, 0);
   const completedFilter = ucSql`r.id = ${req} AND r.workspace_id = ${ws} AND r.status = 'completata' AND r.completed_at = now()`;
 
@@ -1015,7 +1026,7 @@ ${casTail("upd", 1, "conflitto")}`),
   statements.push(
     referentEventSql({ workspaceId: link.workspaceId, useCaseId: link.useCaseId, code: "risposte", actor: REFERENT_ACTOR }),
     toStatement(ucSql`UPDATE use_case_referent_requests r SET status = 'completata', completed_at = now(), version = version + 1
-WHERE r.id = ${req} AND r.workspace_id = ${ws} AND r.status = 'inviata' AND ${openItemsCountSql("r")} = 0`),
+WHERE r.id = ${req} AND r.workspace_id = ${ws} AND r.status = 'inviata' AND (${openItemsCountSql("r")}${openMeasures}) = 0`),
     ...cancelQueuedForRequestsStatements({ workspaceId: link.workspaceId, filter: completedFilter, reason: "completata" }),
     ...draftsCleanupStatements({ workspaceId: link.workspaceId, filter: completedFilter }),
     referentEventsForRequestsSql({ filter: completedFilter, code: "completata", actor: REFERENT_ACTOR }),
@@ -1059,7 +1070,7 @@ ON CONFLICT (dedupe_key) DO NOTHING`),
     // Le risposte del referente non chiudono mai un'esigenza («Da verificare», «Manca il dato»): niente
     // «Pronto da avviare» da controllare qui (`readiness: null`), solo «Informazioni complete».
     ...cardSyncStatements({ workspaceId: link.workspaceId, useCaseIds: [link.useCaseId], actorUserId, readiness: null }),
-    toStatement(ucSql`SELECT r.status, ${openItemsCountSql("r")} AS open_items FROM use_case_referent_requests r WHERE r.id = ${req} AND r.workspace_id = ${ws}`),
+    toStatement(ucSql`SELECT r.status, (${openItemsCountSql("r")}${openMeasures}) AS open_items FROM use_case_referent_requests r WHERE r.id = ${req} AND r.workspace_id = ${ws}`),
   );
   const run = await referentBatch(executor, statements);
   if (!run.ok) {
@@ -1069,6 +1080,27 @@ ON CONFLICT (dedupe_key) DO NOTHING`),
   const last = run.rows[run.rows.length - 1]?.[0];
   const open = rowNumber(last?.open_items) ?? 0;
   return { ok: true, value: { submitted: ready.length + (check ? 1 : 0), open, state: rowString(last?.status) === "completata" || open === 0 ? "completata" : "aperta" } };
+}
+
+// ─── (Rilascio 8.3b) La misura del mese ─────────────────────────────
+
+/**
+ * `POST /api/rispondi/[token]/misura` (`RispondiMisuraBody`): la risposta sulla misura del mese di un beneficio, «Sì», «Di
+ * meno», «Di più» (con i numeri), «Non so» o la cifra in euro. Una per beneficio; si cambia finché la richiesta è attiva
+ * (l'ultima vale). Con l'informativa letta, come ogni scrittura. Gli errori: `dati_non_validi` con il campo, `misura_chiusa`
+ * (la richiesta non è più attiva, o la misura è passata senza risposta). La campanella `misura` è nella stessa transazione;
+ * nessuna e-mail.
+ */
+export async function saveReferentMeasure(link: ReferentLink, body: unknown, now: Date): Promise<PublicOutcome<RispondiMisuraValue>> {
+  const wait = linkPrivacyWait(link);
+  if (wait) return pfail(wait);
+  const parsed = parseMeasureAnswer(body);
+  if (!parsed.ok) return pfail("dati_non_validi", parsed.message, [{ code: "dati_non_validi", message: parsed.message, field: parsed.field }]);
+  const executor = await getAppUcExecutor();
+  const saved = await saveMeasureAnswer(executor, link, parsed.value, now);
+  if (saved.ok) return { ok: true, value: saved.value };
+  if (saved.code === "dati_non_validi") return pfail("dati_non_validi", saved.message, saved.field ? [{ code: "dati_non_validi", message: saved.message, field: saved.field }] : undefined);
+  return pfail(saved.code, saved.message);
 }
 
 // ─── File del referente ──────────────────────────────────────────────
@@ -1239,4 +1271,6 @@ export const REFERENT_PUBLIC_STATUS: Readonly<Record<string, number>> = Object.f
   stima_cambiata: 409,
   numero_non_valido: 422,
   nota_troppo_lunga: 422,
+  // (Rilascio 8.3b) La misura del mese: i dati con il campo (400, come `dati_non_validi` di sempre) e la misura chiusa.
+  misura_chiusa: 409,
 });

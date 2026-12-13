@@ -26,6 +26,9 @@ import type { ReferentReminderKind } from "../../db/use-case-hub-referents-ddl.t
 import { REFERENT_KIT_TEXT } from "./kit.ts";
 import { REFERENT_PUBLIC_TEXT, companyLabel } from "./labels.ts";
 import { checkCardLink } from "./links.ts";
+import { intIt, monthName, unitWords } from "../misura/page.ts";
+import { MEASURE_TEXT, fillMeasureText } from "../misura/text.ts";
+import type { MonthCode } from "../valore/contract.ts";
 
 type UcRef = { code: string | null; title: string };
 
@@ -52,6 +55,9 @@ export interface ReminderEntry {
   openClarifications?: number;
   /** («File da compilare») Per l'email «nuove»: quante domande nuove hanno un file da compilare. */
   fillInQuestions?: number;
+  /** (Rilascio 8.3b) Di `newQuestions` («nuove»), quante sono la misura del mese entrata nella richiesta, e il suo mese. */
+  measureNews?: number;
+  measureMonth?: MonthCode | null;
 }
 
 export type ReferentEmailInput =
@@ -71,11 +77,14 @@ export type ReferentEmailInput =
       accountNotice?: boolean;
       /**
        * (Rilascio 5) «referente»: la richiesta al referente (conferma, stima e `questions` domande, anche
-       * zero); «domande» o assente: i testi del rilascio 4.
+       * zero); «domande» o assente: i testi del rilascio 4. (Rilascio 8.3b) «misura»: una richiesta che porta solo la
+       * misura del mese (`misura_del_mese`), con `measure`.
        */
-      kind?: "referente" | "domande";
+      kind?: "referente" | "domande" | "misura";
       /** («File da compilare») Quante domande hanno un file da compilare: con almeno una, la riga `FILL_IN_LINE`. */
       fillInQuestions?: number;
+      /** (Rilascio 8.3b) La misura del mese: il mese, il lavoro del primo beneficio «ore» (null: in euro), la sua unità. */
+      measure?: { month: MonthCode; work: number | null; unit: string | null };
     }
   /** Da 1 a n voci, nell'ordine di creazione delle richieste. replyName c'è solo se tutte le voci hanno chi chiede uguale e la risposta all'email arriva a quella persona. */
   | { template: "promemoria"; company: string; entries: ReminderEntry[]; replyToKnown: boolean; replyName: string | null; accountNotice?: boolean }
@@ -191,9 +200,25 @@ export function referentNewsParts(e: ReminderEntry, input: { company: string; re
   // (Rilascio 6) Le novità del filo: un chiarimento chiesto dal team, una risposta a un tuo dubbio.
   const clarifications = Math.max(0, e.clarifications ?? 0);
   const replies = Math.max(0, e.replies ?? 0);
-  const fresh = Math.max(0, e.newQuestions - clarifications - replies);
-  if (clarifications + replies > 0) {
-    const only = fresh === 0 && (clarifications === 0 || replies === 0) && clarifications + replies === 1;
+  // (Rilascio 8.3b) La misura del mese entrata nella richiesta: non l'ha chiesta chi ha chiesto, quindi mai «{Nome} ha aggiunto».
+  const measures = e.measureMonth ? Math.max(0, Math.min(e.newQuestions, e.measureNews ?? 0)) : 0;
+  const fresh = Math.max(0, e.newQuestions - clarifications - replies - measures);
+  if (measures > 0 && fresh === 0 && clarifications + replies === 0 && e.measureMonth) {
+    const mese = monthName(e.measureMonth);
+    return {
+      subject: subjectFor(input.company, fillMeasureText(MEASURE_TEXT.email.subjectWhat, { mese }), e.useCase),
+      blocks: [
+        { p: MEASURE_TEXT.email.greeting },
+        { p: fillMeasureText(MEASURE_TEXT.email.news, { mese, caso: uc }) },
+        { link: { href: link, label: MEASURE_TEXT.email.button } },
+        small,
+        ...teamAccessBlocks(e.cardLink, input.accountNotice === true),
+        ...referenceBlocks(e.useCase),
+      ],
+    };
+  }
+  if (clarifications + replies + measures > 0) {
+    const only = measures === 0 && fresh === 0 && (clarifications === 0 || replies === 0) && clarifications + replies === 1;
     const what = only
       ? clarifications === 1
         ? { subject: "un chiarimento su", line: `Il team ti chiede un chiarimento sul caso d'uso «${uc}»: lo trovi con lo stesso link.`, label: "Rispondi" }
@@ -296,7 +321,8 @@ function multiReminder(input: Extract<ReferentEmailInput, { template: "promemori
       ...(e.openQuestions > 0 || (!e.checkPending && clar === 0 && e.kind !== "nuove") ? [openWord(e.openQuestions)] : []),
       ...(clar > 0 ? [clar === 1 ? "un chiarimento" : `${clar} chiarimenti`] : []),
     ];
-    const thread = (e.clarifications ?? 0) + (e.replies ?? 0) > 0;
+    // (Rilascio 8.3b) Anche la misura del mese entrata nella richiesta è una novità, mai «domande nuove».
+    const thread = (e.clarifications ?? 0) + (e.replies ?? 0) + (e.measureMonth ? (e.measureNews ?? 0) : 0) > 0;
     const tail = e.kind === "nuove" ? (thread ? ", con novità per te" : ", con domande nuove") : "";
     // (Rilascio 10, §3.12) Una riga per caso d'uso, con la sua scadenza, e un pulsante solo: «Riprendi».
     const until = byDayIt(e.expiresAt);
@@ -333,6 +359,19 @@ export function referentRequestParts(input: Extract<ReferentEmailInput, { templa
     ...teamAccessBlocks(input.cardLink, input.accountNotice === true),
     ...referenceBlocks(input.useCase),
   ];
+  if (input.kind === "misura" && input.measure) {
+    // (Rilascio 8.3b) La misura del mese (`misura_del_mese`): il saluto della casa, il lavoro del mese, «Conferma la misura».
+    const m = input.measure;
+    const mese = monthName(m.month);
+    const lead =
+      m.work !== null
+        ? fillMeasureText(MEASURE_TEXT.email.lead, { mese, caso: uc, n: intIt(m.work), unita: unitWords(m.unit).many })
+        : fillMeasureText(MEASURE_TEXT.email.leadEuro, { mese, caso: uc });
+    return {
+      subject: subjectFor(input.company, fillMeasureText(MEASURE_TEXT.email.subjectWhat, { mese }), input.useCase),
+      blocks: [{ p: MEASURE_TEXT.email.greeting }, { p: lead }, { link: { href: link, label: MEASURE_TEXT.email.button } }, ...tail],
+    };
+  }
   if (input.kind === "referente") {
     // (Rilascio 5, §5.3; rilascio 10, §9.9) La richiesta al referente: confermare il caso d'uso, le stime, le domande.
     const n = input.questions;

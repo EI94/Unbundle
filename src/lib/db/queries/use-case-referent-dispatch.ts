@@ -4,9 +4,10 @@ import { loadUserContext } from "@/lib/db/queries/uc-cases";
 import { loadSubprocessorAck } from "@/lib/db/queries/uc-subprocessors";
 import { lsDomainsOf, logReferentError, readReferentPerson, templateFilesStoreReady, type Env } from "@/lib/db/queries/use-case-referent-base";
 import { fillInQuestionsSql } from "@/lib/db/queries/use-case-template-files";
+import { emailMeasureOf, measureOnlySql, measureStoreReady, openMeasuresCountSql, openMeasuresJsonSql, openMeasuresOf } from "@/lib/db/queries/use-case-misura";
 import type { ReferentEmailTemplate, ReferentReminderKind, ReferentRequestStatus } from "@/lib/db/use-case-hub-referents-ddl";
 import { DISPATCH_LEASE_MINUTES, RETRY_DELAY_MINUTES, type DispatchEnv, type UcMailer } from "@/lib/uc/notify/dispatch";
-import { rowBool, rowDate, rowNumber, rowString } from "@/lib/uc/sql/readiness";
+import { rowBool, rowDate, rowJson, rowNumber, rowString } from "@/lib/uc/sql/readiness";
 import { cast, raw, toStatement, ucSql, type UcStatement } from "@/lib/uc/sql/statement";
 import { alertSchedule } from "@/lib/use-cases/referent/alerts";
 import { referentAskEnabled, referentPublicWritesAvailable } from "@/lib/use-cases/referent/availability";
@@ -67,9 +68,16 @@ function scopeOf(requestId: string | null): ReturnType<typeof ucSql> {
   return ucSql` AND (e.request_id = ${r} OR e.id IN (SELECT it.email_id FROM use_case_referent_email_items it WHERE it.request_id = ${r}))`;
 }
 
-/** Le colonne di una richiesta per il motore; la voce del promemoria con il suo tipo. */
-function requestFactsSql(i: { emailId: string; template: ReferentEmailTemplate; requestId: string | null; workspaceId: string; templates: boolean }): UcStatement {
+/**
+ * Le colonne di una richiesta per il motore; la voce del promemoria con il suo tipo. (Rilascio 8.3b) Con la 0046 (`measures`)
+ * anche la misura del mese ancora da rispondere: conta in `open_items` come una domanda, e porta i fatti dell'e-mail.
+ */
+function requestFactsSql(i: { emailId: string; template: ReferentEmailTemplate; requestId: string | null; workspaceId: string; templates: boolean; measures?: boolean }): UcStatement {
   const ws = cast(i.workspaceId, "uuid");
+  const openItems = i.measures ? ucSql`(${openItemsCountSql("r")} + ${openMeasuresCountSql("r")})` : openItemsCountSql("r");
+  const measureColumns = i.measures
+    ? ucSql`, u.value_model, ${openMeasuresJsonSql("r")} AS open_measures, ${measureOnlySql("r")} AS measure_only`
+    : raw(", NULL::jsonb AS value_model, '[]'::json AS open_measures, false AS measure_only");
   // («File da compilare») Quante domande hanno un file da compilare pulito: tutte quelle della richiesta per la prima
   // email, le nuove non ancora risposte per l'email «nuove». Senza la 0040: zero, senza leggere le tabelle.
   const fillIn = (items: ReturnType<typeof raw>) => (i.templates ? ucSql`${fillInQuestionsSql("r", items)} AS fill_in_questions` : raw("0 AS fill_in_questions"));
@@ -82,14 +90,16 @@ function requestFactsSql(i: { emailId: string; template: ReferentEmailTemplate; 
   // Già partita ma senza link valido per l'indirizzo di adesso («Correggi l'email»).
   const changed = ucSql`(r.sent_at IS NOT NULL AND NOT ${validLinkSql("r")}) AS address_changed`;
   if (i.template !== "promemoria") {
-    return toStatement(ucSql`SELECT ${common}, ${changed}, ${openItemsCountSql("r")} AS open_items, 0 AS new_questions, NULL::text AS item_kind, false AS already_sent, ${fillIn(raw("TRUE"))},
+    return toStatement(ucSql`SELECT ${common}, ${changed}, ${openItems} AS open_items, 0 AS new_questions, NULL::text AS item_kind, false AS already_sent, ${fillIn(raw("TRUE"))}${measureColumns},
+  NULL::timestamptz AS item_created_at,
   (SELECT count(*)::int FROM use_case_referent_request_items x WHERE x.request_id = r.id AND x.answered_at >= (date_trunc('day', now() AT TIME ZONE 'Europe/Rome') AT TIME ZONE 'Europe/Rome'))
   + (SELECT count(*)::int FROM use_case_referent_checks xc WHERE xc.request_id = r.id AND xc.submitted_at >= (date_trunc('day', now() AT TIME ZONE 'Europe/Rome') AT TIME ZONE 'Europe/Rome')) AS answered_today
 FROM use_case_referent_requests r JOIN use_cases u ON u.id = r.use_case_id AND u.workspace_id = r.workspace_id
 WHERE r.id = ${cast(i.requestId, "uuid")} AND r.workspace_id = ${ws}`);
   }
-  return toStatement(ucSql`SELECT ${common}, ${changed}, ${openItemsCountSql("r")} AS open_items, it.new_questions, it.kind AS item_kind, it.clarifications, it.replies,
-  ${fillIn(raw("x.follow_up AND x.answered_at IS NULL"))},
+  return toStatement(ucSql`SELECT ${common}, ${changed}, ${openItems} AS open_items, it.new_questions, it.kind AS item_kind, it.clarifications, it.replies,
+  ${fillIn(raw("x.follow_up AND x.answered_at IS NULL"))}${measureColumns},
+  (SELECT ie.created_at FROM use_case_referent_emails ie WHERE ie.id = it.email_id) AS item_created_at,
   EXISTS (SELECT 1 FROM use_case_referent_email_items o JOIN use_case_referent_emails oe ON oe.id = o.email_id
           WHERE o.request_id = r.id AND o.kind = it.kind AND o.state = 'inviata' AND o.email_id <> it.email_id
             -- (Rilascio 6) Dopo una riapertura contano solo i promemoria partiti da lì.
@@ -130,6 +140,8 @@ function requestFactsOf(r: UcRow): ReferentRequestFacts | null {
     checkPending: (rowNumber(r.check_pending) ?? 0) > 0,
     openClarifications: rowNumber(r.open_clarifications) ?? 0,
     fillInQuestions: rowNumber(r.fill_in_questions) ?? 0,
+    // (Rilascio 8.3b) La misura del mese ancora da rispondere: per il testo dell'e-mail.
+    measure: emailMeasureOf(openMeasuresOf(r.open_measures), rowJson(r.value_model), { onlyMeasures: rowBool(r.measure_only), emailCreatedAt: rowDate(r.item_created_at) }),
   };
 }
 
@@ -189,7 +201,7 @@ RETURNING e.id, e.workspace_id, e.contact_id, e.request_id, e.template, e.attemp
         toStatement(ucSql`SELECT w.name AS company, c.email, c.is_active, c.anonymized_at IS NOT NULL AS anonymized, c.user_id, c.id AS contact_id
 FROM workspaces w LEFT JOIN uc_contacts c ON c.id = ${cast(e.contactId, "uuid")} AND c.workspace_id = w.id
 WHERE w.id = ${ws}`),
-        requestFactsSql({ emailId: e.id, template: e.template, requestId: e.requestId, workspaceId: e.workspaceId, templates: await templateFilesStoreReady() }),
+        requestFactsSql({ emailId: e.id, template: e.template, requestId: e.requestId, workspaceId: e.workspaceId, templates: await templateFilesStoreReady(), measures: await measureStoreReady(executor) }),
         toStatement(ucSql`SELECT EXISTS (SELECT 1 FROM use_case_referent_emails x
   WHERE x.workspace_id = ${ws} AND x.contact_id = ${cast(e.contactId, "uuid")} AND x.template = 'promemoria' AND x.status = 'inviata' AND x.id <> ${cast(e.id, "uuid")}
     AND x.sent_at >= (date_trunc('day', now() AT TIME ZONE 'Europe/Rome') AT TIME ZONE 'Europe/Rome')) AS today`),
@@ -323,8 +335,11 @@ WHERE id = ${req} AND workspace_id = ${cast(ws, "uuid")}`),
       }
       const last = effects.filter((x) => x.reminder === 2);
       if (last.length) {
+        // (Rilascio 8.3b) Una richiesta con la sola misura del mese: niente «Nessuna risposta» (né campanella né avviso); il
+        // responsabile del caso lo vede in «Da fare per te» dopo due mesi senza una risposta che conta.
+        const measureOnly = (await measureStoreReady(executor)) ? ucSql` AND NOT ${measureOnlySql("r")}` : raw("");
         const [rows] = await executor.batch([
-          toStatement(ucSql`SELECT r.id, r.use_case_id FROM use_case_referent_requests r WHERE r.workspace_id = ${cast(ws, "uuid")} AND r.id = ANY(${cast(last.map((x) => x.requestId), "uuid[]")})`),
+          toStatement(ucSql`SELECT r.id, r.use_case_id FROM use_case_referent_requests r WHERE r.workspace_id = ${cast(ws, "uuid")} AND r.id = ANY(${cast(last.map((x) => x.requestId), "uuid[]")})${measureOnly}`),
         ]);
         for (const r of rows) {
           statements.push(

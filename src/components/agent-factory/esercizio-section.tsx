@@ -7,6 +7,10 @@ import { AGENT_CHANGING_EVENTS, alertLine, exercisePrimary, requestMeasuresLine,
 import { STEPS } from "@/lib/use-cases/esercizio/vocab";
 import { AgentKeyActions } from "./agent-key-actions";
 import { CloseAlertButton, ExerciseActions, JudgesSwitch } from "./esercizio-actions";
+import { MeasureSection } from "./misura-section";
+import type { MeasurePanelView } from "@/lib/use-cases/misura/view";
+import { MEASURE_TEXT } from "@/lib/use-cases/misura/text";
+import { MEASURE_ANCHOR } from "@/lib/use-cases/valore/vocab";
 
 /**
  * La sezione «Esercizio» del progetto dell'agente (rilascio 8.3a, docs/rilascio-8/RILASCIO-8.3-SPEC.md §4.2 «Testi:
@@ -16,8 +20,9 @@ import { CloseAlertButton, ExerciseActions, JudgesSwitch } from "./esercizio-act
  * - In vista: lo stato in una riga (puntino più parola), la richiesta che aspetta l'ok, l'agente che non legge lo stato, i
  *   quattro numeri degli ultimi 7 giorni, gli allarmi (solo se ce ne sono), l'azione principale (piena solo se è il prossimo
  *   passo della pagina) e le secondarie.
- * - In piega, chiuse: «Gradini di autonomia», «Giudici», «Prova al 10 %» (chi costruisce), «Storico», «Chiave
- *   dell'agente» (chi costruisce; i pulsanti solo a chi la gestisce).
+ * - In piega, chiuse: «Gradini di autonomia», «Giudici», «Prova al 10 %» (chi costruisce), (8.3b) «Misura del mese»
+ *   (`#misura`, quando c'è una misura: un mese per riga, «Chiedi di nuovo» a chi può chiedere al referente), «Storico»,
+ *   «Chiave dell'agente» (chi costruisce; i pulsanti solo a chi la gestisce).
  * - Ai ruoli del cliente le misure e la richiesta, senza i dettagli tecnici (giudici da rivedere, prova, chiave).
  * - Mai una persona: lo storico dice il lato.
  */
@@ -68,21 +73,23 @@ export interface ExerciseSectionProps {
   /** Chi costruisce o Lateral Space: i dettagli tecnici. */
   details: boolean;
   now: Date;
+  /** (8.3b) «Misura del mese», già con gli euro tolti a chi non li vede; null: nessuna misura (o la 0046 non c'è). */
+  measure?: MeasurePanelView | null;
 }
 
-export function ExerciseSection({ workspaceId, caseId, code, read, keys, filled, details, now }: ExerciseSectionProps) {
+export function ExerciseSection({ workspaceId, caseId, code, read, keys, filled, details, now, measure = null }: ExerciseSectionProps) {
   return (
     <section id={T.id} aria-labelledby="esercizio-titolo" className="min-w-0 scroll-mt-40 space-y-3">
       <h2 id="esercizio-titolo" tabIndex={-1} className="text-base font-semibold outline-none">
         {T.title}
       </h2>
       <p className="text-sm text-muted-foreground">{T.description}</p>
-      {read ? <ExerciseBody workspaceId={workspaceId} caseId={caseId} code={code} read={read} keys={keys} filled={filled} details={details} now={now} /> : <p className="text-sm text-muted-foreground">{T.unavailable}</p>}
+      {read ? <ExerciseBody workspaceId={workspaceId} caseId={caseId} code={code} read={read} keys={keys} filled={filled} details={details} now={now} measure={measure} /> : <p className="text-sm text-muted-foreground">{T.unavailable}</p>}
     </section>
   );
 }
 
-function ExerciseBody({ workspaceId, caseId, code, read, keys, filled, details, now }: ExerciseSectionProps & { read: NonNullable<ExerciseSectionProps["read"]> }) {
+function ExerciseBody({ workspaceId, caseId, code, read, keys, filled, details, now, measure = null }: ExerciseSectionProps & { read: NonNullable<ExerciseSectionProps["read"]> }) {
   const { facts: f, view: v, abilities: a } = read;
   const primary = exercisePrimary(v, a, f.boardInTeam, f.requestedStep);
   const tone = v.active ? "verde" : v.closedOrSuspended || f.stoppedAt ? "rosso" : "grigio";
@@ -247,6 +254,12 @@ function ExerciseBody({ workspaceId, caseId, code, read, keys, filled, details, 
             ) : (
               <p className="text-sm">{T.trialBad}</p>
             )}
+          </Fold>
+        ) : null}
+
+        {measure ? (
+          <Fold id={MEASURE_ANCHOR} title={MEASURE_TEXT.panel.title} summary={measure.months[0]?.text ?? null} level={3}>
+            <MeasureSection workspaceId={workspaceId} caseId={caseId} view={measure} />
           </Fold>
         ) : null}
 

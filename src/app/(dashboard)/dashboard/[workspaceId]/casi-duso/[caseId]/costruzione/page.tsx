@@ -25,6 +25,11 @@ import { hasCaseOnlyBuilder } from "@/lib/db/queries/use-case-builders";
 import { ucLsDomains } from "@/lib/db/queries/uc-access";
 import { agentKeyManages, loadAgentKeyRows } from "@/lib/db/queries/use-case-agent-keys";
 import { readExercise } from "@/lib/db/queries/use-case-esercizio";
+import { loadMeasurePanel } from "@/lib/db/queries/use-case-misura";
+import { viewerFromSession } from "@/lib/db/queries/use-case-hub";
+import { abilitiesForUseCase } from "@/lib/use-cases/permissions";
+import { referentAskEnabled } from "@/lib/use-cases/referent/availability";
+import type { MeasurePanelView } from "@/lib/use-cases/misura/view";
 import { g2Evals } from "@/lib/db/queries/use-case-esercizio-gates";
 import { emailOrigin } from "@/lib/uc/notify/dispatch";
 import { agentKeyState, agentRunsUrl, type AgentKeyState } from "@/lib/use-cases/esercizio/keys";
@@ -251,6 +256,20 @@ async function readExerciseSection(
   }
 }
 
+/**
+ * (8.3b) «Esercizio» › «Misura del mese»: gli euro solo a chi vede già gli euro dello use case (`canSeeFigures`), «Chiedi di
+ * nuovo» a chi può usare «Chiedi al referente» (`canEditNeeds`, con la funzione accesa per il workspace). null senza misure o
+ * senza la 0046; una lettura che non riesce non fa cadere la pagina.
+ */
+async function readMeasureSection(executor: UcExecutor, target: FactoryTarget, viewer: { userId: string; seesEuros: boolean; canAsk: boolean }): Promise<MeasurePanelView | null> {
+  try {
+    return await loadMeasurePanel(executor, target, viewer, new Date());
+  } catch (error) {
+    console.error("[costruzione] measure_failed", { error: { name: error instanceof Error ? error.name : "Error" } });
+    return null;
+  }
+}
+
 function NotYet() {
   return (
     <PageContainer>
@@ -352,7 +371,14 @@ export default async function ConstructionPage({
   const claudeShown = ls && pastVia;
   // (8.3a) Il G2 dalla «Qualità»: al responsabile, con il caso «In sviluppo» e le evals di main sopra le soglie.
   const g2Shown = writable && approver && caseAccess.status === "in_sviluppo";
-  const [tasks, evals, context, contextDelta, tokens, exercise, g2] = await Promise.all([
+  // (8.3b) La misura del mese: chi vede gli euro dello use case e chi può chiedere al referente, riletti adesso.
+  const useCaseAbilities = abilitiesForUseCase(viewerFromSession(session.user, access.role));
+  const measureViewer = {
+    userId: session.user.id,
+    seesEuros: useCaseAbilities.canSeeFigures,
+    canAsk: useCaseAbilities.canEditNeeds && referentAskEnabled(workspaceId, process.env),
+  };
+  const [tasks, evals, context, contextDelta, tokens, exercise, g2, measure] = await Promise.all([
     tasksReady ? listTasks(executor, target) : Promise.resolve<TaskView[]>([]),
     readEvalOverview(executor, target).then(async (r) => ({ ...r, origins: await readEvalOrigins(executor, target, r.overview) })),
     readContextSection(contextActorFor(session.user, access, workspaceId), useCase.useCaseId),
@@ -360,6 +386,7 @@ export default async function ConstructionPage({
     claudeShown ? listCaseReadTokens(executor, workspaceId, caseId) : Promise.resolve([]),
     readExerciseSection(executor, target, { roles: factory.roles, readOnly: factory.readOnly, userId: session.user.id, details: builder || ls }),
     g2Shown ? g2Evals(executor, target).catch(() => null) : Promise.resolve(null),
+    readMeasureSection(executor, target, measureViewer),
   ]);
   // (Rilascio 10) Un solo pulsante pieno per schermata: l'esercizio e il G2 lo sono solo se il progetto e la testata no.
   const pageHasFilled = (primaryAction !== null && filled) || headerStep;
@@ -486,6 +513,7 @@ export default async function ConstructionPage({
               filled={!pageHasFilled && !g2}
               details={builder || ls}
               now={new Date()}
+              measure={measure}
             />
           )
         ) : null}

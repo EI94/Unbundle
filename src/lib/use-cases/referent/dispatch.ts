@@ -41,6 +41,7 @@ import { renderReferentEmail, type ReferentEmailInput, type ReminderEntry } from
 import { cardLink } from "./links.ts";
 import { isStaleEmail, sameRomeDay } from "./schedule.ts";
 import { recipientHash } from "./tokens.ts";
+import type { MonthCode } from "../valore/contract.ts";
 
 type UcRef = { code: string | null; title: string };
 
@@ -106,6 +107,13 @@ export interface ReferentRequestFacts {
    * risposte per l'email «nuove». Con almeno una, l'email ha la riga `FILL_IN_LINE`.
    */
   fillInQuestions?: number;
+  /**
+   * (Rilascio 8.3b) La misura del mese ancora da rispondere della richiesta (`openItems` la conta già, come una domanda): il
+   * mese più recente, il lavoro del primo beneficio «ore» e la sua unità che il referente può leggere, quante sono, se la
+   * richiesta porta solo la misura (l'e-mail `richiesta` dice la misura) e quante sono entrate dopo che è nata l'e-mail di
+   * questa voce (l'e-mail «nuove» dice la misura). Assente: nessuna misura, o la 0046 non c'è.
+   */
+  measure?: { month: MonthCode; work: number | null; unit: string | null; open: number; only: boolean; news: number } | null;
 }
 
 /** (Rilascio 5) Le domande aperte di una richiesta, senza la conferma ancora da inviare e (rilascio 6) senza i chiarimenti. */
@@ -277,8 +285,10 @@ export function planReferentDelivery(
         replyToKnown,
         cardLink: cardLinkOf(e, f, req, o.origin),
         accountNotice: accountNoticeOf(f),
-        kind: req.referentRequest ? "referente" : "domande",
+        // (Rilascio 8.3b) Una richiesta che porta solo la misura del mese: il modello `richiesta` con il testo della misura.
+        kind: req.referentRequest ? "referente" : req.measure?.only ? "misura" : "domande",
         fillInQuestions: Math.max(0, req.fillInQuestions ?? 0),
+        ...(req.measure?.only && !req.referentRequest ? { measure: { month: req.measure.month, work: req.measure.work, unit: req.measure.unit } } : {}),
       }),
       after: [{ requestId: req.id, reminder: null, first: true, manual: false }],
     };
@@ -357,6 +367,8 @@ export function planReferentDelivery(
             openClarifications: Math.max(0, x.openClarifications ?? 0),
             // («File da compilare») Solo l'email «nuove» ha la riga: i promemoria no.
             fillInQuestions: x.item?.kind === "nuove" ? Math.max(0, x.fillInQuestions ?? 0) : 0,
+            // (Rilascio 8.3b) La misura del mese entrata nella richiesta: l'email «nuove» la dice.
+            ...(x.item?.kind === "nuove" && x.measure && x.measure.news > 0 ? { measureNews: x.measure.news, measureMonth: x.measure.month } : {}),
           }),
         ),
     }),

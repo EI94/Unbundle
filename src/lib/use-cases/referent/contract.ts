@@ -7,6 +7,7 @@
  */
 import type { Issue } from "../../uc/answers/issues.ts";
 import type { ReferentRequestStatus } from "../../db/use-case-hub-referents-ddl.ts";
+import type { MeasureBlockView } from "../valore/contract.ts";
 export type { ReferentRequestStatus } from "../../db/use-case-hub-referents-ddl.ts";
 
 // ── Percorsi ─────────────────────────────────────────────────────────
@@ -36,6 +37,8 @@ export const REFERENT_API = {
   seen: "seen",
   /** («File da compilare») Il download del file da compilare di una domanda (`?file=<id>`), sempre come allegato. */
   templateFile: "da-compilare",
+  /** (Rilascio 8.3b) La risposta sulla misura del mese (`RispondiMisuraBody`), una per beneficio. */
+  misura: "misura",
 } as const;
 /** («File da compilare») Il link «Scarica il file da compilare» della pagina del referente. */
 export const referentTemplateHref = (token: string, fileId: string) => `${referentApiBase(token)}/${REFERENT_API.templateFile}?file=${encodeURIComponent(fileId)}`;
@@ -123,6 +126,25 @@ export interface ReferentAskView {
    * team li ha scritti, mai le proposte dell'AI), se il referente ha già inviato qualcosa e se può scrivere.
    */
   thread: ReferentThreadView;
+  /**
+   * (Rilascio 8.3b) La misura del mese che la richiesta porta, una per beneficio (per mese, poi nell'ordine delle voci).
+   * Assente senza misure (e con un server di prima): la pagina resta com'era.
+   */
+  measures?: ReferentMeasureView[];
+}
+
+/**
+ * (Rilascio 8.3b) Il blocco della misura sulla pagina del referente: il blocco del contratto della 8.3b (`MeasureBlockView`:
+ * lavoro, minuti, ore; mai gli euro del team), più il nome della voce (solo se passa i controlli dei titoli), il lavoro diviso
+ * (per le ore mentre scrive i minuti di adesso), la sua risposta (lo stato e i suoi numeri: «Di meno» e «Di più» non si
+ * salvano) e se la può dare o cambiare (la richiesta è attiva e la misura non è chiusa).
+ */
+export interface ReferentMeasureView extends MeasureBlockView {
+  label: string | null;
+  workAlone: number;
+  workChecked: number;
+  answer: { status: "confermata" | "corretta" | "non_so"; work: number | null; minutesNow: number | null; eur: number | null } | null;
+  open: boolean;
 }
 
 /** (Rilascio 9b) L'informativa di una versione, con i segnaposto già riempiti dal server (`privacyNoticeView`). */

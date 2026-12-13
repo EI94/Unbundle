@@ -16,6 +16,7 @@ import {
   type ThreadTextBody,
   type ThreadWriteResult,
 } from "@/lib/use-cases/referent/contract";
+import type { RispondiMisuraBody, RispondiMisuraValue } from "@/lib/use-cases/valore/contract";
 
 /**
  * Chiamate della pagina `/rispondi/<token>` alle sue API (SPEC §4.2): sempre JSON, niente cache,
@@ -109,4 +110,9 @@ export function postEdit(token: string, body: ThreadEditBody): Promise<ApiResult
 /** (Rilascio 6) Le risposte del team che la pagina ha mostrato. */
 export function markSeen(token: string, body: ThreadSeenBody): Promise<ApiResult<{ seen: number }>> {
   return call(token, REFERENT_API.seen, { method: "POST", body });
+}
+
+/** (Rilascio 8.3b) La risposta sulla misura del mese di un beneficio: ogni tocco si salva subito. */
+export function saveMeasure(token: string, body: RispondiMisuraBody): Promise<ApiResult<RispondiMisuraValue>> {
+  return call(token, REFERENT_API.misura, { method: "POST", body });
 }
