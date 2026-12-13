@@ -29,7 +29,6 @@ import type { FactoryImprovementsView, ImprovementClassification, ImprovementPul
 import { IMPROVEMENT_WINDOW_DAYS, IMPROVEMENT_STALE_WORKING_DAYS } from "../../use-cases/valore/vocab.ts";
 import { improvementColumns, improvementFromRow, type FactoryImprovementRow } from "../../use-cases/valore/rows.ts";
 import {
-  IMPROVEMENT_OPEN,
   classifyImprovement,
   dueForReminder,
   improvementPullRequestOf,
@@ -49,8 +48,6 @@ import { recentJudgeFailuresSql } from "./use-case-failures.ts";
 
 const DAY_MS = 86_400_000;
 const NONE = toStatement(ucSql`SELECT NULL::text AS x WHERE false`);
-/** «aperta», lo stato di una PR (`IMPROVEMENT_OPEN`), come testo SQL. */
-const OPEN = raw(`'${IMPROVEMENT_OPEN}'`);
 
 type ApplyResult = { esito: "applicato" | "ignorato" | "non_disponibile"; useCaseIds: string[] };
 const ignored = (): ApplyResult => ({ esito: "ignorato", useCaseIds: [] });
@@ -99,7 +96,7 @@ function stateSet(inc: Incoming): { stale: SqlFragment; set: SqlFragment } {
   const set = ucSql`state = ${next},
   draft = CASE WHEN ${stale} THEN f.draft ELSE ${inc.draft} END,
   merged_at = CASE WHEN ${next} = 'unita' THEN coalesce(f.merged_at, ${inc.mergedAt}, now()) END,
-  closed_at = CASE WHEN ${next} = ${OPEN} THEN NULL WHEN ${stale} THEN coalesce(f.closed_at, ${inc.closedAt}, now()) ELSE coalesce(${inc.closedAt}, f.closed_at, now()) END,
+  closed_at = CASE WHEN ${next} = 'aperta' THEN NULL WHEN ${stale} THEN coalesce(f.closed_at, ${inc.closedAt}, now()) ELSE coalesce(${inc.closedAt}, f.closed_at, now()) END,
   opened_at = least(f.opened_at, ${inc.openedAt}),
   gh_updated_at = greatest(f.gh_updated_at, ${inc.updatedAt}),
   updated_at = now()`;
@@ -187,8 +184,8 @@ SELECT (SELECT count(*)::int FROM up) AS written, '{}'::text[] AS bells`);
   }
   const ready = ucSql`ready AS (
   SELECT up.workspace_id, up.scope, up.use_case_id, up.repo FROM up
-  WHERE up.state = ${OPEN} AND NOT up.draft AND up.scope <> 'modello'
-    AND NOT EXISTS (SELECT 1 FROM prev WHERE prev.state = ${OPEN} AND NOT prev.draft)
+  WHERE up.state = 'aperta' AND NOT up.draft AND up.scope <> 'modello'
+    AND NOT EXISTS (SELECT 1 FROM prev WHERE prev.state = 'aperta' AND NOT prev.draft)
 )`;
   return toStatement(ucSql`WITH ${prev}, up AS (${write}), ${ready}, ${touchedSql("ready")}, ${bellSql(scope, now)}
 SELECT (SELECT count(*)::int FROM up) AS written, coalesce((SELECT array_agg(DISTINCT b.use_case_id::text) FROM bell b), '{}'::text[]) AS bells`);
@@ -308,7 +305,7 @@ export async function loadFactoryImprovements(
   const [rows, repos] = await executor.batch([
     toStatement(ucSql`SELECT ${raw(improvementColumns("f"))} FROM factory_improvements f
 WHERE (f.workspace_id = ${ws} OR (f.workspace_id IS NULL AND ${cast(input.isLateralSpace, "boolean")}))
-  AND (f.state = ${OPEN} OR f.opened_at >= ${since})
+  AND (f.state = 'aperta' OR f.opened_at >= ${since})
 ORDER BY f.opened_at DESC, f.repo, f.number LIMIT 500`),
     builds.length
       ? toStatement(ucSql`SELECT DISTINCT lower(r.repo) AS repo FROM use_case_repos r WHERE r.workspace_id = ${ws} AND r.use_case_id = ANY (${cast(builds, "uuid[]")})`)
@@ -339,7 +336,7 @@ function reminderStatement(row: FactoryImprovementRow, scope: BuilderScope, now:
   const unchanged = row.ghUpdatedAt === null ? raw("f.gh_updated_at IS NULL") : ucSql`f.gh_updated_at < ${cast(new Date(Date.parse(row.ghUpdatedAt) + 1).toISOString(), "timestamptz")}`;
   return toStatement(ucSql`WITH claimed AS (
   UPDATE factory_improvements f SET reminded_at = ${cast(now.toISOString(), "timestamptz")}, updated_at = now()
-  WHERE f.id = ${cast(row.id, "uuid")} AND f.reminded_at IS NULL AND f.state = ${OPEN} AND NOT f.draft AND f.scope <> 'modello' AND ${unchanged}
+  WHERE f.id = ${cast(row.id, "uuid")} AND f.reminded_at IS NULL AND f.state = 'aperta' AND NOT f.draft AND f.scope <> 'modello' AND ${unchanged}
   RETURNING f.workspace_id, f.scope, f.use_case_id, f.repo
 ), ${touchedSql("claimed")}, ${bellSql(scope, now)}
 SELECT (SELECT count(*)::int FROM claimed) AS claimed, coalesce((SELECT array_agg(DISTINCT b.use_case_id::text) FROM bell b), '{}'::text[]) AS bells`);
@@ -363,7 +360,7 @@ export async function runImprovementReminders(executor: UcExecutor, now: Date, o
   // Prima del calendario di Roma, un filtro largo: 5 giorni lavorativi sono almeno 5 giorni.
   const [rows] = await executor.batch([
     toStatement(ucSql`SELECT ${raw(improvementColumns("f"))} FROM factory_improvements f
-WHERE f.state = ${OPEN} AND NOT f.draft AND f.reminded_at IS NULL AND f.kind = 'miglioramento' AND f.scope <> 'modello' AND f.workspace_id IS NOT NULL
+WHERE f.state = 'aperta' AND NOT f.draft AND f.reminded_at IS NULL AND f.kind = 'miglioramento' AND f.scope <> 'modello' AND f.workspace_id IS NOT NULL
   AND greatest(f.opened_at, coalesce(f.gh_updated_at, f.opened_at)) <= ${cast(new Date(now.getTime() - IMPROVEMENT_STALE_WORKING_DAYS * DAY_MS).toISOString(), "timestamptz")}
 ORDER BY f.opened_at, f.id LIMIT ${cast(REMINDER_BATCH, "int")}`),
   ]);

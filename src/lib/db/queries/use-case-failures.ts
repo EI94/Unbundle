@@ -22,7 +22,6 @@ import { ALERT_KINDS, type AlertKind } from "../../use-cases/esercizio/vocab.ts"
 import { fromMainSql } from "../../use-cases/ci/from-main.ts";
 import { EVALS_MAIN } from "../../use-cases/factory/benchmark.ts";
 import { FAILURES_LIMITS, MIGLIORA_SUGGESTION_DAYS, failuresWindow, type CaseFailureFacts } from "../../use-cases/factory/fallimenti.ts";
-import { IMPROVEMENT_OPEN } from "../../use-cases/factory/miglioramenti.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
 import { valoreStoreReady } from "./use-case-valore-ready.ts";
 
@@ -39,8 +38,6 @@ async function evalsReady(executor: UcExecutor): Promise<boolean> {
 }
 
 const NONE = toStatement(ucSql`SELECT NULL::text AS x WHERE false`);
-/** «aperta», lo stato di una PR (`IMPROVEMENT_OPEN`), come testo SQL. */
-const OPEN = raw(`'${IMPROVEMENT_OPEN}'`);
 const int = (v: unknown) => Math.max(0, Math.trunc(rowNumber(v) ?? 0));
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -53,9 +50,9 @@ export function recentJudgeFailuresSql(workspaceId: string, useCaseIds: readonly
   const at = cast(now.toISOString(), "timestamptz");
   const proposals = withProposals
     ? ucSql`
-  AND NOT EXISTS (SELECT 1 FROM factory_improvements f WHERE f.workspace_id = j.workspace_id AND f.use_case_id = j.use_case_id AND f.kind = 'miglioramento' AND f.state = ${OPEN})
+  AND NOT EXISTS (SELECT 1 FROM factory_improvements f WHERE f.workspace_id = j.workspace_id AND f.use_case_id = j.use_case_id AND f.kind = 'miglioramento' AND f.state = 'aperta')
   AND j.created_at > coalesce((SELECT max(coalesce(f.merged_at, f.closed_at)) FROM factory_improvements f
-    WHERE f.workspace_id = j.workspace_id AND f.use_case_id = j.use_case_id AND f.kind = 'miglioramento' AND f.state <> ${OPEN}), '-infinity'::timestamptz)`
+    WHERE f.workspace_id = j.workspace_id AND f.use_case_id = j.use_case_id AND f.kind = 'miglioramento' AND f.state <> 'aperta'), '-infinity'::timestamptz)`
     : raw("");
   return toStatement(ucSql`SELECT j.use_case_id, j.judge, count(*)::int AS failed FROM use_case_judgments j
 WHERE j.workspace_id = ${cast(workspaceId, "uuid")} AND j.use_case_id = ANY (${cast([...useCaseIds], "uuid[]")}) AND NOT j.passed

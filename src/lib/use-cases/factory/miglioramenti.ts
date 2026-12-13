@@ -40,7 +40,6 @@ import {
   IMPROVEMENT_WINDOW_DAYS,
   RECIPE_BRANCH_PREFIX,
   RECIPE_LABEL,
-  type ImprovementState,
 } from "../valore/vocab.ts";
 import { RECIPE_KEY_RE } from "../../db/use-case-hub-esercizio-ddl.ts";
 import { workingDaysBetween } from "../../uc/calendar.ts";
@@ -48,12 +47,6 @@ import { caseCodeFromBranch, parseGithubEvent, pullRequestUrl } from "./github.t
 import { IMPROVEMENT_TEXT } from "./miglioramenti-text.ts";
 
 export { IMPROVEMENT_TEXT } from "./miglioramenti-text.ts";
-
-/**
- * Lo stato di una PR aperta (`IMPROVEMENT_STATES`). Le query di B5 lo scrivono da qui e non in linea: per
- * `open-task.source.test.ts` lo stato «aperta» scritto in linea nell'SQL è una domanda del referente aperta, e qui è una PR.
- */
-export const IMPROVEMENT_OPEN: ImprovementState = "aperta";
 
 // ─── Dal corpo di GitHub ─────────────────────────────────────────────
 
