@@ -4,6 +4,7 @@ import { scanText } from "../text/scan.ts";
 import { findForbiddenIn } from "../views/copy-guard.ts";
 import { buildPdf, pdfTextContent } from "./fixtures.ts";
 import { INSPECT_MESSAGES, inspectFile } from "./inspect.ts";
+import { PDF_MESSAGES } from "./pdf-text.ts";
 import {
   attachmentHeader,
   canReadFile,
@@ -145,6 +146,16 @@ test("decision: a scanned PDF waits for review in the standard zone and is refus
   const dp = decideUpload(per, scan(per.extractedText), { zone: "personale", a8Resolved: true });
   assert.equal(dp.status, "rifiutato");
   assert.equal(dp.reason, "testo_scarso");
+});
+
+test("decision: an incomplete PDF is refused at once with its message, in both zones, never sent to review", () => {
+  const whole = buildPdf([{ content: pdfTextContent(LINES) }]);
+  for (const zone of ["standard", "personale"] as const) {
+    const cut = inspectFile(whole.subarray(0, whole.length - 10), "procedura.pdf", { zone, a8Resolved: true });
+    const d = decideUpload(cut, scan(cut.extractedText), { zone, a8Resolved: true });
+    assert.deepEqual([d.status, d.reason, d.message], ["rifiutato", "file_non_leggibile", PDF_MESSAGES.pdf_incompleto], zone);
+    assert.deepEqual(d.findings, { codice: "pdf_incompleto" }, "nessun segno di revisione a mano");
+  }
 });
 
 test("text handed to the scan is capped and never kept", () => {

@@ -486,3 +486,31 @@ export function buildRawPdf(objects: readonly RawPdfObject[], options: { root?: 
 export function pdfPage(parent: number, content: number, resources: string): string {
   return `<< /Type /Page /Parent ${parent} 0 R /MediaBox [0 0 595 842] /Resources ${resources} /Contents ${content} 0 R >>`;
 }
+
+/**
+ * Un aggiornamento incrementale in coda a un PDF (come salva un modulo compilato o una firma): gli oggetti nuovi
+ * (`num`: lo stesso numero sostituisce l'oggetto di prima; `stream`: un flusso non compresso), la sua tabella xref, il
+ * trailer con `/Prev` e un altro `%%EOF`. Il PDF che ne esce ha due segni di fine.
+ */
+export function appendPdfUpdate(pdf: Buffer, objects: readonly { num: number; body?: string; stream?: string }[]): Buffer {
+  const prev = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(pdf.toString("latin1"));
+  if (!prev) throw new Error("Il PDF di partenza non finisce con startxref e %%EOF");
+  const root = /\/Root\s+(\d+)\s+0\s+R/.exec(pdf.toString("latin1"))?.[1] ?? "1";
+  const chunks: Buffer[] = [pdf];
+  let offset = pdf.length;
+  const entries: string[] = [];
+  for (const object of objects) {
+    const body =
+      object.stream !== undefined
+        ? `<< /Length ${Buffer.byteLength(object.stream, "latin1")} >>\nstream\n${object.stream}\nendstream`
+        : (object.body ?? "null");
+    const chunk = Buffer.from(`${object.num} 0 obj\n${body}\nendobj\n`, "latin1");
+    entries.push(`${object.num} 1\n${String(offset).padStart(10, "0")} 00000 n \n`);
+    chunks.push(chunk);
+    offset += chunk.length;
+  }
+  const sizes = [...pdf.toString("latin1").matchAll(/\/Size\s+(\d+)/g)].map((m) => Number(m[1]));
+  const size = Math.max(...sizes, ...objects.map((o) => o.num + 1));
+  chunks.push(Buffer.from(`xref\n${entries.join("")}trailer\n<< /Size ${size} /Root ${root} 0 R /Prev ${prev[1]} >>\nstartxref\n${offset}\n%%EOF\n`, "latin1"));
+  return Buffer.concat(chunks);
+}

@@ -875,6 +875,9 @@ export const REFERENT_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.
   file_non_trovato: "File non trovato.",
   revisore_uguale: "Il file lo controlla un'altra persona del team, non chi l'ha caricato.",
   revisione_non_ammessa: "Il controllo dei PDF lo fa chi può modificare «Cosa serve».",
+  // (Rilascio «piccole 13/12») «Accetta il file» su un PDF il cui rifiuto è segnato ma non finito (l'oggetto non si è
+  // cancellato): «Rifiuta il file» lo finisce.
+  rifiuto_in_corso: "Qualcuno ha già scelto di rifiutare questo file: premi «Rifiuta il file» per finire.",
   non_trovato: "Use case non trovato.",
   riprova: "Non riusciamo a salvare. Riprova.",
   // Pagina pubblica (§4.3)

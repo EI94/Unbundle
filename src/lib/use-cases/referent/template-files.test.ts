@@ -9,18 +9,22 @@ import { fillInNeedIds, referentNewQuestionsPreview, referentRequestPreview } fr
 import { templateNeeds } from "./questions.ts";
 import { submitClosureOf, submitTransitionsOf } from "./submit.ts";
 import {
+  TEMPLATE_UPLOAD_ABANDONED_MS,
   TEMPLATE_WRITTEN_TABLES,
   fillInQuestionsSql,
   requestTemplatesStatement,
   templateAcceptedStatements,
   templateCheckedEffects,
+  templateExpiredStatements,
   templateFirstDownloadStatement,
   templateInsertStatements,
+  templateRejectClaimStatements,
   templateRejectedStatements,
   templateRemoveStatements,
   templateReplaceStatements,
   templateTargetOf,
 } from "./template-sql.ts";
+import { CLIENT_UPLOAD_TOKEN_MS } from "../../uc/storage.ts";
 import { uploadReferentFile } from "./upload-transport.ts";
 import { needTemplateViews, offeredTemplates, templateDownloadAllowed, templateDownloadDecision, toPublicView, type PublicItemRow, type PublicTemplateRow, type TemplateFact } from "./view.ts";
 import { toStatement, type UcStatement } from "../../uc/sql/statement.ts";
@@ -61,7 +65,9 @@ function everyTemplateStatement(): UcStatement[] {
     ...templateCheckedEffects({ workspaceId: WS, useCaseId: UC, fileId: FILE_NEW, replacesId: FILE_OLD, userId: USER, outcome: "in_revisione" }),
     ...templateAcceptedStatements({ workspaceId: WS, useCaseId: UC, fileId: FILE_PDF, replacesId: null, reviewerUserId: OTHER_USER }),
     ...templateAcceptedStatements({ workspaceId: WS, useCaseId: UC, fileId: FILE_NEW, replacesId: FILE_OLD, reviewerUserId: OTHER_USER }),
+    ...templateRejectClaimStatements({ workspaceId: WS, useCaseId: UC, fileId: FILE_PDF, reviewerUserId: OTHER_USER }),
     ...templateRejectedStatements({ workspaceId: WS, useCaseId: UC, fileId: FILE_PDF, reviewerUserId: OTHER_USER }),
+    ...templateExpiredStatements({ workspaceId: WS, useCaseId: UC, fileId: FILE_PDF }),
     ...templateRemoveStatements({ workspaceId: WS, useCaseId: UC, fileId: FILE_OLD, needId: NEED_A, userId: USER }),
     templateFirstDownloadStatement({ workspaceId: WS, useCaseId: UC, requestId: REQ }, FILE_OLD),
   ];
@@ -110,7 +116,22 @@ test("il caricamento: le esigenze dal database (requisito collegato, del cliente
   const replace = templateInsertStatements({ fileId: FILE_NEW, workspaceId: WS, useCaseId: UC, userId: USER, needIds: [], replacesId: FILE_OLD, fileName: "v2.xlsx", kind: "xlsx", maxBytes: 1024, mode: "client", quarantinePath: `uc/q/${WS}/${UC}/${FILE_NEW}` });
   assert.equal(replace.some((s) => /INSERT INTO use_case_template_links/.test(s.text)), false);
   assert.ok(replace.some((s) => /o\.deleted_at IS NULL AND o\.scan_status IN \('pulito', 'in_revisione'\)\s+AND EXISTS \(SELECT 1 FROM use_case_template_links l WHERE l\.file_id = o\.id\)\), 'file_non_trovato'/.test(s.text)));
-  assert.ok(replace.some((s) => /p\.replaces_id = .* AND p\.deleted_at IS NULL[\s\S]*'conflitto'/.test(s.text)));
+  // (Rilascio «piccole 13/12») Una versione nuova da controllare blocca, con il suo codice; una in quarantena di un'altra
+  // persona, cominciata da meno di 15 minuti, anche (forse la sta caricando); le altre in quarantena (abbandonate, o di
+  // chi ricomincia adesso) lasciano il posto a questa: si cancellano come sostituite. Mai più «conflitto» per un'ora.
+  assert.ok(replace.some((s) => /p\.replaces_id = .* AND p\.deleted_at IS NULL AND p\.scan_status = 'in_revisione'\), 'versione_in_controllo'/.test(s.text)));
+  const loading = replace.findIndex((s) => /'versione_in_caricamento'/.test(s.text));
+  assert.match(replace[loading].text, /p\.scan_status = 'in_quarantena'\s+AND p\.uploaded_by_user_id IS DISTINCT FROM \$\d+::uuid AND p\.created_at > now\(\) - make_interval\(secs => \$\d+::int\)\), 'versione_in_caricamento'/);
+  assert.ok(replace[loading].params.includes(USER) && replace[loading].params.includes(TEMPLATE_UPLOAD_ABANDONED_MS / 1000));
+  const supersede = replace.findIndex((s) => /UPDATE use_case_template_files SET deleted_at = now\(\), deleted_reason = 'sostituito'\s+WHERE replaces_id = \$\d+::uuid AND workspace_id = \$\d+::uuid AND deleted_at IS NULL AND scan_status = 'in_quarantena'/.test(s.text));
+  assert.ok(loading > 0 && loading < supersede, "prima si aspetta un caricamento in corso, poi si cancella il resto");
+  assert.ok(supersede < replace.findIndex((s) => /INSERT INTO use_case_template_files/.test(s.text)), "prima della riga nuova, sotto il lock");
+  assert.ok(replace[supersede].params.includes(FILE_OLD));
+  assert.equal(replace.some((s) => /'conflitto'/.test(s.text)), false);
+  // Il perché dei 15 minuti: dopo il token del caricamento diretto e la richiesta che lo chiude (60 secondi), una riga in
+  // quarantena non riceve più niente.
+  assert.equal(TEMPLATE_UPLOAD_ABANDONED_MS, 15 * 60 * 1000);
+  assert.ok(TEMPLATE_UPLOAD_ABANDONED_MS >= CLIENT_UPLOAD_TOKEN_MS + 60_000);
 });
 
 test("le richieste dalla scheda: 1–50 esigenze distinte, oppure la versione da sostituire", () => {
@@ -184,22 +205,44 @@ test("quali esigenze accettano un file da compilare: del cliente o «insieme», 
 
 test("«Sostituisci»: la versione nuova prende i legami della vecchia solo pulita (o accettata), con CAS sulla vecchia", () => {
   const replaced = templateCheckedEffects({ workspaceId: WS, useCaseId: UC, fileId: FILE_NEW, replacesId: FILE_OLD, userId: USER, outcome: "pulito" });
-  const [cas, move, event] = replaced;
-  // Solo la versione di adesso: viva, pulita o in controllo, ancora legata a un'esigenza (mai una rifiutata intanto).
-  assert.match(
-    cas.text,
-    /UPDATE use_case_template_files SET deleted_at = now\(\), deleted_reason = 'sostituito'[\s\S]*deleted_at IS NULL AND scan_status IN \('pulito', 'in_revisione'\)\s+AND EXISTS \(SELECT 1 FROM use_case_template_links l WHERE l\.file_id = \$\d+::uuid\)\s+RETURNING id[\s\S]*'conflitto'/,
-  );
-  assert.ok(cas.params.includes(FILE_OLD));
+  const [old, move, linked, event] = replaced;
+  // La versione di adesso, se è ancora viva (pulita o in controllo), si cancella come sostituita. (Rilascio «piccole
+  // 13/12») Una vecchia rifiutata intanto ha già passato i suoi legami alla nuova: non è più «conflitto».
+  assert.match(old.text, /UPDATE use_case_template_files SET deleted_at = now\(\), deleted_reason = 'sostituito'\nWHERE id = \$\d+::uuid AND workspace_id = \$\d+::uuid AND deleted_at IS NULL AND scan_status IN \('pulito', 'in_revisione'\)\nRETURNING id$/);
+  assert.ok(old.params.includes(FILE_OLD));
   assert.match(move.text, /UPDATE use_case_template_links SET file_id = \$\d+::uuid WHERE file_id = \$\d+::uuid AND workspace_id = /);
   assert.deepEqual(move.params.slice(0, 2), [FILE_NEW, FILE_OLD]);
+  // La nuova non resta mai pulita senza legami.
+  assert.match(linked.text, /uc_require\(EXISTS \(SELECT 1 FROM use_case_template_links l WHERE l\.file_id = \$\d+::uuid AND l\.workspace_id = \$\d+::uuid\), 'conflitto'\)/);
+  assert.equal(linked.params[0], FILE_NEW);
   assert.ok(event.params.includes("da_compilare_sostituito"));
-  assert.deepEqual(replaced.slice(0, 2).map((s) => s.text), templateReplaceStatements({ workspaceId: WS, oldId: FILE_OLD, newId: FILE_NEW }).map((s) => s.text));
+  assert.deepEqual(replaced.slice(0, 3).map((s) => s.text), templateReplaceStatements({ workspaceId: WS, oldId: FILE_OLD, newId: FILE_NEW }).map((s) => s.text));
   // Un PDF nuovo da controllare non sostituisce niente: il referente ha la vecchia finché non è accettato.
   assert.deepEqual(templateCheckedEffects({ workspaceId: WS, useCaseId: UC, fileId: FILE_NEW, replacesId: FILE_OLD, userId: USER, outcome: "in_revisione" }), []);
   const accepted = templateAcceptedStatements({ workspaceId: WS, useCaseId: UC, fileId: FILE_NEW, replacesId: FILE_OLD, reviewerUserId: OTHER_USER });
   assert.ok(accepted.some((s) => /deleted_reason = 'sostituito'/.test(s.text)));
   assert.ok(accepted.some((s) => /UPDATE use_case_template_links SET file_id/.test(s.text)));
+});
+
+test("(gara) «Accetta il file» e «Rifiuta il file»: il rifiuto segna prima la decisione, l'accettazione vale solo senza; i legami di una vecchia rifiutata passano alla nuova in attesa", () => {
+  const target = { workspaceId: WS, useCaseId: UC, fileId: FILE_PDF, reviewerUserId: OTHER_USER };
+  const [acceptLock, marked, accept] = templateAcceptedStatements({ ...target, replacesId: null });
+  assert.match(acceptLock.text, /pg_advisory_xact_lock/);
+  // (Rilascio «piccole 13/12») Un rifiuto segnato e non finito ha la sua risposta, prima del confronto.
+  assert.match(marked.text, /m\.scan_status = 'in_revisione' AND m\.deleted_at IS NULL AND m\.reviewed_at IS NOT NULL\), 'rifiuto_in_corso'/);
+  assert.match(accept.text, /scan_status = 'in_revisione' AND deleted_at IS NULL AND reviewed_at IS NULL\s+RETURNING id[\s\S]*'conflitto'/);
+  const [claimLock, claim] = templateRejectClaimStatements(target);
+  assert.match(claimLock.text, /pg_advisory_xact_lock/);
+  assert.match(claim.text, /UPDATE use_case_template_files SET reviewed_at = now\(\), reviewed_by_user_id = \$\d+::uuid\nWHERE id = \$\d+::uuid AND workspace_id = \$\d+::uuid AND scan_status = 'in_revisione' AND deleted_at IS NULL\nRETURNING id[\s\S]*'conflitto'/);
+  assert.doesNotMatch(claim.text, /scan_status = 'rifiutato'|blob_path/, "il primo passo non tocca ancora l'esito né il percorso");
+  const [, reject, pass, unlink, event] = templateRejectedStatements(target);
+  assert.match(reject.text, /SET scan_status = 'rifiutato', rejection_reason = 'revisione_rifiutata', blob_path = NULL[\s\S]*AND reviewed_at IS NOT NULL[\s\S]*'conflitto'/);
+  assert.match(pass.text, /UPDATE use_case_template_links SET file_id = \(SELECT p\.id FROM use_case_template_files p\s+WHERE p\.replaces_id = \$\d+::uuid[\s\S]*p\.scan_status = 'in_revisione' OR \(p\.scan_status = 'in_quarantena'/);
+  assert.match(unlink.text, /^DELETE FROM use_case_template_links WHERE file_id = /);
+  assert.ok(event.params.includes("file_rifiutato"));
+  const [, expired, expiredPass] = templateExpiredStatements({ workspaceId: WS, useCaseId: UC, fileId: FILE_PDF });
+  assert.match(expired.text, /SET scan_status = 'rifiutato', rejection_reason = 'revisione_scaduta', blob_path = NULL[\s\S]*AND reviewed_at IS NOT NULL/);
+  assert.equal(expiredPass.text, pass.text);
 });
 
 function item(over: Partial<PublicItemRow> & { needId: string; position: number }): PublicItemRow {

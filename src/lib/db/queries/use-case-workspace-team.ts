@@ -40,6 +40,7 @@ import {
   addCaseOnlyGrantStatements,
   caseGrantRows,
   caseOnlyDossierTarget,
+  caseOnlyInviteCasesReady,
   caseOnlyLeaveCaseStatements,
   caseOnlyMemberIds,
   deleteGrantsStatements,
@@ -787,7 +788,7 @@ export async function removeCaseMemberReleasingTasks(executor: UcExecutor, ctx: 
       // (8.0d) La riga `osservatore` di «Solo questo use case»: esce da quel caso e, senza altri casi, dal workspace. Per
       // chi non è `esterno_caso` queste istruzioni non toccano niente.
       ...(role === "osservatore" && (await externalBuildersReady(executor))
-        ? caseOnlyLeaveCaseStatements({ workspaceId: ctx.workspaceId, caseId: ctx.caseId, userId, cliProvider: CLI_TOKEN_PROVIDER })
+        ? caseOnlyLeaveCaseStatements({ workspaceId: ctx.workspaceId, caseId: ctx.caseId, userId, cliProvider: CLI_TOKEN_PROVIDER, inviteCases: await caseOnlyInviteCasesReady(executor) })
         : []),
     ],
   });

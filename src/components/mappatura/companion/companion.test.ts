@@ -151,7 +151,7 @@ test("il caricamento: un invio per file con il workspace e l'unità; il toast di
     return new Response("{}", { status: (form.get("file") as File).name === "grande.pdf" ? 400 : 200 });
   }) as typeof globalThis.fetch;
   const files = ["procedure.pdf", "grande.pdf", "rotto.pdf"].map((name) => new File(["x"], name, { type: "application/pdf" }));
-  assert.deepEqual(await uploadDocuments(files, { workspaceId: I.workspace, departmentId: I.unit, fetch }), { uploaded: 1, failed: 2, consentMissing: 0 });
+  assert.deepEqual(await uploadDocuments(files, { workspaceId: I.workspace, departmentId: I.unit, fetch }), { uploaded: 1, failed: 2, consentMissing: 0, refused: [] });
   assert.deepEqual(sent.map(({ url, fields }) => [url, fields.workspaceId, fields.departmentId, fields.file]), [
     ["/api/documents/upload", I.workspace, I.unit, "procedure.pdf"],
     ["/api/documents/upload", I.workspace, I.unit, "grande.pdf"],
@@ -165,6 +165,27 @@ test("il caricamento: un invio per file con il workspace e l'unità; il toast di
   // Il bottone da solo: contornato e piccolo, spento se la board non si modifica.
   const out = html(h(BoardProvider, { workspaceId: I.workspace, departmentId: I.unit, userId: I.user, initial: fixtureBoard() }, h(Documents, { workspaceId: I.workspace, departmentId: I.unit, disabled: true, onUploaded() {} })));
   assert.match(out, /<button disabled="" data-action="upload" type="button" class="b-btn b-small"/);
+});
+
+test("(rilascio «piccole 13/12») un file rifiutato dalla rotta (4xx): il toast dice il suo motivo, come l'intervista; un errore del server no", async () => {
+  const incomplete = "Il PDF è incompleto: manca la fine del file. Scaricalo o esportalo di nuovo, poi caricalo.";
+  const fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const name = ((init?.body as FormData).get("file") as File).name;
+    if (name === "tagliato.pdf") return Response.json({ error: "pdf_incompleto", message: incomplete }, { status: 400 });
+    if (name === "guasto.pdf") return Response.json({ error: "errore", message: "Errore durante l'upload" }, { status: 500 });
+    if (name === "rotto.pdf") throw new TypeError("Failed to fetch");
+    return Response.json({ id: "doc", sourceId: "fonte", fileName: name, summary: "", textRead: true, ai: "ok" });
+  }) as typeof globalThis.fetch;
+  const upload = (names: string[]) => uploadDocuments(names.map((name) => new File(["x"], name, { type: "application/pdf" })), { workspaceId: I.workspace, departmentId: I.unit, fetch });
+  const one = await upload(["tagliato.pdf"]);
+  assert.deepEqual(one, { uploaded: 0, failed: 1, consentMissing: 0, refused: [incomplete] });
+  assert.equal(uploadToast(one), incomplete, "il motivo della rotta, mai «Caricamento non riuscito»");
+  assert.equal(uploadToast(await upload(["buono.pdf", "tagliato.pdf", "tagliato.pdf"])), incomplete, "una volta sola, anche con un file caricato");
+  // Un motivo e un errore senza motivo: tutti e due.
+  assert.equal(uploadToast(await upload(["tagliato.pdf", "rotto.pdf"])), `${incomplete} Caricamento non riuscito. Riprova.`);
+  // Un errore del server (5xx) o della rete: il messaggio di sempre.
+  assert.equal(uploadToast(await upload(["guasto.pdf"])), "Caricamento non riuscito. Riprova.");
+  assert.equal(uploadToastAction(one, I.workspace, () => {}), undefined);
 });
 
 // ─── (Rilascio insieme) L'ok ai sub-responsabili di «Contesto» (RILASCIO-9a-COSTRUZIONE.md §6.2, §6.3) ───
@@ -210,7 +231,7 @@ test("(rilascio insieme) un documento salvato senza l'ok: il toast lo dice, con 
   }) as typeof globalThis.fetch;
   const files = ["con-ok.pdf", "senza-ok.pdf"].map((name) => new File(["x"], name, { type: "application/pdf" }));
   const result = await uploadDocuments(files, { workspaceId: I.workspace, departmentId: I.unit, fetch });
-  assert.deepEqual(result, { uploaded: 2, failed: 0, consentMissing: 1 });
+  assert.deepEqual(result, { uploaded: 2, failed: 0, consentMissing: 1, refused: [] });
   assert.equal(uploadToast(result), CONTEXT_TEXT.documents.savedNoConsent);
   const opened: string[] = [];
   const action = uploadToastAction(result, I.workspace, (href) => opened.push(href));

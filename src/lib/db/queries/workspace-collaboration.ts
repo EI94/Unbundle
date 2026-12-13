@@ -19,7 +19,7 @@ import {
   type InviteRejection,
 } from "@/lib/workspace-invite-token";
 import type { CaseOnlyRole } from "@/lib/auth/case-only";
-import { CASE_ONLY_INVITE_GRANT_CTE } from "./use-case-builders";
+import { CASE_ONLY_INVITE_GRANT_CTE, externalBuildersLockKey } from "./use-case-builders";
 import { CASE_ONLY_ROLE } from "@/lib/auth/case-only";
 
 /** Il ruolo «Solo questo use case» come testo, per i confronti `role::text` (prima della 0043 il valore non c'era). */
@@ -532,7 +532,7 @@ export async function acceptWorkspaceInvitation(params: {
     : sql`AND i.role::text <> 'esterno_caso'`;
   const grantCte = caseOnlyInvite ? sql`, ${sql.raw(CASE_ONLY_INVITE_GRANT_CTE)}` : sql``;
   const grantCount = caseOnlyInvite ? sql`(SELECT count(*) FROM granted)::int` : sql`0`;
-  const { rows } = await db.execute(sql`
+  const accept = sql`
     WITH valid AS (
       SELECT i.id, i.workspace_id, i.role, i.created_by_user_id FROM workspace_invitations i
       WHERE i.id = ${invitation.id}::uuid AND i.revoked_at IS NULL AND i.expires_at > now() AND i.used_count < i.max_uses
@@ -562,7 +562,20 @@ export async function acceptWorkspaceInvitation(params: {
       ON CONFLICT (invitation_id, user_id) DO NOTHING
       RETURNING id
     )
-    SELECT (SELECT count(*) FROM claimed)::int AS claimed, (SELECT role FROM member LIMIT 1) AS role, ${grantCount} AS granted`);
+    SELECT (SELECT count(*) FROM claimed)::int AS claimed, (SELECT role FROM member LIMIT 1) AS role, ${grantCount} AS granted`;
+  // (8.0d-2, gara con «Togli») Un invito «Solo questo use case» scrive una concessione: prima, nella stessa transazione, il
+  // lock della persona nel workspace, lo stesso di «Togli», di «Aggiungi» e della riga tolta dal dossier
+  // (`externalBuildersLockKey`). Così un'accettazione mentre «Togli» lavora aspetta che finisca, e poi trova l'invito
+  // revocato; prima la concessione scritta nel frattempo restava dietro di sé. Un invito da collaboratore non scrive
+  // concessioni: resta un'istruzione sola.
+  const rows = caseOnlyInvite
+    ? ((
+        await db.batch([
+          db.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${externalBuildersLockKey(invitation.workspaceId, params.userId)}))`),
+          db.execute(accept),
+        ])
+      )[1] as { rows?: unknown[] }).rows ?? []
+    : (await db.execute(accept)).rows;
   const row = rows[0] as { claimed: number; role: string | null } | undefined;
   if (row?.claimed && row.role) {
     return {
