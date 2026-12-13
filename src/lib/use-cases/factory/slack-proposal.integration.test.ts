@@ -371,12 +371,56 @@ test("lo stesso messaggio una volta sola in tutto il workspace, anche da un'altr
   const again = await propose(payloadFor({ user: "U0LEAD", text: `${CODE_B}: coprire i fusi orari`, ts }));
   assert.match(again.reply!, new RegExp(`^Questo messaggio è già tra le proposte di compito di \\*${CODE_A}\\*\\.`));
   assert.equal((await q(`SELECT count(*) AS n FROM use_case_task_proposals WHERE external_key LIKE $1`, [`%:${ts}`]))[0].n, "1");
-  // Due clic insieme: due giri in parallelo, una proposta.
+  // Due clic insieme sullo stesso use case: una proposta (qui basta la chiave unica per use case).
   const ts2 = nextTs();
   for (const n of ["a", "b"]) await POST(signedRequest(payloadFor({ user: "U0DEV", text: "Rifare il calcolo dei turni", ts: ts2, n })));
   await Promise.all(pending().splice(0).map((task) => task()));
   const rows = await q(`SELECT count(*) AS n FROM use_case_task_proposals WHERE external_key LIKE $1`, [`%:${ts2}`]);
   assert.equal(rows[0].n, "1");
+  const texts = replies.slice(-2).map((x) => String(x.body.text));
+  assert.equal(texts.filter((x) => x.startsWith("Proposta di compito registrata")).length, 1);
+  assert.equal(texts.filter((x) => x.startsWith("Questo messaggio è già")).length, 1);
+});
+
+/**
+ * Due giri davvero insieme fino alla scrittura: una connessione a parte tiene la tabella delle proposte (SHARE ROW
+ * EXCLUSIVE: le letture passano, le scritture aspettano) finché tutti e due i giri non aspettano un lock, poi la lascia.
+ * Così, senza il lock della chiave, le due scritture ripartono insieme e passano tutte e due.
+ */
+async function bothAtTheWrite(run: () => Promise<unknown>): Promise<void> {
+  type Client = { connect(): Promise<void>; query(text: string): Promise<unknown>; end(): Promise<void> };
+  const { default: pg } = (await import("pg")) as unknown as { default: { Client: new (config: { connectionString: string }) => Client } };
+  const blocker = new pg.Client({ connectionString: url! });
+  await blocker.connect();
+  try {
+    await blocker.query("BEGIN");
+    await blocker.query("LOCK TABLE use_case_task_proposals IN SHARE ROW EXCLUSIVE MODE");
+    const running = run();
+    running.catch(() => undefined);
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+      const [row] = await q(`SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`);
+      if (Number(row.n) >= 2) break;
+      assert.ok(Date.now() < deadline, "i due giri non sono arrivati insieme alla scrittura");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await blocker.query("COMMIT");
+    await running;
+  } finally {
+    await blocker.end();
+  }
+}
+
+test("lo stesso messaggio verso due use case diversi, nello stesso istante: una proposta sola (il lock della chiave)", opts, async () => {
+  const ts = nextTs();
+  // U0DEV è solo in A; U0LEAD, con il codice di B, va in B: chiavi uguali, use case diversi.
+  await POST(signedRequest(payloadFor({ user: "U0DEV", text: "Rivedere le soglie dei ritardi", ts, n: "insieme-a" })));
+  await POST(signedRequest(payloadFor({ user: "U0LEAD", text: `${CODE_B}: rivedere le soglie dei ritardi`, ts, n: "insieme-b" })));
+  const tasks = pending().splice(0);
+  assert.equal(tasks.length, 2);
+  await bothAtTheWrite(() => Promise.all(tasks.map((task) => task())));
+  const rows = await q(`SELECT use_case_id FROM use_case_task_proposals WHERE workspace_id = $1 AND external_key = $2`, [ids.ws, `slack:C0PROGETTO:${ts}`]);
+  assert.equal(rows.length, 1, `una proposta sola, non una per use case: ${JSON.stringify(rows)}`);
   const texts = replies.slice(-2).map((x) => String(x.body.text));
   assert.equal(texts.filter((x) => x.startsWith("Proposta di compito registrata")).length, 1);
   assert.equal(texts.filter((x) => x.startsWith("Questo messaggio è già")).length, 1);
