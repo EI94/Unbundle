@@ -163,8 +163,11 @@ async function processTemplateFile(i: { workspaceId: string; fileId: string; byt
 
   const reject = async (reason: string, message: string, extra: { mime?: string | null; size?: number | null; sha?: string | null; findings?: Record<string, unknown> } = {}): Promise<Result<ReferentUploadResult>> => {
     await safeDelete(store, [f.quarantinePath]);
-    // I legami se ne vanno solo con la riga davvero rifiutata qui (una CTE): mai quelli di un file già controllato.
+    // I legami se ne vanno solo con la riga davvero rifiutata qui (una CTE): mai quelli di un file già controllato. Sotto
+    // il lock dello use case, come le altre scritture dei file da compilare: i legami che una versione vecchia rifiutata
+    // passa a questa (`templatePassOrUnlinkStatements`) arrivano prima, e se ne vanno con lei, o dopo, e non la trovano più.
     const run = await referentBatch(executor, [
+      templateLockStatement(f.useCaseId),
       toStatement(ucSql`WITH rejected AS (
   UPDATE use_case_template_files SET scan_status = 'rifiutato', rejection_reason = ${cast(reason.slice(0, 40), "text")}, mime = ${cast(extra.mime ?? null, "text")},
     size_bytes = ${cast(extra.size && extra.size > 0 ? extra.size : null, "int")}, sha256 = ${cast(extra.sha ?? null, "text")}, findings = ${jsonb(extra.findings ?? { codice: reason })},
@@ -592,7 +595,7 @@ export async function cleanupPendingTemplateFiles(env: Env, now: Date): Promise<
   const executor = await getAppUcExecutor();
   const store = storeOf(env);
   const [quarantine, review] = await executor.batch([
-    toStatement(ucSql`SELECT id, quarantine_path FROM use_case_template_files
+    toStatement(ucSql`SELECT id, use_case_id, quarantine_path FROM use_case_template_files
 WHERE scan_status = 'in_quarantena' AND deleted_at IS NULL AND created_at <= ${cast(new Date(now.getTime() - PENDING_QUARANTINE_MS).toISOString(), "timestamptz")}
 ORDER BY created_at, id LIMIT 200`),
     toStatement(ucSql`SELECT id, workspace_id, use_case_id, blob_path FROM use_case_template_files
@@ -603,8 +606,9 @@ ORDER BY created_at, id LIMIT 200`),
   for (const r of quarantine) {
     const path = rowString(r.quarantine_path);
     if (path && !(await safeDelete(store, [path]))) continue;
-    // Come sopra: i legami se ne vanno solo con la riga davvero scaduta qui.
-    const [updated] = await executor.batch([
+    // Come sopra: i legami se ne vanno solo con la riga davvero scaduta qui, sotto il lock dello use case.
+    const [, updated] = await executor.batch([
+      templateLockStatement(String(r.use_case_id)),
       toStatement(ucSql`WITH expired AS (
   UPDATE use_case_template_files SET scan_status = 'rifiutato', rejection_reason = 'quarantena_scaduta', quarantine_path = NULL
   WHERE id = ${uuidOf(String(r.id))} AND scan_status = 'in_quarantena' AND deleted_at IS NULL

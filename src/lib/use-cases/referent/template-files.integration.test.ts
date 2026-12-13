@@ -250,3 +250,115 @@ test("(gara) la versione vecchia rifiutata mentre la nuova aspetta il controllo:
   assert.deepEqual(facts.find((f) => f.id === v2)?.needIds, [need], "sulla scheda, V2 sull'esigenza");
   assert.equal(facts.some((f) => f.id === v1), false);
 });
+
+/** Quante sessioni di questo database aspettano un lock per un'istruzione che comincia con `prefix` (o un advisory lock). */
+async function waiting(what: { prefix: string } | "advisory"): Promise<number> {
+  const rows =
+    what === "advisory"
+      ? await q(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'`)
+      : await q(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1`, [`${what.prefix}%`]);
+  return Number(rows[0].n);
+}
+async function waitFor(check: () => Promise<boolean>, label: string, ms = 15_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.fail(`${label}: non è successo in ${ms} ms`);
+}
+/** L'esigenza con meno file da compilare vivi (al massimo 5 per esigenza). */
+async function roomyNeed(): Promise<string> {
+  const [row] = await q(
+    `SELECT n.id::text AS id FROM unnest($1::uuid[]) AS n(id)
+     ORDER BY (SELECT count(*) FROM use_case_template_links l JOIN use_case_template_files f ON f.id = l.file_id
+               WHERE l.need_id = n.id AND f.deleted_at IS NULL AND f.scan_status <> 'rifiutato'), n.id LIMIT 1`,
+    [needs],
+  );
+  return String(row.id);
+}
+/** Una versione nuova di `replacesId` caricata dal builder con un caricamento diretto appena finito, più grande del suo limite: il controllo la rifiuta. */
+async function oversizedReplacement(replacesId: string): Promise<string> {
+  const { ucStore } = await import("../../uc/storage.ts");
+  const fileId = randomUUID();
+  const path = `uc/q/${ids.ws}/${ids.useCase}/${fileId}`;
+  await q(
+    `INSERT INTO use_case_template_files (id, workspace_id, use_case_id, replaces_id, uploaded_by_user_id, file_name, kind, max_bytes, upload_mode, quarantine_path)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'modulo-v2.csv', 'csv', 16, 'client', $6)`,
+    [fileId, ids.ws, ids.useCase, replacesId, ids.builder, path],
+  );
+  await ucStore("standard", ENV)!.put(path, new Uint8Array(Buffer.from("colonna;valore\n".repeat(8))), { contentType: "text/csv" });
+  return fileId;
+}
+
+test("(gara) la vecchia rifiutata mentre la nuova è rifiutata al controllo: i legami non restano mai su un file rifiutato", opts, async () => {
+  const { Client } = await import("pg");
+  // V1 da controllare con il suo legame; V2 la sostituisce con un caricamento diretto appena arrivato, che il controllo
+  // rifiuta (troppo grande).
+  const v1 = await scanPdf({ needIds: [await roomyNeed()] }, "modulo.pdf");
+  const [need] = await linksOf(v1);
+  const v2 = await oversizedReplacement(v1);
+  // Un'altra connessione tiene ferma la riga di V2 per un aggiornamento (non per la sua chiave: i legami possono ancora
+  // puntarle): il suo rifiuto al controllo parte e aspetta lì. Intanto V1 si rifiuta, e i suoi legami cercano la versione
+  // nuova in attesa.
+  const held = new Client({ connectionString: url });
+  await held.connect();
+  let rejectingNew: ReturnType<typeof templates.completeTemplateClientUpload> | null = null;
+  let rejectingOld: ReturnType<typeof templates.reviewTemplateFile> | null = null;
+  try {
+    await held.query("BEGIN");
+    await held.query("SELECT id FROM use_case_template_files WHERE id = $1 FOR NO KEY UPDATE", [v2]);
+    rejectingNew = templates.completeTemplateClientUpload(as("builder"), ids.useCase, { fileId: v2 }, ENV);
+    await waitFor(async () => (await waiting({ prefix: "WITH rejected AS" })) > 0, "il rifiuto di V2 aspetta la sua riga");
+    let settled = false;
+    rejectingOld = templates.reviewTemplateFile(as("analyst"), ids.useCase, v1, "rifiuta", ENV).finally(() => {
+      settled = true;
+    });
+    // Senza il lock dello use case nel rifiuto di V2, il rifiuto di V1 finisce adesso; con il lock, si mette in fila.
+    await waitFor(async () => settled || (await waiting("advisory")) > 0, "il rifiuto di V1 finisce o si mette in fila");
+  } finally {
+    await held.query("ROLLBACK");
+    await held.end();
+  }
+  const [second, first] = await Promise.all([rejectingNew!, rejectingOld!]);
+  assert.ok(second.ok && second.value.status === "rifiutato", JSON.stringify(second));
+  assert.ok(first.ok, JSON.stringify(first));
+  const dangling = await q(
+    `SELECT l.file_id::text AS file_id FROM use_case_template_links l JOIN use_case_template_files f ON f.id = l.file_id WHERE l.need_id = $1::uuid AND f.scan_status = 'rifiutato'`,
+    [need],
+  );
+  assert.deepEqual(dangling, [], "nessun legame su un file rifiutato");
+  assert.deepEqual([await linksOf(v1), await linksOf(v2)], [[], []], "le due versioni sono rifiutate: l'esigenza non ha più quel file");
+});
+
+test("(gara) la scadenza di una quarantena si mette in fila con le altre scritture dei file da compilare dello use case", opts, async () => {
+  const { Client } = await import("pg");
+  // Una versione nuova in quarantena da due ore (mai finita), di un file da compilare pulito.
+  const base = await templates.uploadTemplateFileServer(as("builder"), ids.useCase, { target: { needIds: [await roomyNeed()] }, fileName: "modulo-scaduto.csv", bytes: CLEAN }, ENV);
+  assert.ok(base.ok, JSON.stringify(base));
+  if (!base.ok) return;
+  const stale = await oversizedReplacement(base.value.fileId);
+  await q(`UPDATE use_case_template_files SET created_at = now() - interval '2 hours' WHERE id = $1::uuid`, [stale]);
+  // Un'altra connessione tiene il lock dello use case (come «Rifiuta il file» a metà): la scadenza aspetta.
+  const held = new Client({ connectionString: url });
+  await held.connect();
+  let waited = false;
+  let expiring: Promise<number> | null = null;
+  try {
+    await held.query("BEGIN");
+    await held.query("SELECT pg_advisory_xact_lock(hashtext('use_case_template_files'), hashtext($1))", [ids.useCase]);
+    let settled = false;
+    expiring = templates.cleanupPendingTemplateFiles(ENV, new Date()).finally(() => {
+      settled = true;
+    });
+    await waitFor(async () => settled || (await waiting("advisory")) > 0, "la scadenza finisce o si mette in fila");
+    waited = !settled;
+  } finally {
+    await held.query("ROLLBACK");
+    await held.end();
+  }
+  await expiring;
+  assert.equal(waited, true, "la scadenza prende il lock dello use case");
+  assert.deepEqual([(await fileRow(stale)).scan_status, (await fileRow(stale)).rejection_reason], ["rifiutato", "quarantena_scaduta"]);
+  assert.deepEqual(await linksOf(base.value.fileId), [(await linksOf(base.value.fileId))[0]], "la versione di adesso resta con il suo legame");
+});
