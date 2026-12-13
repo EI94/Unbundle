@@ -88,12 +88,19 @@ function taskRefOf(text: string): string {
   return /\bT-\d+\b/.exec(text)?.[0] ?? "";
 }
 
+/** (8.3b) Un percorso dentro il workspace (`/dashboard/<id>/…`), senza spazi, barre rovesciate né «..» che lo facciano uscire. */
+function insideWorkspace(workspaceId: string, path: string): boolean {
+  return path.startsWith(`/dashboard/${workspaceId}/`) && !/[\s\\]|\.\.|%2e/i.test(path);
+}
+
 /**
  * Dove porta una voce che non è della CI (la stessa regola di prima, `todoHref`). (8.0d) `caseOnly`: «Solo questo use
  * case» apre «Il tuo account» sull'Agent Factory, nel suo perimetro (la Home lo riporterebbe qui senza il foglio).
+ * (8.3b) Una voce `valore_*` porta dove dice il suo produttore, se resta nel workspace; se no, alla costruzione del caso.
  */
 export function factoryTodoHref(workspaceId: string, t: FactoryTodo, caseOnly = false): string {
   if (t.href) return t.href;
+  if (t.path !== undefined) return insideWorkspace(workspaceId, t.path) ? t.path : `/dashboard/${workspaceId}/casi-duso/${t.caseId}/costruzione`;
   if (t.kind === "collega") return caseOnly ? caseOnlyAccountHref(workspaceId, "claude") : accountHref(workspaceId, "claude");
   // (8.0d) «Togli …» apre «Chi costruisce» (il pannello del «⋯»); «Aggiungi … al team» porta al team del dossier, (8.0d-2)
   // con «Aggiungi una persona» aperto sulla persona (`?aggiungi=`, solo osservatore: il resto lo ricontrolla il server).
@@ -167,6 +174,12 @@ export function factoryTodoView(workspaceId: string, t: FactoryTodo, index: numb
       return { ...base, row: X.inUso, button: X.inUso, why: t.text };
     case "esercizio_chiave":
       return { ...base, row: X.chiave, button: X.chiave, why: t.text };
+    // (8.3b) Il valore e «migliora» (B2, B3, B5): il verbo breve lo scrive il produttore, la frase della specifica nel «?».
+    case "valore_misura":
+    case "valore_referente":
+    case "valore_costo":
+    case "valore_migliora":
+      return { ...base, row: t.button ?? t.text, button: t.button ?? t.text, why: t.text };
   }
 }
 
@@ -223,6 +236,12 @@ const TODO_URGENCY: Readonly<Record<string, number>> = {
   esercizio_giudizi: 1,
   esercizio_prova: 1,
   esercizio_in_uso: 1,
+  // (8.3b) La misura senza risposta, il referente che manca e il costo sopra la stima sono da decidere; «migliora» da
+  // migliorare, come le evals e il banco.
+  valore_misura: 1,
+  valore_referente: 1,
+  valore_costo: 1,
+  valore_migliora: 2,
 };
 
 /**

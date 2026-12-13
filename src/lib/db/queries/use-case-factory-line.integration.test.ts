@@ -1,0 +1,173 @@
+import test, { after, before } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+
+// La pagina «Agent Factory» con la 8.3b sul database di prova dell'hub (B4; il contratto in RILASCIO-8.3b-CONTRATTO.md §2 e
+// §B4), sui dati finti della 8.3b (`valore/fixtures.ts`, `valore/fixtures-sql.ts`):
+// - «Da fare per te» chiede le voci `valore_*` ai loro produttori (B2, B3, B5) sui casi della pagina di chi guarda, con chi
+//   guarda, i casi che costruisce e i domini di Lateral Space; tiene solo le voci di quei casi, con un tipo noto e una
+//   frase; un produttore che lancia non fa cadere la pagina; i produttori veri sono le tre cuciture del contratto.
+// Produttori finti (le cuciture di B2, B3 e B5 oggi rispondono vuoto); dati inventati.
+//
+// - Con scripts/use-case-test/run-db-tests.mjs (HUB_TEST_ISOLATED=true, database hub_<id> su 127.0.0.1).
+//   Dati sintetici, creati e cancellati qui.
+const url = process.env.DATABASE_URL;
+const enabled = process.env.HUB_TEST_ISOLATED === "true" && Boolean(url);
+if (enabled) {
+  const parsed = new URL(url!);
+  if (parsed.hostname !== "127.0.0.1" || process.env.UC_TEST_DATABASE_URL !== url) {
+    throw new Error("Hub DB tests need a loopback DATABASE_URL equal to UC_TEST_DATABASE_URL");
+  }
+  if (!/^\/hub_[a-z0-9][a-z0-9_]{0,39}$/.test(parsed.pathname)) {
+    throw new Error("Run this suite only on a package database hub_<id>");
+  }
+  if ((globalThis.fetch as { name?: string }).name !== "localNeonFetch") {
+    throw new Error("Preload scripts/uc-test/local-neon.cjs to reach the local test database");
+  }
+}
+const opts = { skip: !enabled };
+
+type Row = Record<string, unknown>;
+type Contract = typeof import("../../use-cases/valore/contract.ts");
+type ValueTodo = import("../../use-cases/valore/contract.ts").ValueTodo;
+type ValueTodoInput = import("../../use-cases/valore/contract.ts").ValueTodoInput;
+type Line = typeof import("./use-case-factory-line.ts");
+let q: (text: string, params?: unknown[]) => Promise<Row[]>;
+let exec: import("../uc-executor.ts").UcExecutor;
+let line: Line;
+let fx: typeof import("../../use-cases/valore/fixtures.ts");
+let kinds: Contract["VALUE_TODO_KINDS"];
+
+const suffix = randomBytes(3).toString("hex");
+const SUFFIX = suffix.toUpperCase();
+const MODEL_REPO = `Voltaen/agent-factory-modello-${suffix}`;
+const LS = ["ls.test"];
+const NOW = new Date("2027-04-10T10:00:00.000Z");
+const ids = { org: randomUUID(), ws: randomUUID(), template: randomUUID(), lead: randomUUID(), builder: randomUUID() };
+const useCase = new Map<string, string>();
+const dossier = new Map<string, string>();
+/** Il dossier dei casi finti: i quattro in esercizio «In rodaggio», gli altri come la loro stazione. */
+const STATUS: Record<string, string> = { "XX-0049": "stabilizzazione", "XX-0012": "stabilizzazione", "XX-0013": "stabilizzazione", "XX-0014": "stabilizzazione", "XX-0050": "in_sviluppo", "XX-0052": "pronto_sviluppo" };
+/** Chi costruisce: sviluppatore di Lateral Space in tre casi; il responsabile in tutti. */
+const BUILT = ["XX-0049", "XX-0014", "XX-0050"];
+
+/** Gli id dei dati finti diventano quelli del database: workspace, use case e casi, anche dentro i link. */
+function remap(text: string): string {
+  let out = text.split(fx.FIXTURE_WORKSPACE_ID).join(ids.ws);
+  for (const c of fx.FIXTURE_CASES) out = out.split(c.useCaseId).join(useCase.get(c.code)!).split(c.caseId).join(dossier.get(c.code)!);
+  return out;
+}
+const fixtureTodo = (kind: string): ValueTodo => {
+  const t = fx.FIXTURE_VALUE_TODOS.find((x) => x.kind === kind)!;
+  return { ...t, useCaseId: remap(t.useCaseId), href: remap(t.href) };
+};
+const codeOf = (useCaseId: string) => [...useCase.entries()].find(([, id]) => id === useCaseId)?.[0] ?? useCaseId;
+const valueItems = (todos: Awaited<ReturnType<Line["loadFactoryOverview"]>>["todos"]) =>
+  todos.filter((t) => (kinds as readonly string[]).includes(t.kind)).map((t) => `${t.kind}:${t.code}:${t.button ?? "-"}:${t.path === remap(fixtureTodo(t.kind).href) ? "link del produttore" : t.path}`);
+
+/** I produttori finti: la misura e il referente (B2), il costo che lancia (B3), «migliora» con voci da scartare (B5). */
+function producers(seen: ValueTodoInput[]) {
+  return [
+    async (_executor: unknown, input: ValueTodoInput) => {
+      seen.push(input);
+      return [fixtureTodo("valore_misura"), fixtureTodo("valore_referente")];
+    },
+    async () => {
+      throw new Error("guasto finto del produttore del costo");
+    },
+    async () => [
+      fixtureTodo("valore_migliora"),
+      { ...fixtureTodo("valore_migliora"), kind: "valore_altro" } as unknown as ValueTodo,
+      { ...fixtureTodo("valore_migliora"), text: "   " },
+      { ...fixtureTodo("valore_migliora"), useCaseId: randomUUID() },
+    ],
+  ] as unknown as Parameters<Line["loadFactoryOverview"]>[1]["valueTodoProducers"];
+}
+
+before(async () => {
+  if (!enabled) return;
+  const { neon } = await import("@neondatabase/serverless");
+  const sql = neon(url!);
+  q = (text, params = []) => sql.query(text, params) as Promise<Row[]>;
+  await (await import("../ensure-schema.ts")).ensureDbSchema();
+  exec = (await import("../uc-executor.ts")).ucExecutorForUrl(url!);
+  line = await import("./use-case-factory-line.ts");
+  fx = await import("../../use-cases/valore/fixtures.ts");
+  kinds = (await import("../../use-cases/valore/contract.ts")).VALUE_TODO_KINDS;
+  const fxSql = await import("../../use-cases/valore/fixtures-sql.ts");
+
+  await q(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'Organizzazione di prova 8.3b pagina', $2)`, [ids.org, `org-83b-pagina-${suffix}`]);
+  await q(`INSERT INTO workspaces (id, organization_id, name) VALUES ($1, $2, 'Cliente di prova 8.3b')`, [ids.ws, ids.org]);
+  for (const [person, email] of [["lead", `responsabile-${suffix}@ls.test`], ["builder", `sviluppo-${suffix}@ls.test`]] as const) {
+    await q(`INSERT INTO users (id, email, name, email_verified) VALUES ($1, $2, $3, now())`, [ids[person], email, `Persona ${person}`]);
+    await q(`INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'analyst'::member_role)`, [ids.ws, ids[person]]);
+  }
+  await q(
+    `INSERT INTO uc_templates (id, key, version, name, archetype, definition, definition_hash)
+     VALUES ($1::uuid, $2, '1.0.0', 'Template di prova 8.3b', 'prova', '{"confidential": false}'::jsonb, $3)`,
+    [ids.template, `prova.pagina83b_${suffix}`, randomBytes(32).toString("hex")],
+  );
+  for (const c of fx.FIXTURE_CASES) {
+    const uc = randomUUID();
+    const caseId = randomUUID();
+    useCase.set(c.code, uc);
+    dossier.set(c.code, caseId);
+    await q(`INSERT INTO use_cases (id, workspace_id, title, code) VALUES ($1, $2, $3, $4)`, [uc, ids.ws, c.title, c.code]);
+    await q(
+      `INSERT INTO uc_cases (id, workspace_id, organization_id, portfolio_use_case_id, template_id, template_version, code, title, status, setup_completed_at)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '1.0.0', $6, 'Dossier di prova 8.3b', $7, now())`,
+      [caseId, ids.ws, ids.org, uc, ids.template, `PG-${SUFFIX}-${c.code.slice(3)}`, STATUS[c.code]],
+    );
+    await q(`INSERT INTO uc_case_members (case_id, user_id, role) VALUES ($1, $2, 'ls_lead')`, [caseId, ids.lead]);
+    if (BUILT.includes(c.code)) await q(`INSERT INTO uc_case_members (case_id, user_id, role) VALUES ($1, $2, 'ls_sviluppatore')`, [caseId, ids.builder]);
+  }
+  for (const s of fxSql.valueFixtureStatements({ workspaceId: ids.ws, useCaseIds: fx.FIXTURE_CASES.map((c) => useCase.get(c.code)!), now: NOW, modelRepo: MODEL_REPO })) {
+    await q(s.text, [...s.params]);
+  }
+});
+
+after(async () => {
+  if (!enabled) return;
+  await q(`DELETE FROM factory_improvements WHERE workspace_id IS NULL AND repo = $1`, [MODEL_REPO]);
+  await q(`DELETE FROM workspaces WHERE id = $1`, [ids.ws]);
+  await q(`DELETE FROM uc_templates WHERE id = $1`, [ids.template]);
+  await q(`DELETE FROM organizations WHERE id = $1`, [ids.org]);
+  await q(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [[ids.lead, ids.builder]]);
+});
+
+test("le voci `valore_*`: chieste sui casi della pagina; solo quelle dei suoi casi; un produttore che lancia non fa cadere la pagina", opts, async () => {
+  const seen: ValueTodoInput[] = [];
+  const mine = await line.loadFactoryOverview(exec, { workspaceId: ids.ws, userId: ids.builder, seeAll: false, canSeeNeeds: true, lsDomains: LS, now: NOW, valueTodoProducers: producers(seen) });
+  assert.deepEqual(mine.cases.map((c) => c.code), ["XX-0014", "XX-0049", "XX-0050"]);
+  // Il produttore riceve i casi della pagina, i casi che chi guarda costruisce, chi guarda, i domini e l'istante.
+  assert.equal(seen.length, 1);
+  assert.deepEqual(
+    { ...seen[0], cases: seen[0].cases.map((c) => [c.code, c.useCaseId === useCase.get(c.code), c.caseId === dossier.get(c.code)]), builderOf: [...seen[0].builderOf].map(codeOf).sort() },
+    { workspaceId: ids.ws, userId: ids.builder, cases: [["XX-0014", true, true], ["XX-0049", true, true], ["XX-0050", true, true]], builderOf: BUILT.slice().sort(), lsDomains: LS, now: NOW },
+  );
+  assert.deepEqual(mine.builderOf.map(codeOf).sort(), BUILT.slice().sort());
+  // Il referente di XX-0013 non è dei suoi casi; il tipo sconosciuto, la frase vuota e il caso inventato restano fuori.
+  assert.deepEqual(valueItems(mine.todos), [
+    "valore_misura:XX-0014:Chiedi di nuovo la misura:link del produttore",
+    "valore_migliora:XX-0014:Lancia «migliora»:link del produttore",
+  ]);
+  const migliora = mine.todos.find((t) => t.kind === "valore_migliora");
+  assert.deepEqual([migliora?.text, migliora?.count, migliora?.caseId], [fixtureTodo("valore_migliora").text, 37, dossier.get("XX-0014")]);
+
+  // Il responsabile di tutti i casi: anche il referente di XX-0013; il costo (che lancia) mai.
+  const all = await line.loadFactoryOverview(exec, { workspaceId: ids.ws, userId: ids.lead, seeAll: false, canSeeNeeds: true, lsDomains: LS, now: NOW, valueTodoProducers: producers([]) });
+  assert.equal(all.cases.length, fx.FIXTURE_CASES.length);
+  assert.deepEqual(valueItems(all.todos), [
+    "valore_misura:XX-0014:Chiedi di nuovo la misura:link del produttore",
+    "valore_referente:XX-0013:Indica il referente:link del produttore",
+    "valore_migliora:XX-0014:Lancia «migliora»:link del produttore",
+  ]);
+
+  // Senza produttori finti: le tre cuciture del contratto (oggi rispondono vuoto).
+  assert.equal(line.VALUE_TODO_PRODUCERS.length, 3);
+  assert.equal(line.VALUE_TODO_PRODUCERS[0], (await import("./use-case-misura.ts")).measureTodos);
+  assert.equal(line.VALUE_TODO_PRODUCERS[1], (await import("./use-case-valore.ts")).costTodos);
+  assert.equal(line.VALUE_TODO_PRODUCERS[2], (await import("./factory-improvements.ts")).improvementTodos);
+  const plain = await line.loadFactoryOverview(exec, { workspaceId: ids.ws, userId: ids.lead, seeAll: false, canSeeNeeds: true, lsDomains: LS, now: NOW });
+  assert.ok(plain.todos.every((t) => !(kinds as readonly string[]).includes(t.kind)));
+});
