@@ -16,6 +16,7 @@ import {
 import { PROGRAM_LIMITS, PROGRAM_PROBE_SQL, type ProgramFactSource, type ProgramKpiDirection, type ProgramKpiKind } from "@/lib/db/use-case-hub-program-ddl";
 import { getAppUcExecutor } from "@/lib/db/uc-executor";
 import { listHubItems, viewerFromSession } from "@/lib/db/queries/use-case-hub";
+import { RATE_ERRORS, readProgramExercise, saveUsdEurRate } from "@/lib/db/queries/use-case-valore";
 import { getAiReadinessDashboard, getLatestAssessmentBundleByWorkspace, listResponsesByAssessment } from "@/lib/db/queries/ai-readiness";
 import { getStrategicGoalsByWorkspace } from "@/lib/db/queries/workspaces";
 import { getMaturityLevel } from "@/lib/ai-readiness/scoring";
@@ -26,11 +27,11 @@ import { lsReviewerRecipientsSql } from "@/lib/use-cases/case-alerts/sql";
 import { abilitiesForUseCase, type UseCaseViewer } from "@/lib/use-cases/permissions";
 import { romeToday } from "@/lib/use-cases/quarter";
 import { hubWorkspacesAmong, isUseCaseHubWorkspace } from "@/lib/use-cases/rollout";
-import type { ServiceResult } from "@/lib/use-cases/types";
+import type { IsoDate, ServiceResult } from "@/lib/use-cases/types";
 import type { HubItem } from "@/lib/use-cases/views";
 import { canManageWorkspaceSettings } from "@/lib/workspace-permissions";
 import type { Workspace } from "@/lib/db/schema";
-import type { CaseDevCost, ProgramCosts } from "@/lib/programma/curve";
+import type { CaseDevCost, ProgramCosts, ProgramExercise } from "@/lib/programma/curve";
 import type { IndexWeights } from "@/lib/programma/figures";
 import { catalogKpi, isMetricKey, kpiKeyOf, parseFormula, type StoredKpi, type StoredKpiValue } from "@/lib/programma/kpis";
 import type { LsCosts } from "@/lib/programma/inputs";
@@ -46,6 +47,9 @@ import { buildProgramView, snapshotMetrics, type ProgramInput, type ProgramSetti
  *   rilegge a ogni scrittura.
  * - **Niente persone**: la formazione arriva come totali, l'AI Readiness come livelli aggregati sopra soglia.
  * - Art. 15.4: nessun ordinamento, conteggio o raggruppamento per persona.
+ * - (8.3b) Il valore misurato arriva con le card (`listHubItems`); l'esercizio degli use case (il costo delle esecuzioni,
+ *   il cambio, la stima dei progetti: `readProgramExercise`) dà il mantenimento di quelli in uso. Il cambio da USD a euro
+ *   lo scrive solo Lateral Space (`saveProgramUsdEurRate`), in SQL: la colonna non sta in `schema.ts`.
  */
 
 const LOG_SCOPE = "programma";
@@ -272,17 +276,32 @@ async function snapshotsOf(workspaceId: string) {
   return rows.map((r) => ({ kind: r.kind, period: r.period, metrics: r.metrics }));
 }
 
+/**
+ * (8.3b) L'esercizio degli use case del programma (approvati, in realizzazione e in uso) per il mantenimento: null senza la
+ * 0046 o la 0045, o con una lettura che non riesce (una riga di log): il «Programma» resta quello di prima.
+ */
+async function exerciseOf(workspaceId: string, items: readonly HubItem[], today: string): Promise<ProgramExercise | null> {
+  const ids = items.filter((item) => item.phase === "realizzato").map((item) => item.id);
+  try {
+    return await readProgramExercise(await getAppUcExecutor(), workspaceId, ids, today as IsoDate);
+  } catch (error) {
+    logSafeError(LOG_SCOPE, "exercise_read_failed", error, { workspaceId });
+    return null;
+  }
+}
+
 /** I dati che servono a `buildProgramView`, per chi guarda (`viewer`) o per il cron. */
 async function programInput(workspace: Workspace, viewer: UseCaseViewer, opts: { now: Date; canEdit: boolean }): Promise<ProgramInput | null> {
   const list = await listHubItems(workspace.id, viewer, { now: opts.now });
   if (!list || list.projection === "contributore") return null;
-  const [settings, training, readiness, goals, kpis, snapshots] = await Promise.all([
+  const [settings, training, readiness, goals, kpis, snapshots, exercise] = await Promise.all([
     readProgramSettings(workspace.id),
     trainingTotals(workspace, opts.now),
     readinessOf(workspace.id),
     goalsOf(workspace.id),
     kpisOf(workspace.id),
     snapshotsOf(workspace.id),
+    exerciseOf(workspace.id, list.items, list.today),
   ]);
   return {
     workspaceId: workspace.id,
@@ -300,6 +319,7 @@ async function programInput(workspace: Workspace, viewer: UseCaseViewer, opts: {
     kpiValues: kpis.values,
     snapshots,
     viewer: { isLateralSpace: viewer.isLateralSpace, canEdit: opts.canEdit },
+    exercise,
   };
 }
 
@@ -431,6 +451,26 @@ export async function saveCaseDev(actor: ProgramActor, useCaseId: string, dev: {
     return { ok: true, value: true };
   } catch (error) {
     logSafeError(LOG_SCOPE, "case_dev_failed", error, { workspaceId: actor.workspaceId });
+    return retry();
+  }
+}
+
+/**
+ * (8.3b) Il cambio da USD a euro del «Programma», con cui i costi delle esecuzioni diventano euro (mantenimento, «Costa più
+ * del previsto»): un numero da 0 a 10 escluso lo zero, o null per tornare al predefinito. Solo Lateral Space, come i suoi
+ * costi; senza la 0046 «non ancora pronto».
+ */
+export async function saveProgramUsdEurRate(actor: ProgramActor, rate: number | null): Promise<Result<true>> {
+  const can = await writable(actor, canEditLsCosts);
+  if (!can.ok) return can;
+  try {
+    const saved = await saveUsdEurRate(await getAppUcExecutor(), { userId: actor.userId, isLateralSpace: actor.isLateralSpace }, actor.workspaceId, rate);
+    if (saved.ok) return { ok: true, value: true };
+    if (saved.code === "dati_non_validi") return invalid({ usdEurRate: RATE_ERRORS.invalid });
+    if (saved.code === "permesso_mancante") return denied();
+    return { ok: false, error: "area_spenta", message: RATE_ERRORS.unavailable };
+  } catch (error) {
+    logSafeError(LOG_SCOPE, "rate_failed", error, { workspaceId: actor.workspaceId });
     return retry();
   }
 }

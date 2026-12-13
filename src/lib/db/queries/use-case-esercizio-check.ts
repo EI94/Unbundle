@@ -14,6 +14,9 @@
  * Il cron (`runExerciseCron`) fa il controllo di ogni caso con l'agente al lavoro, poi la conservazione: esecuzioni e giudizi
  * 12 mesi, allarmi chiusi 24 mesi, chiavi finite 12 mesi.
  *
+ * (8.3b) «Costa più del previsto» porta il costo del mese (in dollari) in euro con il cambio che Lateral Space scrive nel
+ * «Programma» (`readUsdEurRate`), oppure con il predefinito della 8.3a: senza la 0046, o se la lettura non riesce.
+ *
  * Modulo senza import dell'app (`@/…`, `server-only`).
  */
 import { randomUUID } from "node:crypto";
@@ -28,6 +31,8 @@ import { runAgentKeysSweep } from "./use-case-agent-keys.ts";
 import { EXERCISE_FORMAT, RUN_COUNTS, countsOf, loadExerciseFacts, scopeFor, stateLockSql, stopStatements } from "./use-case-esercizio.ts";
 import { EXERCISE_AUDIENCE, exerciseEmailSql, exerciseNoticeSql, romeDaySql, type ExerciseTarget } from "./use-case-esercizio-notify.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
+import { readUsdEurRate } from "./use-case-valore.ts";
+import { effectiveUsdEurRate } from "../../use-cases/valore/misurato.ts";
 
 
 /** Che cosa ha fatto un controllo. */
@@ -126,6 +131,15 @@ WHERE ${runsOf} AND occurred_at >= (date_trunc('day', ${at} AT TIME ZONE 'Europe
   };
 }
 
+/** (8.3b) Il cambio da USD a euro del workspace: quello del «Programma», o il predefinito (anche se la lettura non riesce). */
+async function usdToEurOf(executor: UcExecutor, workspaceId: string): Promise<number> {
+  try {
+    return effectiveUsdEurRate(await readUsdEurRate(executor, workspaceId)).rate;
+  } catch {
+    return effectiveUsdEurRate(null).rate;
+  }
+}
+
 /** I giudici per le regole degli allarmi: le impostazioni e le misure, con lo stato di taratura. */
 function judgeFactsOf(f: ExerciseFacts): JudgeFacts[] {
   const keys = new Set([...(f.settings?.judges.map((j) => j.key) ?? []), ...f.judgeRows.map((r) => r.key)]);
@@ -188,6 +202,7 @@ export async function runExerciseCheck(executor: UcExecutor, target: ExerciseTar
       cost: { monthUsd: extras.cost.monthUsd, estimateMonthlyEur: facts.estimateMonthlyEur, perRun7: extras.cost.perRun7, perRun4w: extras.cost.perRun4w },
       latency: extras.latency,
       fallback: extras.fallback,
+      usdToEur: await usdToEurOf(executor, target.workspaceId),
     };
     const open = new Map(facts.alerts.map((a) => [alertKey(a.kind, a.judge), a]));
     // Il testo dell'allarme critico per lo storico del ritorno al gradino 2: uno nuovo o diventato critico, se no uno già aperto.

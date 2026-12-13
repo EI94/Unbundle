@@ -7,6 +7,9 @@ import { getWorkspaceScoringModel, normalizeScoringConfig } from "@/lib/db/queri
 import { ucLsDomains } from "@/lib/db/queries/uc-access";
 import { dossierSummaries, type DossierSummary } from "@/lib/db/queries/use-case-dossiers";
 import { getWorkspaceById } from "@/lib/db/queries/workspaces";
+import { readMeasuredValues } from "@/lib/db/queries/use-case-valore";
+import { getAppUcExecutor } from "@/lib/db/uc-executor";
+import { logSafeError } from "@/lib/log/safe-error";
 import { isLateralSpaceEmail } from "@/lib/uc/lateral-space";
 import { agentOfTitle, agentToneOf, paletteForTitles, workspaceAgentPalette, type AgentPalette, type AgentTone } from "@/lib/use-cases/agents";
 import { pendingAnswer, type InfoAnswer } from "@/lib/use-cases/answers";
@@ -20,6 +23,7 @@ import {
 import { phaseOfUseCase } from "@/lib/use-cases/phase";
 import { romeToday } from "@/lib/use-cases/quarter";
 import type { IsoDate } from "@/lib/use-cases/types";
+import type { MeasuredValue } from "@/lib/use-cases/valore/contract";
 import type { ValuationModel } from "@/lib/use-cases/valuation";
 import { originFollowsCurrentMonth, resolveValueParams, type ValueParams } from "@/lib/use-cases/value-model";
 import {
@@ -67,6 +71,12 @@ import {
  * la colonna non esce nemmeno dal database (`selectHubRows` con `withValueModel` falso). Le
  * ipotesi di calcolo del workspace (`config.valueParams`, `resolveValueParams`) vanno con le
  * figure ai revisori.
+ *
+ * (8.3b) Il valore misurato in esercizio (`readMeasuredValues`, la media dei mesi confermati dal
+ * referente, per 12) si legge solo per i revisori, cioè per chi vede già gli euro dello use case, e
+ * prende il posto della stima nella card: la lista, la scheda e l'export hanno la stessa cifra, e il
+ * «Programma» la legge da qui. Senza la 0046, o con una lettura che non riesce (una riga di log), le
+ * card restano alle stime.
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -131,6 +141,24 @@ async function readDossiers(workspaceId: string, useCaseIds: readonly string[], 
     status: read.ok ? "ok" : read.motivo,
     of: (useCaseId) => found.get(useCaseId.toLowerCase()) ?? null,
   };
+}
+
+// ─── Il valore misurato (8.3b) ───────────────────────────────────────
+
+/**
+ * Le schede con il loro valore misurato in esercizio (`HubSourceRow.measured`), solo per le proiezioni dei revisori. Una
+ * lettura che non riesce non fa cadere la pagina: le schede restano alle stime.
+ */
+async function withMeasured<R extends { id: string }>(workspaceId: string, rows: readonly R[], today: string): Promise<Array<R & { measured: MeasuredValue | null }>> {
+  let measured = new Map<string, MeasuredValue>();
+  if (rows.length > 0) {
+    try {
+      measured = await readMeasuredValues(await getAppUcExecutor(), workspaceId, rows.map((row) => row.id), today as IsoDate);
+    } catch (error) {
+      logSafeError("use-case-hub", "measured_read_failed", error, { workspaceId });
+    }
+  }
+  return rows.map((row) => ({ ...row, measured: measured.get(row.id.toLowerCase()) ?? null }));
 }
 
 // ─── Righe ───────────────────────────────────────────────────────────
@@ -303,7 +331,7 @@ export async function listHubItems(workspaceId: string, viewer: UseCaseViewer, o
     return { ...base, agents: paletteForTitles(palette, items), projection: "contributore", items };
   }
 
-  const items = rows.map((row) => projectHubItem(row, ctx, dossiers.of(row.id))).sort(compareWaiting);
+  const items = (await withMeasured(workspaceId, rows, ctx.today)).map((row) => projectHubItem(row, ctx, dossiers.of(row.id))).sort(compareWaiting);
   return {
     ...base,
     agents: workspaceAgentPalette(items),
@@ -438,7 +466,8 @@ export async function getUseCaseDetail(
     const answer = item.own ? pendingAnswer({ intake: row.intake, phase: item.phase, subState: item.subState }) : null;
     return { ...base, projection: "contributore", useCase: item, answer };
   }
-  const detail = projectUseCaseDetail(row, ctx, dossier);
+  const [measuredRow] = await withMeasured(workspaceId, [row], ctx.today);
+  const detail = projectUseCaseDetail(measuredRow, ctx, dossier);
   const figures = { model: ctx.model, costBands: ctx.costBands, esgEnabled: ctx.esgEnabled, valueParams: ctx.valueParams };
   if (abilities.projection === "gestore") {
     return { ...base, ...figures, projection: "gestore", useCase: { ...detail, proposer: await proposerDetails(row) } };
@@ -509,7 +538,7 @@ export async function exportUseCaseRows(workspaceId: string, viewer: UseCaseView
     rows.map((row) => row.id),
     viewer,
   );
-  const items = rows.map((row) => ({ row, item: projectHubItem(row, ctx, dossiers.of(row.id)) }));
+  const items = (await withMeasured(workspaceId, rows, ctx.today)).map((row) => ({ row, item: projectHubItem(row, ctx, dossiers.of(row.id)) }));
   items.sort((a, b) => byCode(a.item, b.item));
   return {
     rows: items.map(({ row, item }) => exportRow(item, row, ctx.costBands)),
