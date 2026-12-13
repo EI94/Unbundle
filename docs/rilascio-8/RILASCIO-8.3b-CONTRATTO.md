@@ -9,7 +9,7 @@ che la specifica lasciava aperte. Nessun nome di cliente: i casi sono `XX-0049`.
 
 | Pacchetto | Ramo (da `feat/rilascio-8-3b`, ultimo commit di B1) | Che cosa |
 |---|---|---|
-| B1 (fatto) | `feat/rilascio-8-3b` | 0046, sonda, self-heal, doctor, RUNBOOK §10.31 (la parte della migrazione), campanella (`misura`, `miglioramento`), questo contratto, gli stub, i dati finti |
+| B1 (fatto) | `feat/rilascio-8-3b` | 0046, sonda, self-heal, doctor, RUNBOOK §10.32 (la parte della migrazione), campanella (`misura`, `miglioramento`), questo contratto, gli stub, i dati finti |
 | B2 «Misura del mese» | `feat/8-3b-misura` | calcolo, cron, richiesta al referente, `/rispondi`, e-mail, promemoria, «Esercizio» › «Misura del mese», `unbundle misura` |
 | B3 «Valore misurato» | `feat/8-3b-valore` | card, Panoramica, «Programma» («di cui misurato», mantenimento, «Da rivedere», KPI, fotografie), il cambio scritto da Lateral Space |
 | B4 «Ricette» | `feat/8-3b-ricette` | pannello «Ricette», misure per ricetta, coda «ricetta vecchia»; **integra** nell'Agent Factory le voci e la coda di B2, B3, B5 |
@@ -22,9 +22,9 @@ Le prove pure stanno accanto ai moduli in `src/lib/use-cases/**` o `src/componen
 check`); quelle sul database si chiamano `*.integration.test.ts` (le prende `run-db-tests.mjs`). Un `*.test.ts` qualunque in
 `src/lib/db/queries/` non lo prende nessuno dei due.
 
-**Ordine:** nessun vincolo fra B2, B3, B4 e B5: ognuno lavora sui propri file e chiama le cuciture degli altri, che oggi
-rispondono neutro (§2). Si uniscono in `feat/rilascio-8-3b` in qualunque ordine; consigliato B2, B3, B5, poi B4 (che
-integra e vede tutto acceso). B6 (prove intere, revisioni, browser, RUNBOOK §10.31 «Che cosa cambia» e «Dopo il deploy»)
+**Ordine:** nessun vincolo fra B2, B3, B4 e B5: ognuno lavora sui propri file e chiama le cuciture degli altri, che con
+gli stub di B1 rispondevano neutro (§2). Si uniscono in `feat/rilascio-8-3b` in qualunque ordine; consigliato B2, B3, B5, poi B4 (che
+integra e vede tutto acceso). B6 (prove intere, revisioni, browser, RUNBOOK §10.32 «Che cosa cambia» e «Dopo il deploy»)
 viene dopo tutti.
 
 ## 1. I dati (0046, `src/lib/db/use-case-hub-valore-ddl.ts`)
@@ -41,7 +41,7 @@ viene dopo tutti.
   `src/lib/use-cases/valore/rows.ts`; la sonda `valoreStoreReady()` in `src/lib/db/queries/use-case-valore-ready.ts` (chi legge
   anche le sintesi chiede in più `esercizioStoreReady`). Con la sonda falsa: nessuna lettura delle cose nuove, niente errori.
 - Il vocabolario (stati, tipi, ambiti, limiti, rami ed etichette, `RECIPES_PANEL`, `MEASURE_ANCHOR`): `src/lib/use-cases/valore/vocab.ts`.
-- **Il ritorno indietro** (RUNBOOK §10.31): `VALORE_ROLLBACK_REVOKE_SQL` (le richieste vive con la sola misura: nessuna
+- **Il ritorno indietro** (RUNBOOK §10.32): `VALORE_ROLLBACK_REVOKE_SQL` (le richieste vive con la sola misura: nessuna
   domanda, nessuna conferma della 5.1) e poi `VALORE_ROLLBACK_SWEEP_SQL`. Se B2 dà a queste richieste altro, aggiorna la
   SQL e la sua prova (`use-case-hub-valore.integration.test.ts`).
 

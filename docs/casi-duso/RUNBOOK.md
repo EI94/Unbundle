@@ -1125,7 +1125,7 @@ Restano come prima: il controllo «si blocca quando rivela» per ogni raggruppam
 - «Cambia area» della persona che ha risposto, verso un'area fuori dalla domanda: con almeno una risposta in più della soglia nelle aree della domanda la scelta è spenta, «(non ora)», e il motivo dice «i conteggi di una domanda a scelta …»;
 - il testo di «Altro» non compare né nei risultati né nei file senza le risposte singole, e nel foglio «Risposte singole» non ci sono bozze.
 
-### 10.31 Rilascio 8.3b: «Valore e ricette» (0046)
+### 10.32 Rilascio 8.3b: «Valore e ricette» (0046)
 
 Specifica: `docs/rilascio-8/RILASCIO-8.3-SPEC.md` (§2.6, §2.7, §3, §4.3, §5); il contratto dei pacchetti B2-B5: `docs/rilascio-8/RILASCIO-8.3b-CONTRATTO.md`. La 8.3b prende la 0046 e `ENSURE_VERSION` 40: la 8.3a ha preso la 0045 e il 39.
 

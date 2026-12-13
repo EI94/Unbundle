@@ -10,7 +10,7 @@
  *   (`misura_del_mese`). Le tabelle del referente non cambiano: nessun modello nuovo nella coda delle e-mail.
  * - Una richiesta scaduta o revocata lascia le sue misure ancora `proposta` come `senza_risposta`. I promemoria di oggi
  *   (`promemoria_1`, `promemoria_2`) contano la misura come una domanda.
- * - **La regola del ritorno indietro** (`VALORE_ROLLBACK_REVOKE_SQL`, RUNBOOK §10.31): una richiesta «con la sola misura» è
+ * - **La regola del ritorno indietro** (`VALORE_ROLLBACK_REVOKE_SQL`, RUNBOOK §10.32): una richiesta «con la sola misura» è
  *   una richiesta con righe qui e senza domande né conferma della 5.1. Se B2 aggiunge altro a queste richieste, aggiorna
  *   quella SQL e la sua prova. (B2) Queste richieste portano solo la riga della richiesta, i link, l'e-mail `richiesta`, le
  *   voci dei promemoria e la Storia: niente domande, niente conferma; la SQL resta quella di B1.

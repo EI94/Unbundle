@@ -10,7 +10,7 @@
  *   `uc_gate_reviews`, o il primo passaggio del dossier a «In rodaggio» o oltre in `uc_events`); le modifiche unite e la
  *   spesa delle sessioni legate a loro (0033, 0031, come la 8.1b); gli esiti e il costo delle esecuzioni degli ultimi
  *   `RECIPE_RUNS_WINDOW_DAYS` giorni (0045). Solo conteggi e somme per caso: nessuna colonna sulla persona.
- * - Con la 0045 o la 0046 non pronte (le sonde): null, niente pannello, come dice il RUNBOOK §10.31. Una lettura che non
+ * - Con la 0045 o la 0046 non pronte (le sonde): null, niente pannello, come dice il RUNBOOK §10.32. Una lettura che non
  *   riesce la ferma la pagina (`.catch`), non qui.
  *
  * Modulo senza import dell'app (`@/…`, `server-only`).

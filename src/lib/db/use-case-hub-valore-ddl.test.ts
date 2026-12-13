@@ -275,9 +275,9 @@ test("use-case-admin doctor dice migrazione0046, solo da leggere", () => {
   assert.match(doctor, /migrazione0046: m0046,/);
 });
 
-test("RUNBOOK §10.31: la 0046 dal self-heal, la sonda, a mano solo di riserva, il ritorno indietro con la revoca e la pulizia", () => {
-  const start = runbook.indexOf("### 10.31 ");
-  assert.notEqual(start, -1, "manca §10.31");
+test("RUNBOOK §10.32: la 0046 dal self-heal, la sonda, a mano solo di riserva, il ritorno indietro con la revoca e la pulizia", () => {
+  const start = runbook.indexOf("### 10.32 ");
+  assert.notEqual(start, -1, "manca §10.32");
   const next = runbook.indexOf("\n### ", start + 1);
   const section = runbook.slice(start, next === -1 ? undefined : next);
   assert.match(section, /0046/);

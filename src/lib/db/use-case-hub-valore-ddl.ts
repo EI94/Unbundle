@@ -177,7 +177,7 @@ END $$;`,
   notificationKindsWideningDdl(USE_CASE_NOTIFICATION_KINDS_0046),
 ]);
 
-// ─── Ritorno indietro (RUNBOOK §10.31) ───────────────────────────────
+// ─── Ritorno indietro (RUNBOOK §10.32) ───────────────────────────────
 
 /**
  * Prima del Promote del deploy di prima (e di nuovo subito dopo), dopo {@link VALORE_ROLLBACK_REVOKE_SQL}: il codice di
