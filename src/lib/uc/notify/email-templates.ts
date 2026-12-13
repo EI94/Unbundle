@@ -127,7 +127,8 @@ export type EmailInput =
   // (8.1b) Una pull request di un caso è pronta da rivedere: al team che costruisce, tranne chi ha il compito.
   | (CaseRef & { template: "pr_da_rivedere"; ref: string | null; repo: string; pr: number; link: string })
   // (8.1b) Ci sono proposte di compito da decidere (da GitHub): al team che costruisce.
-  | (CaseRef & { template: "compito_proposto"; link: string })
+  // (8.1b) `from`: da dove arriva la proposta («slack» da «Proponi come compito»); senza, GitHub.
+  | (CaseRef & { template: "compito_proposto"; link: string; from?: "github" | "slack" })
   // (8.2a) Il banco di prova consiglia un altro modello per un ruolo: al team che costruisce, tranne chi l'ha lanciato.
   // `model`: il nome del catalogo («Claude Haiku 5.5»); null per un modello fuori dal catalogo, che non si scrive mai.
   | (CaseRef & { template: "banco_consiglio"; role: string; model: string | null; link: string })
@@ -564,7 +565,7 @@ export function renderEmail(input: EmailInput, brand?: EmailBrand, options: Emai
       const link = checkEmailLink(input.link, "dashboard");
       return out(caseSubject(input, "proposta di compito"), [
         { p: "Buongiorno," },
-        { p: `per il caso d'uso «${oneLine(input.caseTitle, 120)}» è arrivata da GitHub una proposta di compito.` },
+        { p: `per il caso d'uso «${oneLine(input.caseTitle, 120)}» è arrivata da ${input.from === "slack" ? "Slack" : "GitHub"} una proposta di compito.` },
         { p: "Da sola non diventa un compito: nei compiti del progetto la accetti (nasce il compito, da prendere) o la scarti." },
         { link: { href: link, label: "Apri il progetto" } },
         builderFooter(input),

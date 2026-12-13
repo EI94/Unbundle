@@ -3,7 +3,8 @@ import "server-only";
  * Le proposte di compito (rilascio 8.1b, docs/rilascio-8/RILASCIO-8.1-COSTRUZIONE.md §2, 8.1b).
  *
  * - **Da dove:** un'issue di GitHub, o un commento `/compito`, nel repository di un caso (il webhook, con
- *   `proposalStatements`); più avanti da Slack. Il titolo passa lo stesso controllo dei testi del team (`checkLsText`).
+ *   `proposalStatements`); oppure un messaggio di Slack con «Proponi come compito» (`use-case-slack-proposals.ts`). Il
+ *   titolo passa lo stesso controllo (`proposalTitleAllowed`, in `proposal-text.ts`).
  * - **Chi decide:** una persona che costruisce il caso (dalla 8.0c anche da fuori Lateral Space). «Accetta» fa nascere
  *   il compito T-n (da prendere, con la sorgente della proposta); «Scarta» la chiude. Una proposta si decide una volta sola.
  * - **Avvisi:** una proposta nuova va al team che costruisce (campanella ed e-mail, una al giorno per caso); un
@@ -15,7 +16,7 @@ import type { UcExecutor } from "@/lib/db/uc-executor";
 import type { FactoryTarget } from "@/lib/db/queries/use-case-factory";
 import { PROPOSALS_PROBE_SQL, PROPOSAL_LIMITS, type ProposalSource, type ProposalStatus } from "@/lib/db/use-case-hub-proposals-ddl";
 import { projectApproved, projectVersionSql, tasksLock } from "@/lib/db/queries/use-case-tasks";
-import { NOBODY, notifyTask } from "@/lib/db/queries/use-case-tasks-notices";
+import { NOBODY, notifyTask, type TaskActor } from "@/lib/db/queries/use-case-tasks-notices";
 import { buildsCaseSql, loadBuilderScope, type BuilderScope } from "@/lib/db/queries/use-case-builders";
 import { ucLsDomains } from "@/lib/db/queries/uc-access";
 import { cast, raw, toStatement, ucSql, type SqlFragment, type UcStatement } from "@/lib/uc/sql/statement";
@@ -68,28 +69,36 @@ LIMIT 100`),
 }
 
 /**
- * Gli statement di una proposta nuova: la riga (una per origine, `ON CONFLICT DO NOTHING`) e l'avviso a chi costruisce il
- * caso (`builders`, letto da chi chiama), solo se la riga è nata in questa transazione. `when`: una condizione in più (la
- * consegna di GitHub è nuova).
+ * Gli statement di una proposta nuova: la riga (una per origine, `ON CONFLICT DO NOTHING`; il primo risultato ha l'`id`
+ * solo se è nata qui) e l'avviso a chi costruisce il caso (`builders`, letto da chi chiama), solo se la riga è nata in
+ * questa transazione. `when`: una condizione in più (la consegna di GitHub è nuova; il messaggio di Slack non è già tra le
+ * proposte). `existingTaskId`: il compito che c'è già, se lo dice lo smistatore (vale solo un compito dello stesso use
+ * case, altrimenti resta vuoto). `actor`: chi propone, se è una persona di Unbundle (Slack), non riceve l'avviso della sua
+ * proposta; non si salva mai (art. 15.4).
  */
 export function proposalStatements(
   target: FactoryTarget,
-  input: { source: ProposalSource; externalKey: string; title: string; area?: string | null; link: string | null },
+  input: { source: ProposalSource; externalKey: string; title: string; area?: string | null; link: string | null; existingTaskId?: string | null },
   when: SqlFragment,
   builders: BuilderScope,
+  actor: TaskActor = NOBODY,
 ): UcStatement[] {
   const ws = cast(target.workspaceId, "uuid");
   const uc = cast(target.useCaseId, "uuid");
   const key = cast(input.externalKey.slice(0, PROPOSAL_LIMITS.externalKey), "text");
   const created = ucSql`EXISTS (SELECT 1 FROM use_case_task_proposals x WHERE x.use_case_id = ${uc} AND x.external_key = ${key} AND x.created_at = now())`;
+  const existing = input.existingTaskId
+    ? ucSql`(SELECT t.id FROM use_case_tasks t WHERE t.id = ${cast(input.existingTaskId, "uuid")} AND t.use_case_id = ${uc} AND t.workspace_id = ${ws})`
+    : raw("NULL::uuid");
   return [
-    toStatement(ucSql`INSERT INTO use_case_task_proposals (use_case_id, workspace_id, source, external_key, title, area, link)
+    toStatement(ucSql`INSERT INTO use_case_task_proposals (use_case_id, workspace_id, source, external_key, title, area, link, existing_task_id)
 SELECT ${uc}, ${ws}, ${cast(input.source, "text")}, ${key}, ${cast(cutText(input.title.trim(), PROPOSAL_LIMITS.title), "text")},
-  ${cast(input.area ? cutText(input.area, PROPOSAL_LIMITS.area) : null, "text")}, ${cast(input.link, "text")}
+  ${cast(input.area ? cutText(input.area, PROPOSAL_LIMITS.area) : null, "text")}, ${cast(input.link, "text")}, ${existing}
 WHERE ${when}
   AND (SELECT count(*) FROM use_case_task_proposals o WHERE o.use_case_id = ${uc} AND o.status = 'proposta') < ${cast(OPEN_PROPOSALS_MAX, "int")}
-ON CONFLICT (use_case_id, external_key) DO NOTHING`),
-    ...notifyTask(target, "compito_proposto", { builders }, NOBODY, new Date(), null, created),
+ON CONFLICT (use_case_id, external_key) DO NOTHING
+RETURNING id`),
+    ...notifyTask(target, "compito_proposto", { builders }, actor, new Date(), null, created, input.source === "slack" ? { from: "slack" } : {}),
   ];
 }
 
