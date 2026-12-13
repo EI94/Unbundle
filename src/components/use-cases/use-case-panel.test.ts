@@ -77,3 +77,10 @@ test("(rilascio 10, §3.4) «Cosa serve · N»: la riga della scheda (`needsRowO
   // La pagina passa le senza risposta di «Raccolta informazioni», la stessa lettura dei chip e del passo del pannello.
   assert.ok(HUB.includes("unanswered: data.info?.[panelItem.id.toLowerCase()]?.counts.unanswered ?? 0,"), "hub.tsx");
 });
+
+test("(8.3b) il pannello: con il valore misurato in esercizio, sotto la cifra da dove viene (i mesi e la conferma)", () => {
+  const line = PANEL.slice(PANEL.indexOf("function PanelValueLine("), PANEL.indexOf("function PanelCostLine("));
+  assert.match(line, /const measured = value\?\.perYear\?\.source === "misurato" && value\.measured \? measuredSourceText\(value\.measured\) : null;/);
+  assert.match(line, /<p data-slot="value-measured" className="text-xs text-muted-foreground">\s*\{keepTogether\(measured\)\}/);
+  assert.match(line, /data-source=\{value\?\.perYear\?\.source\}/);
+});

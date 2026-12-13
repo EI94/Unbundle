@@ -96,3 +96,20 @@ test("forma lunga senza euro: «Alto · 3,8» con la fonte del punteggio", () =>
   assert.match(html, /data-source="ai"[^>]*>AI</);
   assert.equal(sourcesOf(html), 1);
 });
+
+test("(8.3b) il valore misurato in esercizio dice la sua fonte, anche con «Benefici e costi»; nella scheda i mesi e la conferma", () => {
+  const measured = { months: ["2027-01", "2027-02", "2027-03"] as import("../../lib/use-cases/value-model.ts").MonthCode[], confirmedOn: "2027-04-03" as import("../../lib/use-cases/types.ts").IsoDate };
+  const value: ValueParts = { score: 4, word: "alto", source: "team", perYear: { amount: 739_200, source: "misurato" }, benefits: counted(), measured };
+  // Nel pannello e nella matrice: la cifra misurata con «misurato», anche se la scheda ha «Benefici e costi».
+  const short = render({ value, withSource: true });
+  assert.equal(textOf(short), "739.200 €/anno\u00a0· misurato");
+  assert.match(short, /data-source="misurato"/);
+  // Nella scheda: la cifra grande e, sotto, da dove viene.
+  const long = render({ value, form: "lunga" });
+  const spaced = textOf(long).replace(/\u00a0/g, " ");
+  assert.ok(spaced.includes("739.200 € all'anno"), spaced);
+  assert.ok(spaced.includes("Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04"), spaced);
+  assert.match(long, /data-source="misurato"/);
+  // Le cifre del team restano come prima: con «Benefici e costi» senza fonte.
+  assert.equal(sourcesOf(render({ value: { ...value, perYear: { amount: 12_250, source: "team" }, measured: undefined }, withSource: true })), 0);
+});

@@ -1,6 +1,7 @@
 import {
   formatEuro,
   hasValueText,
+  measuredSourceText,
   perYearText,
   shownPerYear,
   valueScreenLongText,
@@ -63,8 +64,14 @@ export function ValueFigure({ value, form = "corta", withLabel = false, withSour
         <div>
           <span className={cn("text-xl font-semibold tracking-tight", grey && "text-muted-foreground")}>{keepTogether(valueScreenLongText(value))}</span>
         </div>
-        {/* La fonte sulla riga sotto la cifra, come per il costo: lo stesso posto per le due cifre. */}
-        {euro ? (
+        {/* La fonte sulla riga sotto la cifra, come per il costo: lo stesso posto per le due cifre. (8.3b) Il valore misurato dice anche i mesi e il giorno della conferma. */}
+        {euro?.source === "misurato" && value?.measured ? (
+          <div data-slot="figure-source">
+            <span data-source="misurato" className="text-xs text-muted-foreground">
+              {keepTogether(measuredSourceText(value.measured))}
+            </span>
+          </div>
+        ) : euro ? (
           <div data-slot="figure-source">
             <SourceTag figure="valore_anno" source={euro.source} form="lunga" />
           </div>
@@ -89,7 +96,7 @@ export function ValueFigure({ value, form = "corta", withLabel = false, withSour
     <span data-figure="valore" data-estimated={estimated ? "true" : undefined} className={cn("text-sm", className)}>
       {withLabel && <span className="text-muted-foreground">{VALUE_LABEL}: </span>}
       <span className={cn("whitespace-nowrap", grey ? "text-muted-foreground" : "font-medium")}>{text}</span>
-      {withSource && !value?.benefits && (euro || value?.source) ? (
+      {withSource && (euro?.source === "misurato" || (!value?.benefits && (euro || value?.source))) ? (
         <>
           <span className="text-muted-foreground">{SCREEN_SEPARATOR}</span>
           {euro ? <SourceTag figure="valore_anno" source={euro.source} /> : value?.source ? <SourceTag figure="valore" source={value.source} /> : null}

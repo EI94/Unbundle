@@ -1375,14 +1375,15 @@ export function impactView({ value, cost, valueModel, params, unofficial }: Impa
 /**
  * Quando rientra l'avvio, con i benefici contati e i costi di «Benefici e costi» (la stessa
  * formula del pareggio del dossier): mesi = avvio / ((beneficio − ricorrenti) / 12). Solo con
- * benefici contati non del dossier e un costo d'avvio stimato dal team maggiore di zero;
+ * benefici contati non del dossier né misurati in esercizio (8.3b) e un costo d'avvio stimato dal team maggiore di zero;
  * altrimenti null. Con giorni di sviluppo e una giornata a 0 € la frase lo dice.
  */
 export function paybackText({ value, cost, valueModel, params }: Omit<ImpactInput, "unofficial">): string | null {
   const t = GUIDED_TEXT.payback;
   const benefits = value?.benefits;
   if (!benefits || benefits.state !== "contato") return null;
-  if (value?.perYear?.source === "dossier") return null;
+  // Il dossier ha il suo conto; (8.3b) il valore misurato in esercizio non è la stima da cui viene il pareggio.
+  if (value?.perYear?.source === "dossier" || value?.perYear?.source === "misurato") return null;
   if (!cost || cost.source !== "stima" || cost.amount === null || !(cost.amount > 0)) return null;
   const net = benefits.benefitEur - (cost.runEurYear ?? 0);
   if (!(net > 0)) return t.notCovered;

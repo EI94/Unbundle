@@ -662,6 +662,7 @@ test("paybackText: meno di un mese, circa 2 mesi, un mese, costi non coperti, ol
   assert.equal(at(0, 0), null, "avvio a 0 €");
   assert.equal(paybackText({ value: SAMPLE_VALUE, cost: { ...SAMPLE_COST, source: "team_importo" }, valueModel: SAMPLE_MODEL, params: PARAMS }), null, "costo non di «Benefici e costi»");
   assert.equal(paybackText({ value: { ...SAMPLE_VALUE, perYear: { amount: 10_500, source: "dossier" } }, cost: SAMPLE_COST, valueModel: SAMPLE_MODEL, params: PARAMS }), null, "euro del dossier: il pareggio è del dossier");
+  assert.equal(paybackText({ value: { ...SAMPLE_VALUE, perYear: { amount: 10_500, source: "misurato" } }, cost: SAMPLE_COST, valueModel: SAMPLE_MODEL, params: PARAMS }), null, "(8.3b) euro misurati in esercizio: il pareggio della stima non vale per loro");
   assert.equal(paybackText({ value: { ...SAMPLE_VALUE, benefits: { state: "da_misurare", benefitEur: 0, pendingEur: 100, hours: 0 } }, cost: SAMPLE_COST, valueModel: SAMPLE_MODEL, params: PARAMS }), null);
   assert.equal(paybackText({ value: SAMPLE_VALUE, cost: null, valueModel: SAMPLE_MODEL, params: PARAMS }), null);
 });

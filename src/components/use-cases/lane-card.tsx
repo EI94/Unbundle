@@ -7,12 +7,13 @@ import { formatMonthYear, perYearText, shownPerYear, type ValueParts } from "@/l
 import type { ReferentStateKey } from "@/lib/use-cases/referent/use-case-state";
 import { EXERCISE_CARD_TEXT } from "@/lib/use-cases/esercizio/text";
 import { cardReferentState, laneBarWidth, laneValueView, type LaneKey } from "@/lib/use-cases/lanes";
-import { keepTogether } from "@/lib/use-cases/line-breaks";
+import { SCREEN_SEPARATOR, keepTogether } from "@/lib/use-cases/line-breaks";
 import { EXPIRED_TAG, isContributorItem, type AnyHubItem, type HubItem } from "@/lib/use-cases/views";
 import { cn } from "@/lib/utils";
 import { AGENT_BAR_CLASS, AgentTag, NEUTRAL_BAR_CLASS } from "./agent-tag";
 import { CostFigure } from "./cost-figure";
 import { ReferentChip } from "./referent-chip";
+import { SourceTag } from "./source-tag";
 import { PhasePill } from "./phase-pill";
 import { CodeLabel, shownPhaseLabel, subStateText, visibleCode } from "./use-case-row";
 import { ValueFigure } from "./value-figure";
@@ -150,7 +151,8 @@ function ReviewerDetails({
   }
   if (place === "realizzati") {
     const month = item.realizedOn ? formatMonthYear(item.realizedOn) : null;
-    const perYear = perYearText(shownPerYear(item.value));
+    const shown = shownPerYear(item.value);
+    const perYear = perYearText(shown);
     return (
       <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         <span className="font-medium text-foreground">
@@ -158,8 +160,9 @@ function ReviewerDetails({
           {month ? <span className="font-normal text-muted-foreground">{keepTogether(` · ${month}`)}</span> : null}
         </span>
         {perYear ? (
-          <span data-figure="valore" className="text-muted-foreground tabular-nums">
+          <span data-figure="valore" data-source={shown?.source} className="text-muted-foreground tabular-nums">
             {keepTogether(perYear)}
+            <MeasuredTag value={item.value} />
           </span>
         ) : null}
       </span>
@@ -168,6 +171,20 @@ function ReviewerDetails({
   // Nelle corsie: la barra, poi il Valore e, a destra, il costo di «Da costruire» senza la fonte (D7).
   const cost = item.kind === "da_costruire" ? <CostFigure cost={item.cost} bands={bands} form="avvio" withSource={false} className="text-right" /> : null;
   return <LaneValue value={item.value} tone={tone} barScale={barScale} cost={cost} />;
+}
+
+/**
+ * (8.3b) La card dice la fonte quando il valore è misurato in esercizio: «739.200 € all'anno · misurato». Le cifre del team
+ * restano come prima, senza fonte.
+ */
+function MeasuredTag({ value }: { value: ValueParts }) {
+  if (shownPerYear(value)?.source !== "misurato") return null;
+  return (
+    <>
+      <span className="text-muted-foreground">{SCREEN_SEPARATOR}</span>
+      <SourceTag figure="valore_anno" source="misurato" />
+    </>
+  );
 }
 
 /**
@@ -193,6 +210,7 @@ function LaneValue({ value, tone, barScale, cost }: { value: ValueParts; tone: A
         ) : (
           <span data-figure="valore" className={counted ? "min-w-0 text-xs font-medium text-foreground tabular-nums" : "min-w-0 text-xs text-muted-foreground tabular-nums"}>
             {keepTogether(view.text)}
+            <MeasuredTag value={value} />
           </span>
         )}
         {cost}

@@ -95,6 +95,23 @@ test("«Valore»: il numero grande, una riga con il costo, la sua fonte e il par
   assert.doesNotMatch(valore(teamValue, estimateCost, { canEdit: false }), /valore-modifica/);
 });
 
+test("(8.3b) «Valore» con il valore misurato in esercizio: la cifra misurata e da dove viene; niente pareggio né ore della stima sotto", () => {
+  const measured: ValueFigure = {
+    ...teamValue,
+    perYear: { amount: 739_200, source: "misurato" },
+    benefits: { state: "contato", benefitEur: 46_000, pendingEur: 0, hours: 1_250 },
+    measured: { months: ["2027-01", "2027-02", "2027-03"], confirmedOn: "2027-04-03" },
+  };
+  const html = valore(measured, estimateCost);
+  assert.match(html, /data-figure="valore" data-source="misurato"/);
+  assert.match(html, /data-slot="big-number-value"[^>]*>739\.200 €<\/p>/);
+  const note = text(/<p data-slot="big-number-note"[\s\S]*?<\/p>/.exec(html)?.[0] ?? "");
+  assert.equal(note, "Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04");
+  const all = text(html);
+  assert.ok(!all.includes("1.250 ore") && !all.includes("pareggio"), all);
+  assert.ok(all.includes("Costo 30.000 €"), "il costo resta");
+});
+
 test("«Valore» con una fascia: «Costo di realizzazione: da 25.000 a 65.000 € · fascia del team», «fascia» una volta sola", () => {
   const band: CostFigure = { source: "team_fascia", amount: null, band: 2, bandLabel: "Da 25.000 a 65.000 €", fromBand: true, position: 2, referenceEur: 65_000 };
   const line = text(/<p data-slot="valore-riga"[\s\S]*?<\/p>/.exec(valore({ ...teamValue, benefits: null }, band))?.[0] ?? "");

@@ -315,6 +315,22 @@ test("(rilascio 10) «In uso»: una piega chiusa con il riepilogo, l'ancora di p
   assert.ok(textOf(theirs).includes(`In uso1${N}use${N}case`) && !theirs.includes("€"), textOf(theirs));
 });
 
+test("(8.3b) la card in uso dice la fonte del valore misurato in esercizio; le cifre del team restano senza fonte", () => {
+  const measured: ValueParts = { ...NO_VALUE, perYear: { amount: 739_200, source: "misurato" }, measured: { months: ["2027-01", "2027-02", "2027-03"], confirmedOn: "2027-04-03" } };
+  const inUse = hub({ title: "Misurato", phase: "realizzato", subState: "realizzato", phaseLabel: "Realizzato", realizedOn: "2026-09-10", value: measured });
+  const team = hub({ title: "Stimato", phase: "realizzato", subState: "realizzato", phaseLabel: "Realizzato", realizedOn: "2026-08-10", value: counted(8_000) });
+  const html = render([inUse, team], { barScale: 8_000 });
+  const card = cardOf(html, inUse.id);
+  assert.ok(textOf(card).includes(`739.200${N}€${N}all'anno${N}· misurato`), textOf(card));
+  assert.match(card, /data-figure="valore" data-source="misurato"/);
+  assert.match(card, /<span data-source="misurato" class="[^"]*">misurato<\/span>/);
+  const plain = cardOf(html, team.id);
+  assert.ok(textOf(plain).includes(`8.000${N}€${N}all'anno`) && !textOf(plain).includes("team") && !textOf(plain).includes("misurato"), textOf(plain));
+  // «In uso» somma le cifre come le scrivono le card.
+  const fold = html.slice(html.indexOf('<section id="panoramica-realizzati"'));
+  assert.ok(textOf(fold).startsWith(`In uso2${N}use${N}case${N}· 747.200${N}€${N}all'anno`), textOf(fold).slice(0, 60));
+});
+
 test("vuoti: «Niente in programma, per ora»; con i filtri «Niente in programma con questi filtri.», o «Nessuno use case con questi filtri.» senza schede", () => {
   const decide = hub({ phase: "da_valutare", subState: "nuova", phaseLabel: "Da valutare · Nuova" });
   assert.ok(render([decide]).includes("Niente in programma, per ora"));
