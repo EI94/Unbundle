@@ -35,6 +35,7 @@ import {
 } from "@/lib/db/queries/use-case-referent-base";
 import { createReferentDispatchStore, runReferentDispatchWith } from "@/lib/db/queries/use-case-referent-dispatch";
 import { processReferentSuggestions } from "@/lib/db/queries/use-case-referent-ai";
+import { measureOnlySql, measureStoreReady, openMeasuresCountSql, runMeasureCron } from "@/lib/db/queries/use-case-misura";
 import { REFERENT_AI_LIMITS, referentAiSuggestionsOn } from "@/lib/use-cases/referent/ai-followup";
 import { cleanupPendingFiles, deleteFileObjects, collectDeletedFileRows } from "@/lib/db/queries/use-case-referent-files";
 import { cleanupPendingTemplateFiles, readUseCaseTemplates } from "@/lib/db/queries/use-case-template-files";
@@ -453,7 +454,12 @@ function requestRowOf(r: UcRow, now: Date): RequestRow | null {
  */
 const sentOnly = (column: string) => `CASE WHEN k.submitted_at IS NOT NULL THEN ${column} END`;
 
-function requestsSql(workspaceId: string, useCaseId: string): UcStatement {
+/**
+ * Le richieste dello use case per il pannello. (Rilascio 8.3b) Con la 0046 (`measures`) senza quelle che portano solo la misura
+ * del mese: il team le segue in «Esercizio» › «Misura del mese», non tra le richieste di «Cosa serve».
+ */
+function requestsSql(workspaceId: string, useCaseId: string, measures = false): UcStatement {
+  const measureOnly = measures ? ucSql` AND NOT ${measureOnlySql("r")}` : raw("");
   return toStatement(ucSql`SELECT r.id, r.version, r.contact_id, r.status, r.created_at, r.sent_at, r.expires_at, r.last_email_at, r.last_reminder_at, r.reminder_count,
   r.completed_at, r.expired_at, r.revoked_at, r.reopened_at,
   c.display_name AS contact_name, c.role_label, c.email AS contact_email, (c.is_active AND c.anonymized_at IS NULL) AS contact_active,
@@ -474,7 +480,7 @@ function requestsSql(workspaceId: string, useCaseId: string): UcStatement {
 FROM use_case_referent_requests r
 LEFT JOIN uc_contacts c ON c.id = r.contact_id AND c.workspace_id = r.workspace_id
 LEFT JOIN use_case_referent_checks k ON k.request_id = r.id
-WHERE r.workspace_id = ${cast(workspaceId, "uuid")} AND r.use_case_id = ${cast(useCaseId, "uuid")}
+WHERE r.workspace_id = ${cast(workspaceId, "uuid")} AND r.use_case_id = ${cast(useCaseId, "uuid")}${measureOnly}
 ORDER BY r.created_at DESC, r.id
 LIMIT ${cast(RESULT_CAP, "int")}`);
 }
@@ -598,8 +604,9 @@ export async function loadUseCaseReferentPanel(i: {
     if (!card) return emptyPanel(false, canAsk);
     const cardNeeds = [...i.needs.requirements, ...i.needs.steps];
     const requirementIds = i.needs.requirements.map((n) => n.id.toLowerCase());
+    const measures = await measureStoreReady(executor);
     const [requestRows, contactRows, liveRows, answerRows, fileRows, keyRows, expiredRows, benefitRows, threadMessageRows, suggestionRows] = await executor.batch([
-      requestsSql(ws, uc),
+      requestsSql(ws, uc, measures),
       contactsSql(ws),
       liveOnUseCaseSql(ws, uc),
       answersSql(ws, uc),
@@ -2284,6 +2291,15 @@ export interface ReferentCronCounts {
   readinessAlertsSent: number;
   readinessAlertsHeld: number;
   readinessAlertsCancelled: number;
+  /**
+   * (0046, rilascio 8.3b) La misura del mese: le righe preparate, le richieste nuove con la sola misura, le misure entrate in una
+   * richiesta viva, gli use case senza referente, le misure passate senza risposta.
+   */
+  measuresPrepared: number;
+  measureRequests: number;
+  measuresJoined: number;
+  measuresNoReferent: number;
+  measuresUnanswered: number;
 }
 
 async function eachBatch(executor: UcExecutor, groups: readonly (readonly UcStatement[])[], counts: ReferentCronCounts, op: string): Promise<number> {
@@ -2359,8 +2375,16 @@ export async function runReferentCron(o: { env: Env; now?: Date; mailer?: UcMail
     readinessAlertsSent: 0,
     readinessAlertsHeld: 0,
     readinessAlertsCancelled: 0,
+    measuresPrepared: 0,
+    measureRequests: 0,
+    measuresJoined: 0,
+    measuresNoReferent: 0,
+    measuresUnanswered: 0,
   };
   const executor = await getAppUcExecutor();
+  // (0046, rilascio 8.3b) Con la misura del mese: una misura ancora da rispondere tiene aperta la sua richiesta (le scadenze,
+  // le richieste complete e i promemoria la contano come una domanda). Senza la 0046 i passi sono quelli di prima.
+  const openMeasures = (await measureStoreReady(executor).catch(() => false)) ? ucSql` + ${openMeasuresCountSql("r")}` : raw("");
   const store = createReferentDispatchStore(executor, { env, now });
   const schedule = alertSchedule(now);
   const step = async (op: string, run: () => Promise<void>) => {
@@ -2418,11 +2442,22 @@ WHERE t.request_id = r.id AND c.id = r.contact_id AND c.workspace_id = r.workspa
     );
   });
 
-  // 4. Richieste senza più domande aperte: completate (nessuna email).
+  // 3b (0046, rilascio 8.3b). La misura del mese: le misure delle richieste chiuse passano senza risposta; dal primo giorno
+  // lavorativo del mese si prepara il mese prima e, nella finestra d'invio, si chiede ai referenti (le e-mail partono al passo 11).
+  await step("cron_misura", async () => {
+    const measured = await runMeasureCron(executor, { now, env, lsDomains });
+    counts.measuresPrepared += measured.prepared;
+    counts.measureRequests += measured.requests;
+    counts.measuresJoined += measured.joined;
+    counts.measuresNoReferent += measured.noReferent;
+    counts.measuresUnanswered += measured.unanswered;
+  });
+
+  // 4. Richieste senza più domande aperte: completate (nessuna email). (Rilascio 8.3b) Né misure da rispondere.
   await step("cron_complete", async () => {
     const [rows] = await executor.batch([
       toStatement(ucSql`SELECT r.id, r.workspace_id, r.use_case_id, r.contact_id FROM use_case_referent_requests r
-WHERE r.status = 'inviata' AND r.expires_at > now() AND ${openItemsCountSql("r")} = 0
+WHERE r.status = 'inviata' AND r.expires_at > now() AND (${openItemsCountSql("r")}${openMeasures}) = 0
 LIMIT 200`),
     ]);
     counts.completed += await eachBatch(
@@ -2433,7 +2468,7 @@ LIMIT 200`),
           toStatement(
             requireRows(
               ucSql`UPDATE use_case_referent_requests r SET status = 'completata', completed_at = now(), version = version + 1
-WHERE r.id = ${cast(r.id, "uuid")} AND r.status = 'inviata' AND ${openItemsCountSql("r")} = 0
+WHERE r.id = ${cast(r.id, "uuid")} AND r.status = 'inviata' AND (${openItemsCountSql("r")}${openMeasures}) = 0
 RETURNING id`,
               1,
               "conflitto",
@@ -2514,7 +2549,7 @@ LIMIT 200`),
   // 9. Promemoria: un'email al giorno per persona, con tutte le sue richieste dovute.
   await step("cron_promemoria", async () => {
     if (!ucEmailConfig(env).ok || !inRomeSendWindow(now)) return;
-    counts.queued += await queueDueReminders(executor, env, now, counts);
+    counts.queued += await queueDueReminders(executor, env, now, counts, openMeasures);
   });
 
   // 10. Limiti di frequenza più vecchi di due giorni.
@@ -2605,10 +2640,11 @@ function drafts(workspaceId: string, filter: SqlFragment): UcStatement[] {
  * oggi ha già avuto un promemoria aspetta il giorno dopo. Solo nei workspace con la funzione accesa
  * e l'autorizzazione ai fornitori.
  */
-async function queueDueReminders(executor: UcExecutor, env: Env, now: Date, counts: ReferentCronCounts): Promise<number> {
+async function queueDueReminders(executor: UcExecutor, env: Env, now: Date, counts: ReferentCronCounts, openMeasures: SqlFragment = raw("")): Promise<number> {
   const [rows] = await executor.batch([
+    // (Rilascio 8.3b) `openMeasures`: la misura del mese ancora da rispondere conta come una domanda.
     toStatement(ucSql`SELECT r.id, r.workspace_id, r.use_case_id, r.contact_id, r.status, r.sent_at, r.expires_at, r.revoked_at, r.reminder_count, r.last_email_at, r.reopened_at,
-  ${openItemsCountSql("r")} AS open_items,
+  (${openItemsCountSql("r")}${openMeasures}) AS open_items,
   -- (Rilascio 6) Dopo una riapertura contano solo i promemoria partiti da lì: tornano i soliti due.
   EXISTS (SELECT 1 FROM use_case_referent_email_items it JOIN use_case_referent_emails e ON e.id = it.email_id
           WHERE it.request_id = r.id AND it.kind = 'primo' AND ((it.state = 'inviata' AND (r.reopened_at IS NULL OR e.sent_at >= r.reopened_at))

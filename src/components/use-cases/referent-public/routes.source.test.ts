@@ -44,6 +44,8 @@ const ROUTES: Record<string, RouteSpec> = {
   // («File da compilare») Il download: una GET che conta nei limiti del link («apertura») e per IP e registra il primo
   // download; ogni rifiuto è il 404 del link non valido (`publicAttachmentResponse`).
   "da-compilare/route.ts": { method: "GET", write: false, rate: "apertura", maxDuration: 60, command: "openReferentTemplateDownload" },
+  // (Rilascio 8.3b) La misura del mese: ogni tocco si salva, come una bozza; nessuna e-mail dopo.
+  "misura/route.ts": { method: "POST", write: true, rate: "bozza", command: "saveReferentMeasure" },
 };
 
 function walk(dir: string, out: string[] = []): string[] {

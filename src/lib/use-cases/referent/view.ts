@@ -26,6 +26,7 @@ import {
   type ReferentAskView,
   type ReferentCheckView,
   type ReferentFileView,
+  type ReferentMeasureView,
   type ReferentQuestionView,
   type ReferentTemplateView,
   type ReferentThreadView,
@@ -227,6 +228,12 @@ export interface PublicRows {
   now?: Date;
   /** (Rilascio 6) Il filo con il team, già nella forma della pagina (senza: nessun messaggio, niente da scrivere). */
   thread?: Omit<ReferentThreadView, "followUp"> | null;
+  /**
+   * (Rilascio 8.3b) La misura del mese della richiesta, già nella forma della pagina (`referentMeasureViews`). Una misura
+   * ancora da rispondere che si può dare tiene la pagina aperta, come una domanda; una risposta data conta come inviata.
+   * Assente o vuota: la vista resta quella di prima, senza la chiave.
+   */
+  measures?: ReferentMeasureView[] | null;
 }
 
 /** (Rilascio 5.1) Un file della pagina: mai un avviso su nomi, email o telefoni, niente da confermare. */
@@ -369,8 +376,12 @@ export function toPublicView(rows: PublicRows): ReferentAskView {
   // (Rilascio 5) La conferma ancora da inviare tiene aperta la pagina, anche senza domande.
   const live = rows.request.status === "inviata" && rows.request.expiresAt.getTime() > (rows.now ?? new Date()).getTime();
   const checkOpen = check !== null && check.submittedAt === null && live;
-  const open = shown.filter((i) => i.open).length + (checkOpen ? 1 : 0);
-  const answered = shown.filter((i) => !i.open && i.state !== "aperta").length + (check?.submittedAt ? 1 : 0);
+  // (Rilascio 8.3b) La misura del mese: ancora da rispondere (e si può) tiene aperta la pagina; risposta, conta come inviata.
+  const measures = rows.measures ?? [];
+  const measuresOpen = measures.filter((m) => m.open && m.answer === null).length;
+  const measuresAnswered = measures.filter((m) => m.answer !== null).length;
+  const open = shown.filter((i) => i.open).length + (checkOpen ? 1 : 0) + measuresOpen;
+  const answered = shown.filter((i) => !i.open && i.state !== "aperta").length + (check?.submittedAt ? 1 : 0) + measuresAnswered;
   const handled = shown.filter(isHandled).length;
   // (Parte 3) Tutto fatto dal team, niente dal referente: «vuota», mai «Hai risposto a tutte le domande».
   const state: ReferentAskView["state"] = open > 0 ? "aperta" : answered > 0 || (rows.request.status === "completata" && handled === 0) ? "completata" : "vuota";
@@ -396,6 +407,8 @@ export function toPublicView(rows: PublicRows): ReferentAskView {
     check,
     // (Rilascio 6) Dopo il primo invio la pagina apre su «Da completare» quando c'è qualcosa di nuovo.
     thread: { followUp: answered > 0, open: rows.thread?.open === true, messages: rows.thread?.messages ?? [] },
+    // (Rilascio 8.3b) Solo con una misura: le viste di prima non cambiano.
+    ...(measures.length > 0 ? { measures } : {}),
   };
 }
 
@@ -508,6 +521,28 @@ export const PUBLIC_VIEW_KEYS: readonly string[] = Object.freeze([
   "thread.messages[].replyTo",
   "thread.messages[].waiting",
   "thread.messages[].fresh",
+  // (Rilascio 8.3b) La misura del mese: lavoro, minuti, ore, la sua risposta; mai gli euro del team, mai chi ha chiesto.
+  "measures",
+  "measures[].month",
+  "measures[].monthLabel",
+  "measures[].benefitKey",
+  "measures[].kind",
+  "measures[].unit",
+  "measures[].work",
+  "measures[].minutesBefore",
+  "measures[].minutesBeforeOn",
+  "measures[].minutesNow",
+  "measures[].hours",
+  "measures[].status",
+  "measures[].label",
+  "measures[].workAlone",
+  "measures[].workChecked",
+  "measures[].answer",
+  "measures[].answer.status",
+  "measures[].answer.work",
+  "measures[].answer.minutesNow",
+  "measures[].answer.eur",
+  "measures[].open",
 ]);
 
 /** Ogni chiave del pannello dei revisori (`UseCaseReferentPanel` e le viste dentro). `{}` = chiave di un dizionario. */
