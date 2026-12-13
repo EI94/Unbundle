@@ -64,11 +64,17 @@ const SCAN_DIRS = [
   "src/lib/home",
   "src/components/home",
   "src/components/ui-10",
+  // (Rilascio 8.3b) «Valore e ricette»: la misura del mese dalla CLI, i pezzi dell'Agent Factory (il pannello «Ricette», la
+  // coda delle proposte). Misure per caso e per ricetta, mai per persona.
+  "src/app/api/cli/misura",
+  "src/components/agent-factory",
 ];
 const SCAN_FILES: Array<{ dir: string; name: RegExp }> = [
-  { dir: "src/lib/db/queries", name: /^(use-case-|team-mcp-|bell-state)[^/]*\.ts$/ },
+  // (Rilascio 8.3b) Anche le letture della fabbrica: le ricette e le proposte (`factory-recipes.ts`, `factory-improvements.ts`).
+  { dir: "src/lib/db/queries", name: /^(use-case-|team-mcp-|bell-state|factory-)[^/]*\.ts$/ },
   { dir: "scripts", name: /^use-case-admin[^/]*\.(ts|mjs|js)$/ },
-  { dir: "src/lib/actions", name: /^(use-case-referents|use-case-program|notifications)\.ts$/ },
+  // (Rilascio 8.3b) «Chiedi di nuovo» la misura del mese (B2).
+  { dir: "src/lib/actions", name: /^(use-case-referents|use-case-program|use-case-misura|notifications)\.ts$/ },
   { dir: "src/lib/notifications", name: /^bell[^/]*\.ts$/ },
 ];
 
