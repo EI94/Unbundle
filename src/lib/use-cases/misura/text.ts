@@ -53,6 +53,8 @@ export const MEASURE_TEXT = Object.freeze({
     closed: "Questa misura è chiusa: non serve altro.",
     /** (B2) Un numero che la pagina non riesce a leggere. */
     number: "Scrivi un numero, per esempio 12 o 12,5.",
+    /** (B2) Il grazie in testa alla pagina di una richiesta con la sola misura, a risposte date (al posto di «tutte le domande»). */
+    done: "Hai risposto sulla misura del mese. Grazie!",
   }),
   /** L'e-mail `misura_del_mese` (il modello `richiesta` di oggi con il testo della misura), al referente. */
   email: Object.freeze({

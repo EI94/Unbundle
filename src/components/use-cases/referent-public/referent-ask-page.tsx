@@ -925,6 +925,7 @@ export function ReferentAskPage({ token, initialView, today, initialStep = null 
   // (Rilascio 8.3b) La misura del mese: un blocco per beneficio, ogni tocco si salva e la pagina si rilegge. Prima di tutto
   // il resto, perché è la cosa che la richiesta chiede (una richiesta con la sola misura non ha «Invia»).
   const measures = view.measures ?? [];
+  const measureOnly = measures.length > 0 && view.questions.length === 0 && !view.check;
   const measureBlock = () =>
     measures.length > 0 ? (
       <section className="mt-6 space-y-4" data-slot="referent-measures">
@@ -1081,7 +1082,12 @@ export function ReferentAskPage({ token, initialView, today, initialStep = null 
     // (Rilascio 10, §3.11) Lavoro finito: il grazie, «Scrivi al team» con «Su cosa?», «Le tue risposte (n)» chiuso.
     return shell(
       <>
-        <MessageCard as="h2" titleId={FINAL_TITLE_ID} title={finalCardText(under === "completed" ? "completed" : "empty", view, today)} />
+        <MessageCard
+          as="h2"
+          titleId={FINAL_TITLE_ID}
+          // (Rilascio 8.3b) Una richiesta con la sola misura non ha domande: il grazie dice la misura.
+          title={under === "completed" && measureOnly ? MEASURE_TEXT.page.done : finalCardText(under === "completed" ? "completed" : "empty", view, today)}
+        />
         {measureBlock()}
         {writeToTeam(true)}
         {yourAnswers()}
@@ -1162,8 +1168,8 @@ export function ReferentAskPage({ token, initialView, today, initialStep = null 
             {sections.map((section) => questionCard(section, { primary: false }))}
           </div>
           {generalDoubt()}
-          {/* (Rilascio 8.3b) Con la sola misura del mese non c'è niente da inviare: ogni tocco è già salvato. */}
-          {sections.length > 0 || measures.length === 0 ? (
+          {/* (Rilascio 8.3b) «Invia» solo con qualcosa da inviare: la misura del mese si salva a ogni tocco. */}
+          {measures.length === 0 || openIds.length > 0 || stepped ? (
             <SubmitBar
               status={progressText(doneCount, sections.length, savesOf(openIds))}
               missing={missingPositions.length ? { text: missingText(missingPositions), goLabel: fillText(REFERENT_PUBLIC_TEXT.goToQuestion, { k: missingPositions[0] }), onGo: () => focusById(questionTitleId(missing[0])) } : null}

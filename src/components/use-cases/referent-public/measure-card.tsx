@@ -46,6 +46,12 @@ export interface MeasureCardProps {
 
 type Choice = "meno" | "piu" | null;
 
+/** Il rifiuto del server è «campo: regola» (per le prove e la CLI): al referente si mostra la regola, con la maiuscola. */
+function withoutField(message: string): string {
+  const rule = message.replace(/^[A-Za-z]+(?:\.[A-Za-z_]+)*: /, "");
+  return rule.charAt(0).toUpperCase() + rule.slice(1);
+}
+
 export function MeasureCard({ token, measure, showLabel, paused, onSaved, onStale, onPrivacyWait }: MeasureCardProps) {
   const id = useId();
   const [editing, setEditing] = useState(measure.answer === null);
@@ -83,7 +89,7 @@ export function MeasureCard({ token, measure, showLabel, paused, onSaved, onStal
       onStale(r.code);
       return;
     }
-    setError(r.issues[0]?.message ?? r.message);
+    setError(r.issues[0] ? withoutField(r.issues[0].message) : r.message);
   }
 
   const base = { mese: measure.month, beneficio: measure.benefitKey };
