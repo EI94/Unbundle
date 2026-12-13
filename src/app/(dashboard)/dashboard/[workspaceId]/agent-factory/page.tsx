@@ -131,7 +131,7 @@ export default async function AgentFactoryPage({
     );
   }
   const now = new Date();
-  const view = await loadFactoryOverview(executor, { workspaceId, userId: session.user.id, seeAll: lsManager, canSeeNeeds: abilitiesForUseCase(viewer).canSeeNeeds, lsDomains, caseOnly, now });
+  const view = await loadFactoryOverview(executor, { workspaceId, userId: session.user.id, seeAll: lsManager, canSeeNeeds: abilitiesForUseCase(viewer).canSeeNeeds, lsDomains, caseOnly });
   // (8.3b) Le ricette e le proposte: solo i casi di questa pagina.
   const recipeCases = view.cases.map((c) => ({ useCaseId: c.useCaseId, caseId: c.caseId, code: c.code, title: c.title, station: c.station }));
   const proposalCases = view.cases.map((c) => ({ useCaseId: c.useCaseId, caseId: c.caseId, code: c.code, repo: c.repo }));
