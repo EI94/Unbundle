@@ -77,6 +77,7 @@ const TABLE_FILES = new Set([
   "src/lib/db/use-case-hub-evals-ddl.ts",
   // (Rilascio 8.1a) I compiti: le loro notifiche in campanella (chiesto, passato, fermo, da prendere) e il giro dei fermi.
   "src/lib/db/queries/use-case-tasks-notices.ts",
+  "src/lib/db/queries/factory-improvements.ts",
   "src/lib/db/queries/use-case-program.ts",
   // (Rilascio 6) Il filo: le letture per la scheda, le scritture del team e del referente.
   "src/lib/db/queries/use-case-referent-thread.ts",

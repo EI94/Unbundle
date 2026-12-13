@@ -1,6 +1,8 @@
 import { after } from "next/server";
 import { ensureDbSchema } from "@/lib/db/ensure-schema";
+import { ucLsDomains } from "@/lib/db/queries/uc-access";
 import { dispatchDue } from "@/lib/db/queries/uc-notifications-dispatch";
+import { applyImprovementEvent } from "@/lib/db/queries/factory-improvements";
 import { applyGithubEvent } from "@/lib/db/queries/use-case-github";
 import { getAppUcExecutor } from "@/lib/db/uc-executor";
 import { ucLogError } from "@/lib/uc/log";
@@ -15,6 +17,11 @@ import { GITHUB_BODY_MAX_BYTES, GITHUB_DELIVERY_RE, githubEventName, githubPaylo
  * - **Una volta sola:** `X-GitHub-Delivery` si registra con gli effetti; un evento rimandato risponde «ripetuto».
  * - Mai il contenuto nei log: solo l'esito.
  * - Il tipo di contenuto giusto è `application/json`; il modulo predefinito di GitHub (`payload=…`) va bene lo stesso.
+ * - (8.3b, B5) **Le proposte di miglioramento:** dopo i compiti, ogni `pull_request` firmato passa anche da
+ *   `applyImprovementEvent`, anche quando la 8.1b lo ignora (il repository modello non è la famiglia di nessuno, e le PR
+ *   `migliora/…` non sono di un compito) o lo dice «ripetuto» (una consegna rimandata dopo un errore deve poter arrivare:
+ *   le proposte sono idempotenti da sé). La risposta dice `miglioramento`. Con la 0046 non pronta, una PR che sembra una
+ *   proposta risponde 503: la consegna si rimanda da GitHub.
  *
  * Va bene sia il webhook dell'organizzazione sia, più avanti, quello di un'app GitHub: stesso formato, stessa firma.
  */
@@ -64,9 +71,23 @@ export async function POST(request: Request): Promise<Response> {
           }
         });
       }
-      return json(200, { ok: true, esito: "applicato", compiti: result.casi.map((c) => ({ compito: c.compito, stato: c.stato })) });
     }
-    return json(200, { ok: true, esito: result.esito, ...(result.esito === "ignorato" ? { motivo: result.motivo } : {}) });
+    // (8.3b) Le proposte di miglioramento e le ricette nuove: ogni pull request firmata, qualunque cosa abbia detto la 8.1b.
+    let improvement: Awaited<ReturnType<typeof applyImprovementEvent>> | null = null;
+    if (event === "pull_request") {
+      try {
+        improvement = await applyImprovementEvent(executor, { event, payload, lsDomains: ucLsDomains() });
+      } catch (error) {
+        ucLogError({ area: "github", op: "miglioramento" }, error);
+        return json(500, { ok: false, errore: "interno" });
+      }
+      if (improvement.esito === "non_disponibile") return json(503, { ok: false, errore: "non_disponibile" });
+    }
+    const extra = improvement ? { miglioramento: improvement.esito } : {};
+    if (result.esito === "applicato") {
+      return json(200, { ok: true, esito: "applicato", compiti: result.casi.map((c) => ({ compito: c.compito, stato: c.stato })), ...extra });
+    }
+    return json(200, { ok: true, esito: result.esito, ...(result.esito === "ignorato" ? { motivo: result.motivo } : {}), ...extra });
   } catch (error) {
     ucLogError({ area: "github", op: "webhook" }, error);
     return json(500, { ok: false, errore: "interno" });
