@@ -106,6 +106,7 @@ export function RecipesPanelBody({ panel }: { panel: RecipesPanelModel }) {
                 <li key={q.key}>
                   <button type="button" aria-controls={`${q.anchor}-dettagli`} onClick={() => show(q.recipeKey, q.anchor)} className={ROW_CLASS}>
                     <span className="min-w-0 flex-1 break-words">{q.text}</span>
+                    <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" />
                   </button>
                 </li>
               ))}

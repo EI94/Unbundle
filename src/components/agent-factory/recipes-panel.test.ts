@@ -166,7 +166,7 @@ test("il corpo del pannello: la descrizione, le righe chiuse che si aprono sul p
   assert.match(html, /<a [^>]*href="\/dashboard\/[^"]+\/casi-duso\/[^"]+\/costruzione"[^>]*>[\s\S]*?XX-0049/);
   // «Da guardare»: la riga «ricetta vecchia» apre la sua ricetta, sul posto.
   assert.match(html, /<h3 id="ricette-da-guardare"[^>]*>Da guardare<\/h3>/);
-  assert.match(html, /<button type="button" aria-controls="ricetta-rispondi-dettagli"[^>]*><span[^>]*>2 use case hanno «Rispondi alle richieste in arrivo» v1, c'è la v2: guarda che cosa cambia e decidi nel caso\.<\/span><\/button>/);
+  assert.match(html, /<button type="button" aria-controls="ricetta-rispondi-dettagli"[^>]*><span[^>]*>2 use case hanno «Rispondi alle richieste in arrivo» v1, c'è la v2: guarda che cosa cambia e decidi nel caso\.<\/span><svg[^>]*aria-hidden="true"[\s\S]*?<\/svg><\/button>/);
   assert.equal(filledButtons(html).length, 0, "nessun pulsante pieno nel pannello");
   assert.doesNotMatch(html, /fabbrica/i);
   assert.deepEqual(findHubForbiddenIn(visible(html), "area"), []);
