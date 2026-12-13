@@ -26,13 +26,15 @@ const visible = (html: string) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-test("senza la vista (la 0046 non pronta, niente da mostrare) non c'è niente", () => {
+test("senza la vista (la 0046 non pronta, niente da mostrare) o senza voci non c'è niente, nemmeno la riga dei 90 giorni", () => {
   assert.equal(render(null), "");
   assert.equal(render({ items: [], last90: null }), "");
+  assert.equal(render({ items: [], last90: { proposed: 3, merged: 3 } }), "", "sotto «Da guardare» di B4 starebbe da sola");
 });
 
-test("le voci: il link alla PR su GitHub in una nuova scheda, detto ai lettori di schermo; poi la riga dei 90 giorni; nessun pulsante", () => {
+test("le voci: il link alla PR su GitHub in una nuova scheda, detto ai lettori di schermo; poi la riga dei 90 giorni; nessun titolo, nessun pulsante", () => {
   const html = readable(render(FIXTURE_IMPROVEMENTS_VIEW));
+  assert.doesNotMatch(html, /<h[1-6]/, "il titolo «Da guardare» è di B4");
   assert.deepEqual(visible(html), [
     "Ricetta nuova da approvare: «cerca-e-scrivi» (#43).",
     "Una proposta di miglioramento da rivedere: Voltaen/agent-factory-modello #41.",
@@ -54,8 +56,7 @@ test("il componente si può mettere in un componente client: i suoi import non p
   }
 });
 
-test("solo la riga dei 90 giorni quando non c'è niente da rivedere; solo le voci quando la riga non c'è", () => {
-  assert.deepEqual(visible(render({ items: [], last90: { proposed: 3, merged: 3 } })), ["Proposte degli ultimi 90 giorni: 3, approvate 3."]);
+test("solo le voci quando la riga dei 90 giorni non c'è; un link che non è una PR su GitHub resta testo", () => {
   const onlyItems = render({ items: [FIXTURE_IMPROVEMENTS_VIEW.items[1]], last90: null });
   assert.deepEqual(visible(onlyItems), ["Una proposta di miglioramento da rivedere: Voltaen/agent-factory-modello #41."]);
   // Un link fuori da GitHub (non succede: la vista li fa da repository e numero) non diventa mai un link.

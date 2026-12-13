@@ -414,7 +414,7 @@ test("la coda per chi guarda: il modello solo a Lateral Space; un caso a chi lo 
   assert.deepEqual(await keys(view(false, [ids.a], ids.ext)), [`proposta:${FAM}#12`, `proposta:${FAM}#13`], "da fuori: il suo caso e la famiglia, mai il modello");
   assert.deepEqual(await keys(view(true, [ids.b], ids.dev)), [`proposta:${TEMPLATE}#${T0 + 1}`, `proposta:${FAM}#13`, `proposta:${TEMPLATE}#${T0}`], "B: la famiglia, non il caso A");
   assert.equal(await view(false, [], ids.client), null, "il cliente: niente");
-  assert.deepEqual(await keys(view(false, [ids.c], ids.lead)), [], "C sta su un altro repository");
+  assert.equal(await view(false, [ids.c], ids.lead), null, "C sta su un altro repository: niente da rivedere, niente vista (nemmeno i 90 giorni)");
   const full = (await view(true, [ids.a, ids.b], ids.lead))!;
   assert.deepEqual(full.items[0], { key: `proposta:${TEMPLATE}#${T0 + 1}`, text: `Ricetta nuova da approvare: «cerca-e-scrivi» (#${T0 + 1}).`, href: `https://github.com/${TEMPLATE}/pull/${T0 + 1}`, external: true });
   assert.equal(full.items[1].text, `Una proposta di miglioramento da rivedere: ${FAM} #12.`);
@@ -437,6 +437,14 @@ test("la percentuale: «Proposte degli ultimi 90 giorni: N, approvate M» sulle 
   assert.deepEqual(await last(true, [ids.a, ids.b]), { proposed: 6, merged: 2 }, "con il modello (la ricetta no)");
   assert.deepEqual(await last(false, [ids.a]), { proposed: 5, merged: 2 }, "da fuori, il caso A e la famiglia");
   assert.deepEqual(await last(true, []), { proposed: 1, merged: 0 }, "Lateral Space che non costruisce: il modello");
+  // Chi costruisce solo C: una proposta unita sul suo repository, niente di aperto. Niente da rivedere: nessuna vista, nemmeno
+  // la riga dei 90 giorni (da sola, sotto «Da guardare» di B4, non direbbe niente da fare).
+  await q(
+    `INSERT INTO factory_improvements (kind, scope, workspace_id, use_case_id, repo, number, state, opened_at, merged_at, closed_at, gh_updated_at)
+     VALUES ('miglioramento', 'famiglia', $1, NULL, $2, 33, 'unita', now() - interval '10 days', now() - interval '8 days', now() - interval '8 days', now() - interval '8 days')`,
+    [ids.ws, OTHER],
+  );
+  assert.equal(await fi.loadFactoryImprovements(exec, { workspaceId: ids.ws, userId: ids.lead, isLateralSpace: false, cases, builderOf: new Set([ids.c]), now }), null);
 });
 
 test("l'avviso dei 5 giorni lavorativi: una volta sola, a chi costruisce i casi toccati; mai il modello, mai una bozza", opts, async () => {

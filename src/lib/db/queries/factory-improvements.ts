@@ -283,8 +283,9 @@ export async function applyImprovementEvent(
 
 /**
  * Cucitura con B4: la coda delle proposte per il pannello «Ricette», per chi guarda. Null con la 0046 non pronta o senza
- * niente da mostrare. Solo le righe del workspace (e quelle del modello, a Lateral Space); di un caso solo se chi guarda lo
- * costruisce e la pagina lo mostra; di una famiglia se costruisce un caso della pagina registrato su quel repository.
+ * niente da rivedere (senza voci la riga dei 90 giorni da sola non si mostra). Solo le righe del workspace (e quelle del
+ * modello, a Lateral Space); di un caso solo se chi guarda lo costruisce e la pagina lo mostra; di una famiglia se costruisce
+ * un caso della pagina registrato su quel repository.
  */
 export async function loadFactoryImprovements(
   executor: UcExecutor,
@@ -321,8 +322,8 @@ ORDER BY f.opened_at DESC, f.repo, f.number LIMIT 500`),
   const viewer: ImprovementViewer = { isLateralSpace: input.isLateralSpace, builderOf: new Set(builds), builderRepos };
   const parsed = rows.map(improvementFromRow).filter((r): r is FactoryImprovementRow => r !== null);
   const items = improvementQueueItems(parsed, viewer);
-  const counts = last90(parsed, viewer, input.now);
-  return items.length > 0 || counts ? { items, last90: counts } : null;
+  // Niente da rivedere, niente da mostrare: la riga dei 90 giorni da sola non sta sotto «Da guardare» (B4).
+  return items.length > 0 ? { items, last90: last90(parsed, viewer, input.now) } : null;
 }
 
 // ─── L'avviso dei 5 giorni lavorativi ────────────────────────────────
