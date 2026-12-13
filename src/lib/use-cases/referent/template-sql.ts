@@ -112,8 +112,10 @@ RETURNING id`;
 /**
  * La riga in quarantena e (file nuovo) i suoi legami, con gli id dal database, in un batch sotto il lock dello use
  * case. Fallisce con `domanda_non_disponibile` (un'esigenza che non accetta file da compilare), `troppi_file` (un'esigenza
- * ne ha già 5), `file_non_trovato` (la versione da sostituire non c'è più) o `conflitto` (una versione nuova è già in
- * controllo).
+ * ne ha già 5), `file_non_trovato` (la versione da sostituire non c'è più) o `versione_in_controllo` (una versione nuova
+ * è già arrivata e aspetta il controllo). (Rilascio «piccole 13/12») Una versione nuova ancora in quarantena (un
+ * caricamento abbandonato, o non ancora finito) non blocca più «Sostituisci» per un'ora con «conflitto»: questa prende il
+ * suo posto, e quella si cancella (`sostituito`); chi la finisse dopo legge `versione_superata`.
  */
 export function templateInsertStatements(i: TemplateInsertInput): UcStatement[] {
   const ws = id(i.workspaceId, "workspace");
@@ -126,10 +128,13 @@ export function templateInsertStatements(i: TemplateInsertInput): UcStatement[] 
       toStatement(ucSql`SELECT uc_require(EXISTS (SELECT 1 FROM use_case_template_files o
   WHERE o.id = ${old} AND o.workspace_id = ${ws} AND o.use_case_id = ${uc} AND o.deleted_at IS NULL AND o.scan_status IN ('pulito', 'in_revisione')
     AND EXISTS (SELECT 1 FROM use_case_template_links l WHERE l.file_id = o.id)), 'file_non_trovato') AS ok`),
-      // Una versione nuova alla volta: un'altra già in controllo (o in quarantena da meno di un'ora) la blocca.
+      // Una versione nuova alla volta: una già arrivata e da controllare la blocca, e lo dice.
       toStatement(ucSql`SELECT uc_require(NOT EXISTS (SELECT 1 FROM use_case_template_files p
-  WHERE p.replaces_id = ${old} AND p.workspace_id = ${ws} AND p.deleted_at IS NULL
-    AND (p.scan_status = 'in_revisione' OR (p.scan_status = 'in_quarantena' AND p.created_at > now() - make_interval(secs => ${cast(PENDING_QUARANTINE_MS / 1000, "int")})))), 'conflitto') AS ok`),
+  WHERE p.replaces_id = ${old} AND p.workspace_id = ${ws} AND p.deleted_at IS NULL AND p.scan_status = 'in_revisione'), 'versione_in_controllo') AS ok`),
+      // Una ancora in quarantena (mai finita, o superata da questa) lascia il posto: si cancella, l'oggetto lo toglie la pulizia.
+      toStatement(ucSql`UPDATE use_case_template_files SET deleted_at = now(), deleted_reason = 'sostituito'
+WHERE replaces_id = ${old} AND workspace_id = ${ws} AND deleted_at IS NULL AND scan_status = 'in_quarantena'
+RETURNING id`),
       toStatement(requireRows(insertFileSql(i), 1, "file_non_trovato")),
     ];
   }
@@ -148,32 +153,46 @@ SELECT ${id(i.fileId, "file")}, x.id, ${ws}, ${uc} FROM unnest(${cast(needs, "uu
 }
 
 /**
- * Una versione nuova prende il posto della vecchia: la vecchia si cancella (`sostituito`, solo se è ancora la versione
- * di adesso: viva, pulita o in controllo, con almeno un legame; CAS) e i suoi legami passano alla nuova, nello stesso
- * batch. Il referente con il link scarica la nuova da subito. Una vecchia rifiutata o tolta intanto: `conflitto`, e la
- * nuova non resta mai pulita senza legami.
+ * Una versione nuova prende il posto della vecchia: la vecchia si cancella (`sostituito`, se è ancora la versione di
+ * adesso: viva, pulita o in controllo) e i suoi legami passano alla nuova, nello stesso batch. Il referente con il link
+ * scarica la nuova da subito. (Rilascio «piccole 13/12») Una vecchia rifiutata intanto ha già passato i suoi legami alla
+ * nuova (`templatePassOrUnlinkStatements`): la nuova li ha, e va; prima rispondeva «conflitto» per sempre. Una vecchia
+ * tolta intanto si porta via anche la nuova. In ogni caso la nuova non resta mai pulita senza legami (`conflitto`).
  */
 export function templateReplaceStatements(i: { workspaceId: string; oldId: string; newId: string }): UcStatement[] {
   const ws = id(i.workspaceId, "workspace");
   const old = id(i.oldId, "file");
+  const next = id(i.newId, "file");
   return [
-    toStatement(
-      requireRows(
-        ucSql`UPDATE use_case_template_files SET deleted_at = now(), deleted_reason = 'sostituito'
+    toStatement(ucSql`UPDATE use_case_template_files SET deleted_at = now(), deleted_reason = 'sostituito'
 WHERE id = ${old} AND workspace_id = ${ws} AND deleted_at IS NULL AND scan_status IN ('pulito', 'in_revisione')
-  AND EXISTS (SELECT 1 FROM use_case_template_links l WHERE l.file_id = ${old})
-RETURNING id`,
-        1,
-        "conflitto",
-      ),
-    ),
-    toStatement(ucSql`UPDATE use_case_template_links SET file_id = ${id(i.newId, "file")} WHERE file_id = ${id(i.oldId, "file")} AND workspace_id = ${ws}`),
+RETURNING id`),
+    toStatement(ucSql`UPDATE use_case_template_links SET file_id = ${next} WHERE file_id = ${old} AND workspace_id = ${ws}`),
+    toStatement(ucSql`SELECT uc_require(EXISTS (SELECT 1 FROM use_case_template_links l WHERE l.file_id = ${next} AND l.workspace_id = ${ws}), 'conflitto') AS ok`),
   ];
 }
 
 /** I legami di un file che non arriverà mai al referente (rifiutato dopo il controllo): l'esigenza non lo mostra più. */
 export function templateUnlinkAllStatement(i: { workspaceId: string; fileId: string }): UcStatement {
   return toStatement(ucSql`DELETE FROM use_case_template_links WHERE file_id = ${id(i.fileId, "file")} AND workspace_id = ${id(i.workspaceId, "workspace")}`);
+}
+
+/**
+ * (Rilascio «piccole 13/12») I legami di una versione rifiutata dopo il controllo (a mano o scaduto): passano alla sua
+ * versione nuova ancora in attesa (da controllare, o in quarantena da meno di un'ora), che così prende il suo posto
+ * sulle esigenze e, accettata o pulita, arriva al referente; senza una versione nuova se ne vanno, come prima.
+ */
+export function templatePassOrUnlinkStatements(i: { workspaceId: string; fileId: string }): UcStatement[] {
+  const ws = id(i.workspaceId, "workspace");
+  const old = id(i.fileId, "file");
+  const pending = ucSql`(SELECT p.id FROM use_case_template_files p
+  WHERE p.replaces_id = ${old} AND p.workspace_id = ${ws} AND p.deleted_at IS NULL
+    AND (p.scan_status = 'in_revisione' OR (p.scan_status = 'in_quarantena' AND p.created_at > now() - make_interval(secs => ${cast(PENDING_QUARANTINE_MS / 1000, "int")})))
+  ORDER BY p.created_at DESC, p.id LIMIT 1)`;
+  return [
+    toStatement(ucSql`UPDATE use_case_template_links SET file_id = ${pending} WHERE file_id = ${old} AND workspace_id = ${ws} AND ${pending} IS NOT NULL`),
+    templateUnlinkAllStatement(i),
+  ];
 }
 
 /**
@@ -192,7 +211,9 @@ export function templateCheckedEffects(i: { workspaceId: string; useCaseId: stri
 
 /**
  * Un PDF da compilare accettato da un'altra persona: pulito, «file accettato dopo il controllo» e, per una versione
- * nuova, la sostituzione. Come un file del team accettato, ma senza effetti sull'esigenza.
+ * nuova, la sostituzione. Come un file del team accettato, ma senza effetti sull'esigenza. (Gara) Solo se nessuno lo
+ * sta rifiutando (`reviewed_at` vuoto: `templateRejectClaimStatements`): altrimenti `conflitto`, e l'oggetto resta di chi
+ * rifiuta, che lo cancella.
  */
 export function templateAcceptedStatements(i: { workspaceId: string; useCaseId: string; fileId: string; replacesId: string | null; reviewerUserId: string }): UcStatement[] {
   const actor = personOf(i.reviewerUserId);
@@ -201,7 +222,8 @@ export function templateAcceptedStatements(i: { workspaceId: string; useCaseId: 
     toStatement(
       requireRows(
         ucSql`UPDATE use_case_template_files SET scan_status = 'pulito', reviewed_at = now(), reviewed_by_user_id = ${id(i.reviewerUserId, "persona")}, checked_at = now()
-WHERE id = ${id(i.fileId, "file")} AND workspace_id = ${id(i.workspaceId, "workspace")} AND scan_status = 'in_revisione' AND deleted_at IS NULL RETURNING id`,
+WHERE id = ${id(i.fileId, "file")} AND workspace_id = ${id(i.workspaceId, "workspace")} AND scan_status = 'in_revisione' AND deleted_at IS NULL AND reviewed_at IS NULL
+RETURNING id`,
         1,
         "conflitto",
       ),
@@ -213,20 +235,65 @@ WHERE id = ${id(i.fileId, "file")} AND workspace_id = ${id(i.workspaceId, "works
   ];
 }
 
-/** Un PDF da compilare rifiutato da un'altra persona: senza oggetto (cancellato prima) e senza legami. */
+/**
+ * (Gara con «Accetta il file») Il primo passo di «Rifiuta il file», prima di cancellare l'oggetto: la decisione si segna
+ * sulla riga ancora da controllare (`reviewed_at`, chi rifiuta), così un'accettazione insieme risponde `conflitto` e non
+ * lascia mai un file pulito senza il suo oggetto. Se un'accettazione è arrivata prima: `conflitto`, e l'oggetto resta.
+ * Un rifiuto rimasto a metà (l'oggetto non si è cancellato) si riprende da qui, da chiunque.
+ */
+export function templateRejectClaimStatements(i: { workspaceId: string; useCaseId: string; fileId: string; reviewerUserId: string }): UcStatement[] {
+  return [
+    lockStatement(i.useCaseId),
+    toStatement(
+      requireRows(
+        ucSql`UPDATE use_case_template_files SET reviewed_at = now(), reviewed_by_user_id = ${id(i.reviewerUserId, "persona")}
+WHERE id = ${id(i.fileId, "file")} AND workspace_id = ${id(i.workspaceId, "workspace")} AND scan_status = 'in_revisione' AND deleted_at IS NULL
+RETURNING id`,
+        1,
+        "conflitto",
+      ),
+    ),
+  ];
+}
+
+/**
+ * Un PDF da compilare rifiutato da un'altra persona, dopo `templateRejectClaimStatements` e l'oggetto cancellato: senza
+ * oggetto; i legami passano alla sua versione nuova in attesa, se c'è (`templatePassOrUnlinkStatements`), o se ne vanno.
+ */
 export function templateRejectedStatements(i: { workspaceId: string; useCaseId: string; fileId: string; reviewerUserId: string }): UcStatement[] {
   return [
     lockStatement(i.useCaseId),
     toStatement(
       requireRows(
         ucSql`UPDATE use_case_template_files SET scan_status = 'rifiutato', rejection_reason = 'revisione_rifiutata', blob_path = NULL, reviewed_at = now(), reviewed_by_user_id = ${id(i.reviewerUserId, "persona")}
-WHERE id = ${id(i.fileId, "file")} AND workspace_id = ${id(i.workspaceId, "workspace")} AND scan_status = 'in_revisione' AND deleted_at IS NULL RETURNING id`,
+WHERE id = ${id(i.fileId, "file")} AND workspace_id = ${id(i.workspaceId, "workspace")} AND scan_status = 'in_revisione' AND deleted_at IS NULL AND reviewed_at IS NOT NULL
+RETURNING id`,
         1,
         "conflitto",
       ),
     ),
-    templateUnlinkAllStatement({ workspaceId: i.workspaceId, fileId: i.fileId }),
+    ...templatePassOrUnlinkStatements({ workspaceId: i.workspaceId, fileId: i.fileId }),
     referentEventSql({ workspaceId: i.workspaceId, useCaseId: i.useCaseId, code: "file_rifiutato", actor: personOf(i.reviewerUserId) }),
+  ];
+}
+
+/**
+ * Cron: un PDF da compilare in controllo da più di 7 giorni, dopo la sua decisione segnata (`reviewed_at`) e l'oggetto
+ * cancellato: rifiutato (`revisione_scaduta`), senza oggetto; i legami come per un rifiuto a mano.
+ */
+export function templateExpiredStatements(i: { workspaceId: string; useCaseId: string; fileId: string }): UcStatement[] {
+  return [
+    lockStatement(i.useCaseId),
+    toStatement(
+      requireRows(
+        ucSql`UPDATE use_case_template_files SET scan_status = 'rifiutato', rejection_reason = 'revisione_scaduta', blob_path = NULL
+WHERE id = ${id(i.fileId, "file")} AND workspace_id = ${id(i.workspaceId, "workspace")} AND scan_status = 'in_revisione' AND deleted_at IS NULL AND reviewed_at IS NOT NULL
+RETURNING id`,
+        1,
+        "conflitto",
+      ),
+    ),
+    ...templatePassOrUnlinkStatements({ workspaceId: i.workspaceId, fileId: i.fileId }),
   ];
 }
 

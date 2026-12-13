@@ -150,3 +150,88 @@ test("(PDF incompleti) un file da compilare tagliato è rifiutato subito con il 
   const scan = await templates.uploadTemplateFileServer(as("builder"), ids.useCase, { target: { needIds: [needs[1]] }, fileName: "scansione.pdf", bytes: new Uint8Array(buildPdf([{ content: pdfTextContent(["Poco"]) }])) }, ENV);
   assert.ok(scan.ok && scan.value.status === "in_revisione", JSON.stringify(scan));
 });
+
+const viewerOf = (person: Person) => ({ userId: ids[person], email: emails[person], emailVerified: true, role: ROLE[person], isLateralSpace: person === "ls" });
+/** Il file si scarica dalla scheda (chi lo controlla, o chiunque se è pulito): l'oggetto c'è. */
+async function downloadable(fileId: string, person: Person = "analyst"): Promise<boolean> {
+  const file = await templates.openTeamTemplateDownload({ workspaceId: ids.ws, useCaseId: ids.useCase, fileId, viewer: viewerOf(person), userId: ids[person] }, ENV);
+  if (file.ok) await file.value.body?.cancel();
+  return file.ok;
+}
+async function scanPdf(target: { needIds: string[] } | { replacesId: string }, name = "scansione.pdf") {
+  const { buildPdf, pdfTextContent } = await import("../../uc/files/fixtures.ts");
+  const up = await templates.uploadTemplateFileServer(as("builder"), ids.useCase, { target, fileName: name, bytes: new Uint8Array(buildPdf([{ content: pdfTextContent([`Poco ${randomUUID()}`]) }])) }, ENV);
+  assert.ok(up.ok && up.value.status === "in_revisione", JSON.stringify(up));
+  return up.ok ? up.value.fileId : "";
+}
+
+test("(gara) «Accetta il file» e «Rifiuta il file» insieme: o pulito con il suo oggetto, o rifiutato senza; mai pulito senza oggetto", opts, async () => {
+  const files: string[] = [];
+  for (const need of [needs[2], needs[2], needs[3], needs[3]]) files.push(await scanPdf({ needIds: [need] }));
+  for (const fileId of files) assert.equal(await downloadable(fileId), true, "da controllare, l'oggetto c'è");
+  // Due persone del team, insieme, sullo stesso PDF.
+  const outcomes = await Promise.all(
+    files.map((fileId) => Promise.all([templates.reviewTemplateFile(as("analyst"), ids.useCase, fileId, "accetta", ENV), templates.reviewTemplateFile(as("ls"), ids.useCase, fileId, "rifiuta", ENV)])),
+  );
+  for (const [index, fileId] of files.entries()) {
+    const row = await fileRow(fileId);
+    const [accepted, rejected] = outcomes[index];
+    assert.equal([accepted.ok, rejected.ok].filter(Boolean).length, 1, `una sola decisione vince: ${JSON.stringify(outcomes[index])}`);
+    const loser = accepted.ok ? rejected : accepted;
+    assert.equal(loser.ok ? "" : loser.error, "conflitto", "l'altra legge «conflitto»");
+    if (row.scan_status === "pulito") {
+      assert.equal(await downloadable(fileId), true, "pulito: il referente lo scarica, l'oggetto c'è");
+      assert.ok(row.blob_path);
+    } else {
+      assert.deepEqual([row.scan_status, row.rejection_reason, row.blob_path], ["rifiutato", "revisione_rifiutata", null]);
+      assert.deepEqual(await linksOf(fileId), []);
+    }
+  }
+});
+
+test("(gara) «Sostituisci» dopo un caricamento abbandonato: la versione nuova prende il posto di quella mai arrivata; una versione da controllare blocca con un messaggio chiaro", opts, async () => {
+  const first = await templates.uploadTemplateFileServer(as("builder"), ids.useCase, { target: { needIds: [needs[4]] }, fileName: "modulo.csv", bytes: CLEAN }, ENV);
+  assert.ok(first.ok && first.value.status === "pulito", JSON.stringify(first));
+  if (!first.ok) return;
+  // Un caricamento diretto cominciato cinque minuti fa e mai finito (la scheda chiusa): la riga in quarantena.
+  const abandoned = randomUUID();
+  await q(
+    `INSERT INTO use_case_template_files (id, workspace_id, use_case_id, replaces_id, uploaded_by_user_id, file_name, kind, max_bytes, upload_mode, quarantine_path, created_at)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'modulo-nuovo.csv', 'csv', 4194304, 'client', $6, now() - interval '5 minutes')`,
+    [abandoned, ids.ws, ids.useCase, first.value.fileId, ids.builder, `uc/q/${ids.ws}/${ids.useCase}/${abandoned}`],
+  );
+  // Un'altra persona sostituisce adesso: prima «conflitto» per un'ora; ora la sua versione prende il posto di quella.
+  const next = await templates.uploadTemplateFileServer(as("analyst"), ids.useCase, { target: { replacesId: first.value.fileId }, fileName: "modulo-v2.csv", bytes: CLEAN }, ENV);
+  assert.ok(next.ok && next.value.status === "pulito", JSON.stringify(next));
+  if (!next.ok) return;
+  assert.deepEqual(await linksOf(next.value.fileId), [needs[4]], "la versione nuova prende i legami");
+  assert.deepEqual([(await fileRow(first.value.fileId)).deleted_reason, (await fileRow(abandoned)).deleted_reason], ["sostituito", "sostituito"]);
+  // Chi aveva cominciato quel caricamento, se lo finisce adesso, legge che un'altra versione l'ha superato.
+  const late = await templates.completeTemplateClientUpload(as("builder"), ids.useCase, { fileId: abandoned }, ENV);
+  assert.deepEqual(late.ok ? "ok" : [late.code, late.message], ["versione_superata", "Nel frattempo è stata caricata un'altra versione di questo file: questa non si usa. Se serve, caricala di nuovo."]);
+  // Una versione nuova già caricata e da controllare blocca un'altra «Sostituisci», e lo dice.
+  const pending = await scanPdf({ replacesId: next.value.fileId });
+  const blocked = await templates.uploadTemplateFileServer(as("builder"), ids.useCase, { target: { replacesId: next.value.fileId }, fileName: "modulo-v3.csv", bytes: CLEAN }, ENV);
+  assert.deepEqual(blocked.ok ? "ok" : [blocked.code, blocked.message], ["versione_in_controllo", "C'è già una versione nuova di questo file da controllare: prima va accettata o rifiutata."]);
+  assert.equal((await fileRow(pending)).scan_status, "in_revisione", "quella da controllare resta");
+});
+
+test("(gara) la versione vecchia rifiutata mentre la nuova aspetta il controllo: la nuova prende i suoi legami e si accetta", opts, async () => {
+  // V1, un PDF da controllare su un'esigenza; V2 la sostituisce ed è da controllare anche lei.
+  const v1 = await scanPdf({ needIds: [needs[5] ?? needs[0]] }, "modulo.pdf");
+  const v2 = await scanPdf({ replacesId: v1 }, "modulo-compilabile.pdf");
+  const need = (await linksOf(v1))[0];
+  assert.ok(need);
+  assert.deepEqual(await linksOf(v2), [], "finché V1 c'è, i legami sono suoi");
+  // V1 si rifiuta: prima V2 restava senza legami e «Accetta il file» su V2 rispondeva «conflitto» per sempre.
+  assert.ok((await templates.reviewTemplateFile(as("analyst"), ids.useCase, v1, "rifiuta", ENV)).ok);
+  assert.deepEqual(await linksOf(v2), [need], "i legami di V1 passano a V2");
+  const accepted = await templates.reviewTemplateFile(as("ls"), ids.useCase, v2, "accetta", ENV);
+  assert.ok(accepted.ok, JSON.stringify(accepted));
+  assert.equal((await fileRow(v2)).scan_status, "pulito");
+  assert.deepEqual(await linksOf(v2), [need]);
+  assert.equal(await downloadable(v2, "builder"), true);
+  const facts = await templates.readUseCaseTemplates(await (await import("../../db/uc-executor.ts")).getAppUcExecutor(), ids.ws, ids.useCase);
+  assert.deepEqual(facts.find((f) => f.id === v2)?.needIds, [need], "sulla scheda, V2 sull'esigenza");
+  assert.equal(facts.some((f) => f.id === v1), false);
+});

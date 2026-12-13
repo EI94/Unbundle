@@ -28,9 +28,11 @@ import { REFERENT_ERROR_MESSAGES } from "@/lib/use-cases/referent/labels";
 import {
   templateAcceptedStatements,
   templateCheckedEffects,
+  templateExpiredStatements,
   templateFirstDownloadStatement,
   templateInsertStatements,
   templateLockStatement,
+  templateRejectClaimStatements,
   templateRejectedStatements,
   templateRemoveStatements,
   templateTargetOf,
@@ -64,6 +66,9 @@ const TEMPLATE_MESSAGES: Readonly<Record<string, string>> = {
   ...UPLOAD_MESSAGES,
   ...REFERENT_ERROR_MESSAGES,
   conflitto: "Il file è stato appena controllato da un'altra richiesta. Aggiorna la pagina.",
+  // (Rilascio «piccole 13/12») «Sostituisci» con una versione nuova già da controllare, e un caricamento superato.
+  versione_in_controllo: "C'è già una versione nuova di questo file da controllare: prima va accettata o rifiutata.",
+  versione_superata: "Nel frattempo è stata caricata un'altra versione di questo file: questa non si usa. Se serve, caricala di nuovo.",
 };
 
 function templateFail<T>(code: string): Result<T> {
@@ -84,9 +89,15 @@ interface TemplateRow {
   sha256: string | null;
   createdAt: Date;
   deleted: boolean;
+  deletedReason: string | null;
 }
 
-const TEMPLATE_COLUMNS = raw("id, workspace_id, use_case_id, replaces_id, uploaded_by_user_id, file_name, max_bytes, scan_status, quarantine_path, blob_path, sha256, created_at, deleted_at");
+const TEMPLATE_COLUMNS = raw("id, workspace_id, use_case_id, replaces_id, uploaded_by_user_id, file_name, max_bytes, scan_status, quarantine_path, blob_path, sha256, created_at, deleted_at, deleted_reason");
+
+/** Una versione nuova ancora in quarantena che un'altra «Sostituisci» ha superato (`templateInsertStatements`). */
+function superseded(f: TemplateRow | null): boolean {
+  return Boolean(f && f.deleted && f.deletedReason === "sostituito" && f.scanStatus === "in_quarantena");
+}
 
 function templateRowOf(r: UcRow | undefined): TemplateRow | null {
   if (!r || !r.id) return null;
@@ -106,6 +117,7 @@ function templateRowOf(r: UcRow | undefined): TemplateRow | null {
     sha256: rowString(r.sha256),
     createdAt,
     deleted: rowDate(r.deleted_at) !== null,
+    deletedReason: rowString(r.deleted_reason),
   };
 }
 
@@ -136,9 +148,14 @@ function resultOf(f: TemplateRow, status: ReferentUploadResult["status"], extra:
 async function processTemplateFile(i: { workspaceId: string; fileId: string; bytes?: Uint8Array }, env: Env): Promise<Result<ReferentUploadResult>> {
   const executor = await getAppUcExecutor();
   const f = await loadTemplate(executor, i.workspaceId, i.fileId);
+  const store = storeOf(env);
+  // (Rilascio «piccole 13/12») Superata da un'altra «Sostituisci» mentre arrivava: non si usa, e il suo oggetto se ne va.
+  if (f && superseded(f)) {
+    await safeDelete(store, [f.quarantinePath]);
+    return templateFail("versione_superata");
+  }
   if (!f || f.deleted || f.scanStatus !== "in_quarantena" || f.sha256 !== null || !f.uploadedByUserId) return templateFail("file_non_trovato");
   const uploader = f.uploadedByUserId;
-  const store = storeOf(env);
   if (!store) return templateFail("archivio_non_configurato");
   const id = uuidOf(f.id);
   const ws = uuidOf(f.workspaceId);
@@ -211,6 +228,10 @@ RETURNING id`,
   if (!run.ok) {
     const current = await loadTemplate(executor, f.workspaceId, f.id);
     if (!current || current.blobPath !== finalPath) await safeDelete(store, [finalPath]);
+    if (superseded(current)) {
+      await safeDelete(store, [f.quarantinePath]);
+      return templateFail("versione_superata");
+    }
     return templateFail(run.error);
   }
   await safeDelete(store, [f.quarantinePath]);
@@ -246,6 +267,8 @@ export async function uploadTemplateFileServer(ctx: WriteContext, useCaseId: str
       templateInsertStatements({ fileId, workspaceId: ctx.workspaceId, useCaseId, userId: writer.userId, ...target, fileName: request.value.fileName, kind: request.value.kind, maxBytes: request.value.maxBytes, mode: "server", quarantinePath: null }),
     );
     if (!run.ok) return templateFail(run.error);
+    // Una versione nuova in quarantena superata da questa: il suo oggetto, se è arrivato, lo toglie la pulizia.
+    if (target.replacesId) scheduleTemplateCleanup(ctx.workspaceId, env);
     return await processTemplateFile({ workspaceId: ctx.workspaceId, fileId, bytes: input.bytes }, env);
   } catch (error) {
     logReferentError("da_compilare", error, { workspaceId: ctx.workspaceId });
@@ -272,6 +295,7 @@ export async function beginTemplateClientUpload(ctx: WriteContext, useCaseId: st
       templateInsertStatements({ fileId, workspaceId: ctx.workspaceId, useCaseId, userId: writer.userId, ...target, fileName: request.value.fileName, kind: request.value.kind, maxBytes: request.value.maxBytes, mode: "client", quarantinePath: pathname }),
     );
     if (!run.ok) return templateFail(run.error);
+    if (target.replacesId) scheduleTemplateCleanup(ctx.workspaceId, env);
     const clientToken = await clientUploadToken(env, { pathname, maxBytes: request.value.maxBytes, allowedContentTypes: UC_ALLOWED_UPLOAD_MIME_TYPES });
     return ok({ fileId, pathname, clientToken, contentType: request.value.mime });
   } catch (error) {
@@ -289,6 +313,12 @@ export async function completeTemplateClientUpload(ctx: WriteContext, useCaseId:
     if (!isUuid(fileId)) return templateFail("file_non_trovato");
     const executor = await getAppUcExecutor();
     const f = await loadTemplate(executor, ctx.workspaceId, fileId);
+    // (Rilascio «piccole 13/12») Una versione nuova superata da un'altra «Sostituisci» intanto: lo si dice, e l'oggetto
+    // appena arrivato se ne va.
+    if (f && superseded(f) && f.useCaseId === useCaseId.toLowerCase() && f.uploadedByUserId === writer.userId.toLowerCase()) {
+      await safeDelete(storeOf(env), [referentBlobPath("quarantena", f.workspaceId, f.useCaseId, f.id)]);
+      return templateFail("versione_superata");
+    }
     if (
       !f ||
       f.useCaseId !== useCaseId.toLowerCase() ||
@@ -310,7 +340,9 @@ export async function completeTemplateClientUpload(ctx: WriteContext, useCaseId:
 
 /**
  * Il controllo di un PDF da compilare con poco testo, da parte di chi modifica «Cosa serve» e non l'ha caricato. Accetta:
- * pulito (e, per una versione nuova, la sostituzione). Rifiuta: prima l'oggetto, poi la riga senza percorso né legami.
+ * pulito (e, per una versione nuova, la sostituzione). Rifiuta: prima la decisione segnata sulla riga (un'accettazione
+ * insieme risponde «conflitto»), poi l'oggetto, poi la riga senza percorso; i legami passano alla sua versione nuova in
+ * attesa, se c'è, o se ne vanno.
  */
 export const reviewTemplateFile = guardedReferent(
   "controllo_da_compilare",
@@ -329,8 +361,13 @@ export const reviewTemplateFile = guardedReferent(
       if (f.replacesId) scheduleTemplateCleanup(f.workspaceId, env);
       return { ok: true, value: { status: "pulito" } };
     }
+    // (Gara) Prima la decisione, sulla riga ancora da controllare: un'accettazione insieme da lì risponde «conflitto»
+    // (prima l'oggetto se ne andava e l'accettazione lasciava un file pulito senza oggetto). Poi l'oggetto, poi la riga.
+    const target = { workspaceId: f.workspaceId, useCaseId: f.useCaseId, fileId: f.id, reviewerUserId: writer.userId };
+    const claimed = await referentBatch(executor, templateRejectClaimStatements(target));
+    if (!claimed.ok) return claimed;
     if (!(await safeDelete(storeOf(env), [f.blobPath]))) return rfail("riprova");
-    const run = await referentBatch(executor, templateRejectedStatements({ workspaceId: f.workspaceId, useCaseId: f.useCaseId, fileId: f.id, reviewerUserId: writer.userId }));
+    const run = await referentBatch(executor, templateRejectedStatements(target));
     if (!run.ok) return run;
     return { ok: true, value: { status: "rifiutato" } };
   },
@@ -545,9 +582,9 @@ export async function cleanupDeletedTemplates(i: { workspaceId: string | null; l
 }
 
 /**
- * Cron, con il passo dei file: le quarantene di più di un'ora diventano «rifiutato» (`quarantena_scaduta`), i PDF in
- * controllo da più di 7 giorni «rifiutato» (`revisione_scaduta`, oggetto cancellato); in tutti e due i casi senza legami.
- * Poi gli oggetti dei file cancellati. Senza la 0040: niente.
+ * Cron, con il passo dei file: le quarantene di più di un'ora diventano «rifiutato» (`quarantena_scaduta`, senza legami),
+ * i PDF in controllo da più di 7 giorni «rifiutato» (`revisione_scaduta`, oggetto cancellato; i legami passano alla loro
+ * versione nuova in attesa, se c'è). Poi gli oggetti dei file cancellati. Senza la 0040: niente.
  */
 export async function cleanupPendingTemplateFiles(env: Env, now: Date): Promise<number> {
   if (!(await templateFilesStoreReady())) return 0;
@@ -557,29 +594,37 @@ export async function cleanupPendingTemplateFiles(env: Env, now: Date): Promise<
     toStatement(ucSql`SELECT id, quarantine_path FROM use_case_template_files
 WHERE scan_status = 'in_quarantena' AND deleted_at IS NULL AND created_at <= ${cast(new Date(now.getTime() - PENDING_QUARANTINE_MS).toISOString(), "timestamptz")}
 ORDER BY created_at, id LIMIT 200`),
-    toStatement(ucSql`SELECT id, blob_path FROM use_case_template_files
+    toStatement(ucSql`SELECT id, workspace_id, use_case_id, blob_path FROM use_case_template_files
 WHERE scan_status = 'in_revisione' AND deleted_at IS NULL AND created_at <= ${cast(new Date(now.getTime() - REVIEW_TTL_MS).toISOString(), "timestamptz")}
 ORDER BY created_at, id LIMIT 200`),
   ]);
   let done = 0;
-  for (const [rows, column, reason, status] of [
-    [quarantine, "quarantine_path", "quarantena_scaduta", "in_quarantena"],
-    [review, "blob_path", "revisione_scaduta", "in_revisione"],
-  ] as const) {
-    for (const r of rows) {
-      const path = rowString(r[column]);
-      if (path && !(await safeDelete(store, [path]))) continue;
-      // Come sopra: i legami se ne vanno solo con la riga davvero scaduta qui.
-      const [updated] = await executor.batch([
-        toStatement(ucSql`WITH expired AS (
-  UPDATE use_case_template_files SET scan_status = 'rifiutato', rejection_reason = ${cast(reason, "text")}, ${raw(column)} = NULL
-  WHERE id = ${uuidOf(String(r.id))} AND scan_status = ${cast(status, "text")} AND deleted_at IS NULL
+  for (const r of quarantine) {
+    const path = rowString(r.quarantine_path);
+    if (path && !(await safeDelete(store, [path]))) continue;
+    // Come sopra: i legami se ne vanno solo con la riga davvero scaduta qui.
+    const [updated] = await executor.batch([
+      toStatement(ucSql`WITH expired AS (
+  UPDATE use_case_template_files SET scan_status = 'rifiutato', rejection_reason = 'quarantena_scaduta', quarantine_path = NULL
+  WHERE id = ${uuidOf(String(r.id))} AND scan_status = 'in_quarantena' AND deleted_at IS NULL
   RETURNING id
 ), unlinked AS (DELETE FROM use_case_template_links WHERE file_id IN (SELECT id FROM expired) RETURNING file_id)
 SELECT id FROM expired`),
-      ]);
-      done += updated.length;
-    }
+    ]);
+    done += updated.length;
+  }
+  for (const r of review) {
+    const fileId = String(r.id);
+    // (Gara) Come «Rifiuta il file»: prima la decisione segnata (un'accettazione insieme risponde «conflitto»), poi
+    // l'oggetto, poi la riga; i legami passano alla versione nuova in attesa, se c'è.
+    const [claimed] = await executor.batch([
+      toStatement(ucSql`UPDATE use_case_template_files SET reviewed_at = now() WHERE id = ${uuidOf(fileId)} AND scan_status = 'in_revisione' AND deleted_at IS NULL RETURNING id`),
+    ]);
+    if (!claimed.length) continue;
+    const path = rowString(r.blob_path);
+    if (path && !(await safeDelete(store, [path]))) continue;
+    const run = await referentBatch(executor, templateExpiredStatements({ workspaceId: String(r.workspace_id), useCaseId: String(r.use_case_id), fileId }));
+    if (run.ok) done++;
   }
   done += await deleteTemplateObjects(await collectDeletedTemplateRows(null, 200), env);
   return done;
