@@ -41,6 +41,8 @@ import { MessageCard, PublicShell } from "./state-card";
 import { hasSteps, isRepeatActivation, parseStep, resolveStep, stepOfSubmitRefusal, stepOneWarning, stepSearch, stepStates, stepTwoWarning, stepsOf, type CheckStep, type StepRefusal } from "./steps-state";
 import { SUBMIT_ERROR_ID, SubmitBar } from "./submit-bar";
 import { ClarificationCard, SentDisclosure, TeamReplyCard, ThreadItem, WRITE_ABOUT_ID, WRITE_BUTTON_ID, WRITE_KEY, WriteToTeam, newsTitleId } from "./thread";
+import { MeasureCard, measureTitleId } from "./measure-card";
+import { MEASURE_TEXT } from "@/lib/use-cases/misura/text";
 
 /**
  * La pagina del referente `/rispondi/<token>` (SPEC §4.4): pubblica, senza account, pensata per il
@@ -920,6 +922,28 @@ export function ReferentAskPage({ token, initialView, today, initialStep = null 
   // (Rilascio 10, §3.11) Le schede di «Novità» non hanno un numero: quello che manca si dice con la domanda.
   const newsMissingEntries = entries.filter((e) => newsMissing.includes(e.id) || newsMissing.includes(e.id.toLowerCase()));
   const newsHint = newsMissingHint(view, newsMissingEntries);
+  // (Rilascio 8.3b) La misura del mese: un blocco per beneficio, ogni tocco si salva e la pagina si rilegge. Prima di tutto
+  // il resto, perché è la cosa che la richiesta chiede (una richiesta con la sola misura non ha «Invia»).
+  const measures = view.measures ?? [];
+  const measureBlock = () =>
+    measures.length > 0 ? (
+      <section className="mt-6 space-y-4" data-slot="referent-measures">
+        {measures.map((m) => (
+          <MeasureCard
+            key={`${m.month}:${m.benefitKey}:${generation}`}
+            token={token}
+            measure={m}
+            showLabel={measures.length > 1}
+            paused={onNotice}
+            onSaved={() => void reload()}
+            onStale={onStale}
+            onPrivacyWait={() => privacyWait(measureTitleId(m))}
+          />
+        ))}
+        <p className="text-sm text-muted-foreground">{MEASURE_TEXT.page.footer}</p>
+      </section>
+    ) : null;
+
   const questionCard = (section: QuestionSection, o: { primary: boolean; label?: string; missing?: boolean }) => (
     <QuestionCard
       key={`${section.needId}:${section.kind}:${generation}`}
@@ -993,6 +1017,7 @@ export function ReferentAskPage({ token, initialView, today, initialStep = null 
     const unsent = entries.some((e) => e.kind === "chiarimento" && (replyTexts[e.id] ?? "").trim().length > 0);
     return shell(
       <>
+        {measureBlock()}
         <section aria-labelledby={NEWS_TITLE_ID} className="mt-6" data-slot="referent-news">
           <h2 id={NEWS_TITLE_ID} tabIndex={-1} className="text-xl font-semibold outline-none">
             {TT.newsTitle}
@@ -1057,6 +1082,7 @@ export function ReferentAskPage({ token, initialView, today, initialStep = null 
     return shell(
       <>
         <MessageCard as="h2" titleId={FINAL_TITLE_ID} title={finalCardText(under === "completed" ? "completed" : "empty", view, today)} />
+        {measureBlock()}
         {writeToTeam(true)}
         {yourAnswers()}
       </>,
@@ -1123,6 +1149,7 @@ export function ReferentAskPage({ token, initialView, today, initialStep = null 
       ) : null}
       {renderQuestions ? (
         <div hidden={onCheckStep} data-slot="referent-questions">
+          {measureBlock()}
           {sections.length > 0 ? (
             <div className="mt-6 space-y-2">
               <h2 id={QUESTIONS_TITLE_ID} tabIndex={-1} className="text-xl font-semibold outline-none">
@@ -1135,13 +1162,16 @@ export function ReferentAskPage({ token, initialView, today, initialStep = null 
             {sections.map((section) => questionCard(section, { primary: false }))}
           </div>
           {generalDoubt()}
-          <SubmitBar
-            status={progressText(doneCount, sections.length, savesOf(openIds))}
-            missing={missingPositions.length ? { text: missingText(missingPositions), goLabel: fillText(REFERENT_PUBLIC_TEXT.goToQuestion, { k: missingPositions[0] }), onGo: () => focusById(questionTitleId(missing[0])) } : null}
-            error={submitError}
-            busy={submitBusy}
-            onSubmit={() => void onSubmit()}
-          />
+          {/* (Rilascio 8.3b) Con la sola misura del mese non c'è niente da inviare: ogni tocco è già salvato. */}
+          {sections.length > 0 || measures.length === 0 ? (
+            <SubmitBar
+              status={progressText(doneCount, sections.length, savesOf(openIds))}
+              missing={missingPositions.length ? { text: missingText(missingPositions), goLabel: fillText(REFERENT_PUBLIC_TEXT.goToQuestion, { k: missingPositions[0] }), onGo: () => focusById(questionTitleId(missing[0])) } : null}
+              error={submitError}
+              busy={submitBusy}
+              onSubmit={() => void onSubmit()}
+            />
+          ) : null}
         </div>
       ) : null}
     </>,
