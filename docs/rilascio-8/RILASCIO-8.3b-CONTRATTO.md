@@ -135,7 +135,8 @@ rivedere», il KPI «Valore misurato in esercizio», la metrica nelle fotografie
 `miglioraSuggestion`, `failuresPayload`), `src/lib/db/queries/factory-improvements.ts` (`applyImprovementEvent`,
 `loadFactoryImprovements`, `runImprovementReminders`, `improvementTodos`), `src/lib/db/queries/use-case-failures.ts`
 (`loadCaseFailures`), `src/components/agent-factory/improvements-queue.tsx`.
-**Esistenti, solo B5:** `src/app/api/github/webhook/route.ts` (dopo `applyGithubEvent`, che il repository modello lo ignora),
+**Esistenti, solo B5:** `src/app/api/github/webhook/route.ts` (per ogni `pull_request` firmato, anche quando
+`applyGithubEvent` risponde «ignorato»: il repository modello non è una famiglia di nessun workspace),
 `src/app/api/cli/esercizio/route.ts` (il GET con `fallimenti`), `src/app/api/cron/esercizio/route.ts` (il passo
 `runImprovementReminders`).
 
@@ -159,7 +160,7 @@ rivedere», il KPI «Valore misurato in esercizio», la metrica nelle fotografie
   `fixtures.integration.test.ts`). Per vedere le pagine su un database di prova:
 
 ```
-E=/Users/pierpaololaurito/ub-ui10-harness/deploy/e.sh
+E=<harness>/deploy/e.sh   # il wrapper che toglie gli URL dei database e le chiavi
 $E env UC_TEST_PG_PORT=55479 UC_TEST_PG_DB=hub_<id> node --no-warnings scripts/use-case-test/seed-valore.mjs \
   --workspace <uuid> --use-cases <uuid>,<uuid>,... [--apply]
 ```

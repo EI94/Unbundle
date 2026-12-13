@@ -6,7 +6,7 @@
 //
 // Da una worktree con la 0046, senza file .env, sul cluster dell'hub (127.0.0.1:55479), solo su un database hub_<id>:
 //
-//   E=/Users/pierpaololaurito/ub-ui10-harness/deploy/e.sh
+//   E=<harness>/deploy/e.sh   # il wrapper che toglie gli URL dei database e le chiavi
 //   $E env UC_TEST_PG_PORT=55479 UC_TEST_PG_DB=hub_<id> node --no-warnings scripts/use-case-test/seed-valore.mjs \
 //     --workspace <uuid> --use-cases <uuid>,<uuid>,... [--apply]
 //
