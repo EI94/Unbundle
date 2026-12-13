@@ -455,16 +455,20 @@ test("l'avviso dei 5 giorni lavorativi: una volta sola, a chi costruisce i casi 
   await send("pull_request", prPayload({ number: 16, branch: "migliora/famiglia/bozza-ferma", draft: true }));
   await q(`UPDATE factory_improvements SET opened_at = now() - interval '14 days', gh_updated_at = now() - interval '14 days' WHERE lower(repo) = lower($1) AND number = 16`, [FAM]);
   await q(`DELETE FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]);
+  // Il giro guarda tutto il database: qui contano le righe di questa prova (altre, rimaste da una prova finita male, no).
+  const reminded = async () =>
+    (await q(`SELECT workspace_id, number FROM factory_improvements WHERE lower(repo) = ANY($1::text[]) AND reminded_at IS NOT NULL`, [[FAM.toLowerCase(), TEMPLATE.toLowerCase()]]))
+      .map((r) => `${r.workspace_id === ids.ws ? "W" : r.workspace_id === ids.ws2 ? "W2" : "modello"}#${r.number}`)
+      .sort();
   const first = await fi.runImprovementReminders(exec, new Date(), { lsDomains: LS });
-  assert.equal(first.reminded, 2, "#13 in W e nel secondo cliente");
+  assert.ok(first.reminded >= 2 && first.errors === 0, JSON.stringify(first));
+  assert.deepEqual(await reminded(), ["W#13", "W2#13"], "#13 in W e nel secondo cliente: non #12 (appena cambiata), non la bozza, non il modello");
   assert.deepEqual((await bells(ids.ws)).map((b) => b.recipient_user_id), sorted(ids.lead, ids.dev, ids.ext));
   assert.deepEqual((await bells(ids.ws2)).map((b) => b.recipient_user_id), [ids.lead2]);
-  assert.ok((await rowIn(ids.ws, FAM, 13))?.reminded_at);
-  assert.equal((await rowIn(ids.ws, FAM, 16))?.reminded_at, null, "la bozza no");
-  assert.equal((await rowIn(null, TEMPLATE, T0))?.reminded_at, null, "il modello no");
   const count = await bellsCount();
   assert.deepEqual(await fi.runImprovementReminders(exec, new Date(), { lsDomains: LS }), { reminded: 0, errors: 0 }, "una volta sola");
   assert.equal(await bellsCount(), count);
+  assert.deepEqual(await reminded(), ["W#13", "W2#13"]);
 });
 
 test("il cron di ogni giorno dell'esercizio manda gli avvisi e lo dice", opts, async () => {
@@ -474,8 +478,10 @@ test("il cron di ogni giorno dell'esercizio manda gli avvisi e lo dice", opts, a
   const r = await CRON(new Request("http://127.0.0.1:53110/api/cron/esercizio", { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
   const body = (await r.json()) as Row;
   assert.equal(r.status, 200);
-  assert.equal(body.improvementsReminded, 2, "#17 in W e nel secondo cliente");
+  // Il giro guarda tutto il database: almeno le due righe di #17 (in W e nel secondo cliente), nessun errore.
+  assert.ok(Number(body.improvementsReminded) >= 2 && body.improvementErrors === 0, JSON.stringify(body));
   assert.ok((await rowIn(ids.ws, FAM, 17))?.reminded_at);
+  assert.ok((await rowIn(ids.ws2, FAM, 17))?.reminded_at);
 });
 
 test("(concorrenza) due giri del cron con la stessa lettura: l'avviso parte una volta; una proposta cambiata dopo la lettura non avvisa", opts, async () => {
