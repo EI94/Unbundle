@@ -6,10 +6,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 // §B4), sui dati finti della 8.3b (`valore/fixtures.ts`, `valore/fixtures-sql.ts`):
 // - «Da fare per te» chiede le voci `valore_*` ai loro produttori (B2, B3, B5) sui casi della pagina di chi guarda, con chi
 //   guarda, i casi che costruisce e i domini di Lateral Space; tiene solo le voci di quei casi, con un tipo noto e una
-//   frase; un produttore che lancia non fa cadere la pagina; i produttori veri sono le tre cuciture del contratto;
+//   frase; un produttore che lancia non fa cadere la pagina (produttori finti);
+// - i produttori veri sono le tre cuciture del contratto e, sui dati finti, danno al responsabile le voci dei suoi casi
+//   (il referente che manca, il costo sopra la stima) e a chi costruisce solo le sue;
 // - il modello della pagina mette insieme le voci e il pannello «Ricette» di chi guarda: chi costruisce tre casi vede le
 //   ricette di quei tre, il responsabile di tutti le vede tutte.
-// Produttori finti (le cuciture di B2, B3 e B5 oggi rispondono vuoto); dati inventati.
+// Dati inventati.
 //
 // - Con scripts/use-case-test/run-db-tests.mjs (HUB_TEST_ISOLATED=true, database hub_<id> su 127.0.0.1).
 //   Dati sintetici, creati e cancellati qui.
@@ -169,13 +171,44 @@ test("le voci `valore_*`: chieste sui casi della pagina; solo quelle dei suoi ca
     "valore_migliora:XX-0014:Lancia «migliora»:link del produttore",
   ]);
 
-  // Senza produttori finti: le tre cuciture del contratto (oggi rispondono vuoto).
+  // Senza produttori finti: le tre cuciture del contratto.
   assert.equal(line.VALUE_TODO_PRODUCERS.length, 3);
   assert.equal(line.VALUE_TODO_PRODUCERS[0], (await import("./use-case-misura.ts")).measureTodos);
   assert.equal(line.VALUE_TODO_PRODUCERS[1], (await import("./use-case-valore.ts")).costTodos);
   assert.equal(line.VALUE_TODO_PRODUCERS[2], (await import("./factory-improvements.ts")).improvementTodos);
+  const real = (todos: Awaited<ReturnType<Line["loadFactoryOverview"]>>["todos"]) =>
+    todos.filter((t) => (kinds as readonly string[]).includes(t.kind)).map((t) => ({ kind: t.kind, code: t.code, caseId: t.caseId, button: t.button ?? null, text: t.text, path: t.path ?? null, count: t.count ?? null }));
+  const scheda = (code: string, chapter: string) => `/dashboard/${ids.ws}/use-cases/${useCase.get(code)}?capitolo=${chapter}`;
+  // Il responsabile di tutti i casi, sui dati finti: B2 non trova un referente (le misure finte non hanno richieste) per gli
+  // use case con l'ultimo mese senza una risposta che conta, XX-0013 (proposta) e XX-0014 (proposta, febbraio senza
+  // risposta); XX-0049 e XX-0012 hanno marzo confermato. B3: XX-0012 costa 76,09 USD al mese (70 € al cambio 0,92) contro
+  // la stima di 50 €, a febbraio e a marzo. B5: nessun giudizio, nessun «migliora». Nell'ordine dei produttori, poi dei casi.
   const plain = await line.loadFactoryOverview(exec, { workspaceId: ids.ws, userId: ids.lead, seeAll: false, canSeeNeeds: true, lsDomains: LS, now: NOW });
-  assert.ok(plain.todos.every((t) => !(kinds as readonly string[]).includes(t.kind)));
+  const referente = { kind: "valore_referente", button: "Indica il referente", text: "Nessun referente per la misura: indicalo dalla scheda.", count: null };
+  assert.deepEqual(real(plain.todos), [
+    { ...referente, code: "XX-0013", caseId: dossier.get("XX-0013"), path: scheda("XX-0013", "cosa-serve") },
+    { ...referente, code: "XX-0014", caseId: dossier.get("XX-0014"), path: scheda("XX-0014", "cosa-serve") },
+    {
+      kind: "valore_costo",
+      code: "XX-0012",
+      caseId: dossier.get("XX-0012"),
+      button: "Aggiorna la stima",
+      text: fixtureTodo("valore_costo").text,
+      path: scheda("XX-0012", "valore"),
+      count: null,
+    },
+  ]);
+  assert.equal(fixtureTodo("valore_costo").text, "Il costo vero è il 40 % sopra la stima da 2 mesi: aggiorna «Benefici e costi».");
+  // Chi costruisce tre casi senza esserne responsabile: niente dai produttori veri, e mai le voci degli altri casi
+  // (XX-0012 e XX-0013 non sono nella sua pagina).
+  const builderPlain = await line.loadFactoryOverview(exec, { workspaceId: ids.ws, userId: ids.builder, seeAll: false, canSeeNeeds: true, lsDomains: LS, now: NOW });
+  assert.deepEqual(builderPlain.cases.map((c) => c.code), ["XX-0014", "XX-0049", "XX-0050"]);
+  assert.deepEqual(real(builderPlain.todos), []);
+  // Sulla pagina ogni voce ha il suo caso: mai una voce di un caso che la pagina non mostra.
+  for (const overview of [plain, builderPlain]) {
+    const shown = new Set(overview.cases.map((c) => c.code));
+    for (const t of real(overview.todos)) assert.ok(shown.has(t.code), t.code);
+  }
 });
 
 test("la pagina sui dati finti: «Da fare per te» con le voci della 8.3b e il pannello «Ricette» sui casi di chi guarda", opts, async () => {
