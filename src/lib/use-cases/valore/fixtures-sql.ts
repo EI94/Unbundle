@@ -12,6 +12,9 @@
  *   proposte, il cambio nel «Programma».
  * - Si può rilanciare: ogni scrittura salta quello che c'è già (le misure, le sintesi e le PR per chiave), tranne il
  *   progetto e il cambio, che tornano ai valori dei dati finti.
+ * - (B6) Dopo, a parte, i fatti dell'Agent Factory ({@link factoryFixtureStatements}): il repository di famiglia di XX-0049,
+ *   le firme del G3 e le modifiche unite con le sessioni. A parte perché le prove di B3 e B4 scrivono i loro e contano i
+ *   loro numeri; lo script li scrive tutti e due.
  *
  * Modulo puro: costruisce solo statement `{ text, params }`.
  */
@@ -21,6 +24,8 @@ import { romeToday } from "../quarter.ts";
 import type { MonthCode } from "./contract.ts";
 import {
   FIXTURE_CASES,
+  FIXTURE_FACTORY,
+  FIXTURE_FAMILY_REPO,
   FIXTURE_IMPROVEMENTS,
   FIXTURE_MEASURES,
   FIXTURE_MODEL_REPO,
@@ -103,15 +108,26 @@ const RUN_PLANS: readonly RunPlan[] = [
   { code: "XX-0014", month: "2027-03", runs: 40, units: 25, step: "2_approva_una_persona", accepted: 40, corrected: 0, costUsd: 0.05 },
 ];
 
+/** L'approvazione dei progetti che i dati finti creano (la prima versione, «approvato»), con i mesi spostati. */
+export function fixtureApprovedAt(shift: number): string {
+  return `${shiftDay("2026-11-20", shift)}T10:00:00.000Z`;
+}
+
+/** Gli use case del database per codice dei casi finti (nell'ordine di `FIXTURE_CASES`; quelli che mancano restano fuori). */
+function targetUseCases(t: FixtureDbTarget): Map<FixtureCode, string> {
+  const out = new Map<FixtureCode, string>();
+  FIXTURE_CASES.forEach((c, i) => {
+    const target = t.useCaseIds[i];
+    if (target) out.set(c.code, target);
+  });
+  return out;
+}
+
 /** Gli statement dei dati finti per un workspace di prova, in quest'ordine: misure, sintesi, progetti, PR, cambio. */
 export function valueFixtureStatements(t: FixtureDbTarget): UcStatement[] {
   const shift = fixtureMonthShift(t.now);
   const ws = cast(t.workspaceId, "uuid");
-  const useCaseOf = new Map<FixtureCode, string>();
-  FIXTURE_CASES.forEach((c, i) => {
-    const target = t.useCaseIds[i];
-    if (target) useCaseOf.set(c.code, target);
-  });
+  const useCaseOf = targetUseCases(t);
   const fixtureCodeOf = new Map<string, FixtureCode>(FIXTURE_CASES.map((c) => [c.useCaseId, c.code]));
   const statements: UcStatement[] = [];
 
@@ -146,7 +162,7 @@ ON CONFLICT (use_case_id, run_ref) WHERE run_ref IS NOT NULL DO NOTHING`),
     );
   }
 
-  const approvedAt = cast(`${shiftDay("2026-11-20", shift)}T10:00:00.000Z`, "timestamptz");
+  const approvedAt = cast(fixtureApprovedAt(shift), "timestamptz");
   for (const c of FIXTURE_CASES) {
     const useCaseId = useCaseOf.get(c.code);
     if (!useCaseId) continue;
@@ -194,6 +210,74 @@ ON CONFLICT ${conflict} DO NOTHING`),
     toStatement(ucSql`INSERT INTO program_settings (workspace_id, usd_eur_rate) VALUES (${ws}, ${cast(FIXTURE_USD_EUR_RATE, "numeric")})
 ON CONFLICT (workspace_id) DO UPDATE SET usd_eur_rate = EXCLUDED.usd_eur_rate, updated_at = now()`),
   );
+  return statements;
+}
+
+/**
+ * (B6) I fatti dell'Agent Factory dei dati finti (`FIXTURE_FACTORY`), dopo {@link valueFixtureStatements}: con questi il
+ * pannello «Ricette» ha le quattro misure, e la coda delle proposte dice «6, approvate 4» a Lateral Space che costruisce
+ * XX-0049. In quest'ordine:
+ * - il repository di famiglia registrato per i casi di `familyCases` (`use_case_repos`, la cartella `casi/<codice>`);
+ * - le firme del G3 sui dossier che ci sono, una per caso: una riga di `uc_gate_reviews` già decisa, come quelle della
+ *   8.3a (`fonte: fabbrica`, nessuna persona nella firma), tanti giorni dopo la prima approvazione del progetto, mai dopo
+ *   `now`. Lo stato del dossier non cambia;
+ * - le modifiche unite (`use_case_pull_requests`, sul repository di famiglia) e per ognuna la sessione di un coding agent
+ *   legata dall'indirizzo della PR (`use_case_build_sessions`), con la spesa dei dati finti.
+ * Si può rilanciare: ogni scrittura salta quello che c'è già (la riga del repository, un G3 già firmato, le PR e le
+ * sessioni per chiave).
+ */
+export function factoryFixtureStatements(t: FixtureDbTarget): UcStatement[] {
+  const shift = fixtureMonthShift(t.now);
+  const ws = cast(t.workspaceId, "uuid");
+  const now = cast(t.now.toISOString(), "timestamptz");
+  const useCaseOf = targetUseCases(t);
+  const repo = cast(FIXTURE_FAMILY_REPO, "text");
+  const statements: UcStatement[] = [];
+
+  for (const code of FIXTURE_FACTORY.familyCases) {
+    const useCaseId = useCaseOf.get(code);
+    if (!useCaseId) continue;
+    statements.push(
+      toStatement(ucSql`INSERT INTO use_case_repos (use_case_id, workspace_id, repo, folder)
+SELECT u.id, u.workspace_id, ${repo}, ${cast(`casi/${code.toLowerCase()}`, "text")} FROM use_cases u WHERE u.id = ${cast(useCaseId, "uuid")} AND u.workspace_id = ${ws}
+ON CONFLICT (use_case_id, repo, folder) DO NOTHING`),
+    );
+  }
+
+  const approvedAt = cast(fixtureApprovedAt(shift), "timestamptz");
+  for (const g of FIXTURE_FACTORY.g3) {
+    const useCaseId = useCaseOf.get(g.code);
+    if (!useCaseId) continue;
+    statements.push(
+      toStatement(ucSql`INSERT INTO uc_gate_reviews (case_id, gate_key, computed, catalog_revision, summary_text_hash, decision, approvals, proposed_at, decided_at)
+SELECT c.id, 'G3', ${jsonb({ fonte: "fabbrica", gate: "G3", datiFinti: true })}, c.catalog_revision,
+  encode(sha256(convert_to('dati finti 8.3b, G3 di ' || c.id::text, 'UTF8')), 'hex'), 'approvato', '[]'::jsonb, s.at, s.at
+FROM uc_cases c
+CROSS JOIN LATERAL (SELECT least(${now}, coalesce((SELECT min(p.approved_at) FROM use_case_projects p WHERE p.use_case_id = c.portfolio_use_case_id AND p.workspace_id = c.workspace_id), ${approvedAt})
+  + make_interval(days => ${cast(g.days, "int")})) AS at) s
+WHERE c.portfolio_use_case_id = ${cast(useCaseId, "uuid")} AND c.workspace_id = ${ws}
+  AND NOT EXISTS (SELECT 1 FROM uc_gate_reviews x WHERE x.case_id = c.id AND x.gate_key = 'G3' AND x.decision IN ('approvato', 'approvato_con_riserva'))`),
+    );
+  }
+
+  for (const m of FIXTURE_FACTORY.merged) {
+    const useCaseId = useCaseOf.get(m.code);
+    if (!useCaseId) continue;
+    const uc = cast(useCaseId, "uuid");
+    const numbers = cast(m.numbers.map(String), "text[]");
+    const merged = ucSql`${now} - interval '28 days'`;
+    statements.push(
+      toStatement(ucSql`INSERT INTO use_case_pull_requests (use_case_id, workspace_id, repo, number, branch, state, opened_at, merged_at, closed_at, gh_updated_at)
+SELECT ${uc}, ${ws}, ${repo}, n::int, ${cast(`fx-${m.code.toLowerCase()}-`, "text")} || n, 'unita', ${now} - interval '30 days', ${merged}, ${merged}, ${merged}
+FROM unnest(${numbers}) AS n
+ON CONFLICT (workspace_id, repo, number) DO NOTHING`),
+      toStatement(ucSql`INSERT INTO use_case_build_sessions (use_case_id, workspace_id, session_key, harness, cost_usd, duration_seconds, outcome, pr_url, ended_at)
+SELECT ${uc}, ${ws}, encode(sha256(convert_to('dati finti 8.3b, sessione di ' || ${uc}::text || ' #' || n, 'UTF8')), 'hex'), 'claude_code', ${cast(m.costUsd, "numeric")}, 900, 'pr',
+  'https://github.com/' || ${repo} || '/pull/' || n, ${merged}
+FROM unnest(${numbers}) AS n
+ON CONFLICT (use_case_id, session_key) DO NOTHING`),
+    );
+  }
   return statements;
 }
 

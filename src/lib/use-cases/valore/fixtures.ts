@@ -13,7 +13,8 @@
  *   dati con le regole del contratto: servono a costruire le pagine prima dei conti, e i conti le ritrovano nelle loro prove.
  *   Se un pacchetto cambia una regola del contratto, aggiorna qui la vista e lo dice.
  * - **Nel database** (`fixtures-sql.ts`, `scripts/use-case-test/seed-valore.mjs`): le stesse righe, con i mesi spostati
- *   verso oggi, su un database di prova.
+ *   verso oggi, su un database di prova; in più (B6) i fatti dell'Agent Factory ({@link FIXTURE_FACTORY}: il repository di
+ *   famiglia, le firme del G3, le modifiche unite con le sessioni), perché il pannello «Ricette» abbia le quattro misure.
  *
  * Nessun nome vero: i casi sono `XX-00NN`, i titoli inventati, i repository quelli della fabbrica di prova.
  * Modulo puro.
@@ -328,6 +329,29 @@ export const FIXTURE_IMPROVEMENTS = Object.freeze([
   { repo: FIXTURE_FAMILY_REPO, number: 7, kind: "miglioramento", scope: "caso", useCase: "XX-0049", state: "unita", daysAgo: 30 },
   { repo: FIXTURE_FAMILY_REPO, number: 9, kind: "miglioramento", scope: "famiglia", useCase: null, state: "unita", daysAgo: 25 },
 ] as const satisfies ReadonlyArray<{ repo: string; number: number; kind: string; scope: string; useCase: FixtureCode | null; state: string; daysAgo: number; recipeKey?: string }>);
+
+/**
+ * (B6) I fatti dell'Agent Factory dei dati finti, per il pannello «Ricette» e la coda delle proposte su un database di prova
+ * (`factoryFixtureStatements` di `fixtures-sql.ts`):
+ * - XX-0049 registrato sul repository di famiglia: chi lo costruisce vede la proposta #9 della famiglia, e Lateral Space
+ *   legge «Proposte degli ultimi 90 giorni: 6, approvate 4.»;
+ * - le firme del G3, tanti giorni dopo la prima approvazione del progetto: «di solito 34 giorni» (la mediana di 30 e 38);
+ * - le modifiche unite, ognuna con la sessione di un coding agent legata dall'indirizzo della PR: «Rispondi» 10 a 4,20 USD,
+ *   «Leggi i documenti» 3 a 3,10 USD («Costo per modifica unita»).
+ */
+export const FIXTURE_FACTORY = Object.freeze({
+  familyCases: ["XX-0049"] as readonly FixtureCode[],
+  g3: [
+    { code: "XX-0049", days: 30 },
+    { code: "XX-0014", days: 38 },
+  ] as ReadonlyArray<{ code: FixtureCode; days: number }>,
+  merged: [
+    { code: "XX-0049", numbers: [11, 12, 13, 14, 15], costUsd: 4.2 },
+    { code: "XX-0014", numbers: [21, 22, 23], costUsd: 4.2 },
+    { code: "XX-0050", numbers: [31, 32], costUsd: 4.2 },
+    { code: "XX-0013", numbers: [51, 52, 53], costUsd: 3.1 },
+  ] as ReadonlyArray<{ code: FixtureCode; numbers: readonly number[]; costUsd: number }>,
+});
 
 /** «Da fare per te» della 8.3b sui dati finti: una voce per tipo, con il testo della specifica. */
 export const FIXTURE_VALUE_TODOS: readonly ValueTodo[] = Object.freeze([

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { VALUE_TODO_KINDS, type MonthCode, type ValueMeasureRow } from "./contract.ts";
 import {
   FIXTURE_CASES,
+  FIXTURE_FACTORY,
+  FIXTURE_FAMILY_REPO,
   FIXTURE_IMPROVEMENTS,
   FIXTURE_IMPROVEMENTS_VIEW,
   FIXTURE_MAINTENANCE,
@@ -15,7 +17,7 @@ import {
   FIXTURE_USD_EUR_RATE,
   FIXTURE_VALUE_TODOS,
 } from "./fixtures.ts";
-import { fixtureMonthShift, shiftDay, shiftInstant, shiftMonth, valueFixtureStatements } from "./fixtures-sql.ts";
+import { factoryFixtureStatements, fixtureApprovedAt, fixtureMonthShift, shiftDay, shiftInstant, shiftMonth, valueFixtureStatements } from "./fixtures-sql.ts";
 import { ANSWERED_MEASURE_STATUSES, BENEFIT_KEY_RE, CONFIRMED_MEASURE_STATUSES, IMPROVEMENT_WINDOW_DAYS, MEASURE_LIMITS, MEASURE_MONTH_RE, RECIPES_PANEL } from "./vocab.ts";
 
 // I dati finti della 8.3b (B1): coerenti con i vincoli della 0046 e con le regole del contratto, così le pagine di B3 e B4 si
@@ -114,6 +116,44 @@ test("le ricette e la coda finte vengono dai casi: «2 use case hanno … v1, c'
   for (const item of FIXTURE_IMPROVEMENTS_VIEW.items) {
     assert.ok(item.external && item.href?.startsWith("https://github.com/Voltaen/agent-factory-modello/pull/"), item.key);
   }
+});
+
+test("(B6) i fatti dell'Agent Factory finti danno le misure del pannello «Ricette» e «6, approvate 4»", () => {
+  const median = (xs: number[]) => {
+    const s = [...xs].sort((a, b) => a - b);
+    return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+  };
+  for (const recipe of FIXTURE_RECIPES_VIEW.recipes) {
+    const codes = recipe.useCases.map((u) => u.code);
+    // I giorni all'esercizio: la mediana delle firme del G3 dei casi della ricetta (nessuna firma, nessun numero).
+    const days = FIXTURE_FACTORY.g3.filter((g) => codes.includes(g.code)).map((g) => g.days);
+    assert.equal(days.length ? Math.round(median(days)) : null, recipe.measures.daysToExercise, recipe.key);
+    // Il costo per modifica unita: la spesa delle sessioni legate sulle modifiche unite, da 3 in su.
+    const merged = FIXTURE_FACTORY.merged.filter((m) => codes.includes(m.code));
+    const prs = merged.reduce((n, m) => n + m.numbers.length, 0);
+    const cost = merged.reduce((sum, m) => sum + m.numbers.length * m.costUsd, 0);
+    assert.equal(prs >= 3 ? Math.round((cost / prs) * 100) / 100 : null, recipe.measures.costPerMergedPrUsd, recipe.key);
+  }
+  // «6, approvate 4»: il modello, la proposta del caso XX-0049 e quella della famiglia, che conta solo con XX-0049 registrato.
+  assert.deepEqual([...FIXTURE_FACTORY.familyCases], ["XX-0049"]);
+  const counted = FIXTURE_IMPROVEMENTS.filter((p) => p.kind === "miglioramento" && (p.scope !== "caso" || p.useCase === "XX-0049"));
+  assert.ok(counted.some((p) => p.scope === "famiglia" && p.repo === FIXTURE_FAMILY_REPO));
+  assert.deepEqual({ proposed: counted.length, merged: counted.filter((p) => p.state === "unita").length }, FIXTURE_IMPROVEMENTS_VIEW.last90);
+  // Le modifiche unite non prendono i numeri delle proposte della famiglia, e non si ripetono.
+  const numbers = FIXTURE_FACTORY.merged.flatMap((m) => [...m.numbers]);
+  assert.equal(new Set(numbers).size, numbers.length);
+  for (const p of FIXTURE_IMPROVEMENTS.filter((x) => x.repo === FIXTURE_FAMILY_REPO)) assert.ok(!numbers.includes(p.number), String(p.number));
+  // Gli statement: il repository, le firme, le modifiche e le sessioni; senza i casi che mancano; nessun segnaposto.
+  const now = new Date("2026-12-13T10:00:00Z");
+  const ws = "0b5e0000-0000-4000-8000-000000000001";
+  const all = factoryFixtureStatements({ workspaceId: ws, useCaseIds: FIXTURE_CASES.map((c) => c.useCaseId), now });
+  assert.equal(all.length, FIXTURE_FACTORY.familyCases.length + FIXTURE_FACTORY.g3.length + FIXTURE_FACTORY.merged.length * 2);
+  assert.ok(all.every((s) => !/\$\{|undefined/.test(s.text)));
+  const first = factoryFixtureStatements({ workspaceId: ws, useCaseIds: [FIXTURE_CASES[0].useCaseId], now });
+  assert.deepEqual(first.map((s) => /^INSERT INTO (\w+)/.exec(s.text)?.[1]), ["use_case_repos", "uc_gate_reviews", "use_case_pull_requests", "use_case_build_sessions"], "solo XX-0049");
+  assert.ok(first[1].params.includes(fixtureApprovedAt(fixtureMonthShift(now))), "la firma dopo l'approvazione dei progetti finti");
+  assert.equal(fixtureApprovedAt(0), "2026-11-20T10:00:00.000Z");
+  assert.deepEqual(factoryFixtureStatements({ workspaceId: ws, useCaseIds: [], now }), []);
 });
 
 test("le voci finte di «Da fare per te»: una per tipo, dentro Unbundle, mai un nome", () => {
