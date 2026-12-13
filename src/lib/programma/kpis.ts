@@ -26,6 +26,8 @@ export const PROGRAM_METRICS = Object.freeze({
   valore_in_uso: { label: "Valore già in uso all'anno", unit: "€" },
   valore_per_dipendente: { label: "Valore in uso per dipendente", unit: "€" },
   valore_misurato_pct: { label: "Valore misurato sul totale", unit: "%" },
+  // (8.3b) Gli use case in uso con la misura del mese confermata dal referente: la media dei mesi confermati, per 12.
+  valore_misurato_esercizio: { label: "Valore misurato in esercizio", unit: "€" },
   indice_ai_native: { label: "Indice AI-native", unit: "/100" },
   dipendenti: { label: "Dipendenti", unit: "" },
   persone_formate: { label: "Persone formate", unit: "" },
@@ -70,7 +72,8 @@ export const WEEKLY_USE_KPI = "uso_settimanale_ai";
 export const KPI_CATALOG: readonly CatalogKpi[] = Object.freeze([
   { key: "valore_in_uso", label: "Valore in uso all'anno", unit: "€", kind: "risultato", source: "automatico", direction: "su", metric: "valore_in_uso", hint: "Dagli use case in uso." },
   { key: "valore_per_dipendente", label: "Valore per dipendente", unit: "€", kind: "risultato", source: "automatico", direction: "su", metric: "valore_per_dipendente", hint: "Valore in uso diviso per i dipendenti." },
-  { key: "valore_misurato_pct", label: "Valore misurato sul totale", unit: "%", kind: "risultato", source: "automatico", direction: "su", metric: "valore_misurato_pct", hint: "Quanta parte del valore stimato viene dalla realizzazione." },
+  { key: "valore_misurato_esercizio", label: "Valore misurato in esercizio", unit: "€", kind: "risultato", source: "automatico", direction: "su", metric: "valore_misurato_esercizio", hint: "Dagli use case in uso, con la misura confermata dal referente." },
+  { key: "valore_misurato_pct", label: "Valore misurato sul totale", unit: "%", kind: "risultato", source: "automatico", direction: "su", metric: "valore_misurato_pct", hint: "Quanta parte del valore all'anno è misurata: in esercizio o dalla realizzazione." },
   { key: "indice_ai_native", label: "Indice AI-native", unit: "/100", kind: "risultato", source: "automatico", direction: "su", metric: "indice_ai_native", hint: "Persone, use case, valore e adozione." },
   { key: "agenti_da_rivedere", label: "Use case in uso da rivedere", unit: "", kind: "risultato", source: "automatico", direction: "giu", metric: "agenti_da_rivedere", hint: "Rendono meno di 2 € per ogni euro di costo all'anno." },
   { key: WEEKLY_USE_KPI, label: "Uso settimanale dell'AI", unit: "%", kind: "risultato", source: "manuale", direction: "su", hint: "Persone che usano l'AI ogni settimana, da un sondaggio." },
