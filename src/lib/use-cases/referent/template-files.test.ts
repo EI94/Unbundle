@@ -226,8 +226,10 @@ test("«Sostituisci»: la versione nuova prende i legami della vecchia solo puli
 
 test("(gara) «Accetta il file» e «Rifiuta il file»: il rifiuto segna prima la decisione, l'accettazione vale solo senza; i legami di una vecchia rifiutata passano alla nuova in attesa", () => {
   const target = { workspaceId: WS, useCaseId: UC, fileId: FILE_PDF, reviewerUserId: OTHER_USER };
-  const [acceptLock, accept] = templateAcceptedStatements({ ...target, replacesId: null });
+  const [acceptLock, marked, accept] = templateAcceptedStatements({ ...target, replacesId: null });
   assert.match(acceptLock.text, /pg_advisory_xact_lock/);
+  // (Rilascio «piccole 13/12») Un rifiuto segnato e non finito ha la sua risposta, prima del confronto.
+  assert.match(marked.text, /m\.scan_status = 'in_revisione' AND m\.deleted_at IS NULL AND m\.reviewed_at IS NOT NULL\), 'rifiuto_in_corso'/);
   assert.match(accept.text, /scan_status = 'in_revisione' AND deleted_at IS NULL AND reviewed_at IS NULL\s+RETURNING id[\s\S]*'conflitto'/);
   const [claimLock, claim] = templateRejectClaimStatements(target);
   assert.match(claimLock.text, /pg_advisory_xact_lock/);

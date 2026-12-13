@@ -484,5 +484,25 @@ test("(gara) team: «Accetta il file» e «Rifiuta il file» insieme sullo stess
   }
 });
 
+test("(gara) team: un rifiuto rimasto a metà (l'oggetto non si è cancellato): «Accetta il file» lo dice, e «Rifiuta il file» lo finisce", opts, async () => {
+  const { buildPdf, pdfTextContent } = await import("../../uc/files/fixtures.ts");
+  const [roomy] = await q(
+    `SELECT n.id::text AS id FROM unnest($1::uuid[]) AS n(id)
+     ORDER BY (SELECT count(*) FROM use_case_need_files f WHERE f.need_id = n.id AND f.use_case_id = $2::uuid AND f.source = 'revisore' AND f.deleted_at IS NULL AND f.scan_status <> 'rifiutato'), n.id LIMIT 1`,
+    [state.needs, ids.useCase],
+  );
+  const up = await files.uploadReviewerFileServer(as("builder"), ids.useCase, { needId: String(roomy.id), fileName: "a-meta.pdf", declaration: true, bytes: buildPdf([{ content: pdfTextContent(["Poco a metà"]) }]) }, ENV);
+  assert.ok(up.ok && up.value.status === "in_revisione", JSON.stringify(up));
+  if (!up.ok) return;
+  // La decisione segnata, l'oggetto ancora lì: come dopo un «riprova» di «Rifiuta il file».
+  await q(`UPDATE use_case_need_files SET reviewed_at = now(), reviewed_by_user_id = $2::uuid WHERE id = $1::uuid`, [up.value.fileId, ids.analyst]);
+  const accepted = await files.reviewNeedFile(as("ls"), ids.useCase, up.value.fileId, "accetta", ENV);
+  assert.deepEqual(accepted.ok ? "ok" : [accepted.error, accepted.message], ["rifiuto_in_corso", "Qualcuno ha già scelto di rifiutare questo file: premi «Rifiuta il file» per finire."]);
+  assert.equal((await fileRow(up.value.fileId)).scan_status, "in_revisione", "niente accettato");
+  const rejected = await files.reviewNeedFile(as("ls"), ids.useCase, up.value.fileId, "rifiuta", ENV);
+  assert.ok(rejected.ok, JSON.stringify(rejected));
+  assert.deepEqual([(await fileRow(up.value.fileId)).scan_status, (await fileRow(up.value.fileId)).blob_path], ["rifiutato", null]);
+});
+
 // Gli aiuti di prova comuni alle suite di «Chiedi al referente»: questa non li usa tutti.
 void (() => [useCaseSnapshot]);

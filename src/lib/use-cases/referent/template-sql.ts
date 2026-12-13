@@ -228,13 +228,16 @@ export function templateCheckedEffects(i: { workspaceId: string; useCaseId: stri
 /**
  * Un PDF da compilare accettato da un'altra persona: pulito, «file accettato dopo il controllo» e, per una versione
  * nuova, la sostituzione. Come un file del team accettato, ma senza effetti sull'esigenza. (Gara) Solo se nessuno lo
- * sta rifiutando (`reviewed_at` vuoto: `templateRejectClaimStatements`): altrimenti `conflitto`, e l'oggetto resta di chi
- * rifiuta, che lo cancella.
+ * sta rifiutando (`reviewed_at` vuoto: `templateRejectClaimStatements`): un rifiuto segnato e non finito (l'oggetto non
+ * si è cancellato) risponde `rifiuto_in_corso` («Rifiuta il file» lo finisce); deciso intanto da un'altra persona,
+ * `conflitto`. L'oggetto resta di chi rifiuta, che lo cancella.
  */
 export function templateAcceptedStatements(i: { workspaceId: string; useCaseId: string; fileId: string; replacesId: string | null; reviewerUserId: string }): UcStatement[] {
   const actor = personOf(i.reviewerUserId);
   return [
     lockStatement(i.useCaseId),
+    toStatement(ucSql`SELECT uc_require(NOT EXISTS (SELECT 1 FROM use_case_template_files m
+  WHERE m.id = ${id(i.fileId, "file")} AND m.workspace_id = ${id(i.workspaceId, "workspace")} AND m.scan_status = 'in_revisione' AND m.deleted_at IS NULL AND m.reviewed_at IS NOT NULL), 'rifiuto_in_corso') AS ok`),
     toStatement(
       requireRows(
         ucSql`UPDATE use_case_template_files SET scan_status = 'pulito', reviewed_at = now(), reviewed_by_user_id = ${id(i.reviewerUserId, "persona")}, checked_at = now()

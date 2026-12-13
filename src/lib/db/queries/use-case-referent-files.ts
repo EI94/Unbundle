@@ -567,6 +567,10 @@ export const reviewNeedFile = guardedReferent(
       // dall'arrivo): accettarlo non manda una seconda notifica. Un file del team si annuncia qui.
       const announce = f.source === "revisore";
       const run = await referentBatch(executor, [
+        // (Rilascio «piccole 13/12») Un rifiuto segnato e non finito (l'oggetto non si è cancellato): lo si dice, e «Rifiuta
+        // il file» lo finisce; prima la risposta era quella di un errore generico.
+        toStatement(ucSql`SELECT uc_require(NOT EXISTS (SELECT 1 FROM use_case_need_files m
+  WHERE m.id = ${id} AND m.scan_status = 'in_revisione' AND m.deleted_at IS NULL AND m.reviewed_at IS NOT NULL), 'rifiuto_in_corso') AS ok`),
         toStatement(
           requireRows(
             // (Gara) Solo se nessuno lo sta rifiutando (`reviewed_at` vuoto): l'oggetto resta a chi rifiuta, che lo cancella.

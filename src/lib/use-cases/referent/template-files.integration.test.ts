@@ -177,8 +177,9 @@ test("(gara) «Accetta il file» e «Rifiuta il file» insieme: o pulito con il 
     const row = await fileRow(fileId);
     const [accepted, rejected] = outcomes[index];
     assert.equal([accepted.ok, rejected.ok].filter(Boolean).length, 1, `una sola decisione vince: ${JSON.stringify(outcomes[index])}`);
-    const loser = accepted.ok ? rejected : accepted;
-    assert.equal(loser.ok ? "" : loser.error, "conflitto", "l'altra legge «conflitto»");
+    // Chi perde lo legge: «conflitto», o (un'accettazione mentre il rifiuto è segnato e non ancora finito) il rifiuto in corso.
+    if (!rejected.ok) assert.equal(rejected.error, "conflitto");
+    if (!accepted.ok) assert.ok(["conflitto", "rifiuto_in_corso"].includes(accepted.error), accepted.error);
     if (row.scan_status === "pulito") {
       assert.equal(await downloadable(fileId), true, "pulito: il referente lo scarica, l'oggetto c'è");
       assert.ok(row.blob_path);
@@ -361,4 +362,17 @@ test("(gara) la scadenza di una quarantena si mette in fila con le altre scrittu
   assert.equal(waited, true, "la scadenza prende il lock dello use case");
   assert.deepEqual([(await fileRow(stale)).scan_status, (await fileRow(stale)).rejection_reason], ["rifiutato", "quarantena_scaduta"]);
   assert.deepEqual(await linksOf(base.value.fileId), [(await linksOf(base.value.fileId))[0]], "la versione di adesso resta con il suo legame");
+});
+
+test("(gara) un rifiuto rimasto a metà (l'oggetto non si è cancellato): «Accetta il file» lo dice, e «Rifiuta il file» lo finisce", opts, async () => {
+  const fileId = await scanPdf({ needIds: [await roomyNeed()] }, "modulo-a-meta.pdf");
+  // La decisione segnata, l'oggetto ancora lì: come dopo un «riprova» di «Rifiuta il file».
+  await q(`UPDATE use_case_template_files SET reviewed_at = now(), reviewed_by_user_id = $2::uuid WHERE id = $1::uuid`, [fileId, ids.analyst]);
+  const accepted = await templates.reviewTemplateFile(as("ls"), ids.useCase, fileId, "accetta", ENV);
+  assert.deepEqual(accepted.ok ? "ok" : [accepted.error, accepted.message], ["rifiuto_in_corso", "Qualcuno ha già scelto di rifiutare questo file: premi «Rifiuta il file» per finire."]);
+  assert.equal((await fileRow(fileId)).scan_status, "in_revisione", "niente accettato");
+  const rejected = await templates.reviewTemplateFile(as("ls"), ids.useCase, fileId, "rifiuta", ENV);
+  assert.ok(rejected.ok, JSON.stringify(rejected));
+  assert.deepEqual([(await fileRow(fileId)).scan_status, (await fileRow(fileId)).blob_path], ["rifiutato", null]);
+  assert.equal(await downloadable(fileId), false);
 });
