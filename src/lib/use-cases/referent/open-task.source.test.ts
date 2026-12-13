@@ -45,6 +45,7 @@ const OPEN_TASK_CALLS: Record<string, string> = {
   "src/lib/db/queries/use-case-referent-public.ts": "l'invio delle risposte completa la richiesta solo con niente di aperto, e lo stato dopo l'invio",
   "src/lib/db/queries/use-case-referent-states.ts": "(rilascio 5) lo stato del referente sulle card: «In attesa» e «Nessuna risposta» finché qualcosa è aperto, anche la sola conferma",
   "src/lib/db/queries/use-case-referent-thread.ts": "(rilascio 6) la risposta del referente all'ultimo chiarimento completa la richiesta solo con niente di aperto",
+  "src/lib/db/queries/use-case-misura.ts": "(rilascio 8.3b) la risposta sulla misura del mese completa la richiesta solo con niente di aperto, misure comprese",
 };
 
 /** Le domande aperte una per una (`openItemSql` o `state = 'aperta'` in linea): per domanda, mai la conferma. */
