@@ -453,5 +453,36 @@ test("team: (rilascio 5.1) «Allega un file» con colonne di nomi, email e telef
   assert.ok(cf.ok && cf.value.status === "rifiutato" && cf.value.message === REFERENT_PUBLIC_TEXT.fileRejected.identificativi, JSON.stringify(cf));
 });
 
+test("(gara) team: «Accetta il file» e «Rifiuta il file» insieme sullo stesso PDF: o pulito con il suo oggetto, o rifiutato senza", opts, async () => {
+  const { buildPdf, pdfTextContent } = await import("../../uc/files/fixtures.ts");
+  // L'esigenza con più posto per i file del team (al massimo 5 per domanda).
+  const [roomy] = await q(
+    `SELECT n.id::text AS id FROM unnest($1::uuid[]) AS n(id)
+     ORDER BY (SELECT count(*) FROM use_case_need_files f WHERE f.need_id = n.id AND f.use_case_id = $2::uuid AND f.source = 'revisore' AND f.deleted_at IS NULL AND f.scan_status <> 'rifiutato'), n.id LIMIT 1`,
+    [state.needs, ids.useCase],
+  );
+  const fileIds: string[] = [];
+  for (let n = 0; n < 3; n++) {
+    const up = await files.uploadReviewerFileServer(as("builder"), ids.useCase, { needId: String(roomy.id), fileName: `scansione-${n}.pdf`, declaration: true, bytes: buildPdf([{ content: pdfTextContent([`Poco ${n}`]) }]) }, ENV);
+    assert.ok(up.ok && up.value.status === "in_revisione", JSON.stringify(up));
+    if (up.ok) fileIds.push(up.value.fileId);
+  }
+  const outcomes = await Promise.all(
+    fileIds.map((fileId) => Promise.all([files.reviewNeedFile(as("analyst"), ids.useCase, fileId, "accetta", ENV), files.reviewNeedFile(as("ls"), ids.useCase, fileId, "rifiuta", ENV)])),
+  );
+  for (const [index, fileId] of fileIds.entries()) {
+    const [accepted, rejected] = outcomes[index];
+    assert.equal([accepted.ok, rejected.ok].filter(Boolean).length, 1, `una sola decisione vince: ${JSON.stringify(outcomes[index])}`);
+    const row = await fileRow(fileId);
+    if (row.scan_status === "pulito") {
+      const download = await files.openReviewerFileDownload({ workspaceId: ids.ws, useCaseId: ids.useCase, fileId, viewer: viewerOf("analyst"), userId: ids.analyst }, ENV);
+      assert.ok(download.ok, "pulito: l'oggetto c'è e si scarica");
+      if (download.ok) await download.value.body.cancel();
+    } else {
+      assert.deepEqual([row.scan_status, row.rejection_reason, row.blob_path], ["rifiutato", "revisione_rifiutata", null]);
+    }
+  }
+});
+
 // Gli aiuti di prova comuni alle suite di «Chiedi al referente»: questa non li usa tutti.
 void (() => [useCaseSnapshot]);

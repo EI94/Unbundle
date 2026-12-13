@@ -569,8 +569,9 @@ export const reviewNeedFile = guardedReferent(
       const run = await referentBatch(executor, [
         toStatement(
           requireRows(
+            // (Gara) Solo se nessuno lo sta rifiutando (`reviewed_at` vuoto): l'oggetto resta a chi rifiuta, che lo cancella.
             ucSql`UPDATE use_case_need_files SET scan_status = 'pulito', reviewed_at = now(), reviewed_by_user_id = ${cast(writer.userId, "uuid")}, checked_at = now()
-WHERE id = ${id} AND scan_status = 'in_revisione' AND deleted_at IS NULL RETURNING id`,
+WHERE id = ${id} AND scan_status = 'in_revisione' AND deleted_at IS NULL AND reviewed_at IS NULL RETURNING id`,
             1,
             "conflitto",
           ),
@@ -603,14 +604,27 @@ WHERE id = ${id} AND scan_status = 'in_revisione' AND deleted_at IS NULL RETURNI
       if (!run.ok) return run;
       return { ok: true, value: { status: "pulito" } };
     }
-    // Rifiuta: prima l'oggetto, poi la riga senza percorso (un oggetto non si perde mai di vista).
+    // Rifiuta: (gara) prima la decisione segnata sulla riga ancora da controllare (`reviewed_at`: un'accettazione insieme
+    // da lì risponde «conflitto»; prima l'oggetto se ne andava e lei lasciava un file pulito senza oggetto), poi l'oggetto,
+    // poi la riga senza percorso (un oggetto non si perde mai di vista). Un rifiuto rimasto a metà si riprende da qui.
+    const claimed = await referentBatch(executor, [
+      toStatement(
+        requireRows(
+          ucSql`UPDATE use_case_need_files SET reviewed_at = now(), reviewed_by_user_id = ${cast(writer.userId, "uuid")}
+WHERE id = ${id} AND scan_status = 'in_revisione' AND deleted_at IS NULL RETURNING id`,
+          1,
+          "conflitto",
+        ),
+      ),
+    ]);
+    if (!claimed.ok) return claimed;
     const store = storeOf(env);
     if (!(await safeDelete(store, [f.blobPath]))) return rfail("riprova");
     const run = await referentBatch(executor, [
       toStatement(
         requireRows(
           ucSql`UPDATE use_case_need_files SET scan_status = 'rifiutato', rejection_reason = 'revisione_rifiutata', blob_path = NULL, reviewed_at = now(), reviewed_by_user_id = ${cast(writer.userId, "uuid")}
-WHERE id = ${id} AND scan_status = 'in_revisione' AND deleted_at IS NULL RETURNING id`,
+WHERE id = ${id} AND scan_status = 'in_revisione' AND deleted_at IS NULL AND reviewed_at IS NOT NULL RETURNING id`,
           1,
           "conflitto",
         ),
@@ -813,11 +827,16 @@ WHERE id = ${cast(String(r.id), "uuid")} AND scan_status = 'in_quarantena' RETUR
     done += rows.length;
   }
   for (const r of review) {
+    // (Gara) Come «Rifiuta il file»: prima la decisione segnata, poi l'oggetto, poi la riga.
+    const [claimed] = await executor.batch([
+      toStatement(ucSql`UPDATE use_case_need_files SET reviewed_at = now() WHERE id = ${cast(String(r.id), "uuid")} AND scan_status = 'in_revisione' AND deleted_at IS NULL RETURNING id`),
+    ]);
+    if (!claimed.length) continue;
     const path = rowString(r.blob_path);
     if (path && !(await safeDelete(store, [path]))) continue;
     const [rows] = await executor.batch([
       toStatement(ucSql`UPDATE use_case_need_files SET scan_status = 'rifiutato', rejection_reason = 'revisione_scaduta', blob_path = NULL
-WHERE id = ${cast(String(r.id), "uuid")} AND scan_status = 'in_revisione' RETURNING id`),
+WHERE id = ${cast(String(r.id), "uuid")} AND scan_status = 'in_revisione' AND reviewed_at IS NOT NULL RETURNING id`),
     ]);
     done += rows.length;
   }
