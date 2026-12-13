@@ -68,6 +68,7 @@ const TEMPLATE_MESSAGES: Readonly<Record<string, string>> = {
   conflitto: "Il file è stato appena controllato da un'altra richiesta. Aggiorna la pagina.",
   // (Rilascio «piccole 13/12») «Sostituisci» con una versione nuova già da controllare, e un caricamento superato.
   versione_in_controllo: "C'è già una versione nuova di questo file da controllare: prima va accettata o rifiutata.",
+  versione_in_caricamento: "Un'altra versione di questo file è in caricamento: riprova fra qualche minuto.",
   versione_superata: "Nel frattempo è stata caricata un'altra versione di questo file: questa non si usa. Se serve, caricala di nuovo.",
 };
 

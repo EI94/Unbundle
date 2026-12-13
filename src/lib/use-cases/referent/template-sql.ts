@@ -110,12 +110,23 @@ RETURNING id`;
 }
 
 /**
+ * (Rilascio «piccole 13/12») Da quando una versione nuova ancora in quarantena è abbandonata: 15 minuti. Il token del
+ * caricamento diretto vale 10 minuti (`clientUploadToken`, `CLIENT_UPLOAD_TOKEN_MS`), la sua fine (`upload-complete`) e
+ * un caricamento dal server stanno in una richiesta di al massimo 60 secondi; i 4 minuti in più bastano a un file grande
+ * partito all'ultimo momento. Dopo, quella riga non può più ricevere niente: è abbandonata. Prima di allora può essere un
+ * caricamento ancora in corso, di un'altra persona.
+ */
+export const TEMPLATE_UPLOAD_ABANDONED_MS = 15 * 60 * 1000;
+
+/**
  * La riga in quarantena e (file nuovo) i suoi legami, con gli id dal database, in un batch sotto il lock dello use
  * case. Fallisce con `domanda_non_disponibile` (un'esigenza che non accetta file da compilare), `troppi_file` (un'esigenza
- * ne ha già 5), `file_non_trovato` (la versione da sostituire non c'è più) o `versione_in_controllo` (una versione nuova
- * è già arrivata e aspetta il controllo). (Rilascio «piccole 13/12») Una versione nuova ancora in quarantena (un
- * caricamento abbandonato, o non ancora finito) non blocca più «Sostituisci» per un'ora con «conflitto»: questa prende il
- * suo posto, e quella si cancella (`sostituito`); chi la finisse dopo legge `versione_superata`.
+ * ne ha già 5), `file_non_trovato` (la versione da sostituire non c'è più), `versione_in_controllo` (una versione nuova
+ * è già arrivata e aspetta il controllo) o `versione_in_caricamento` (una versione nuova di un'altra persona è ancora in
+ * quarantena da meno di `TEMPLATE_UPLOAD_ABANDONED_MS`: forse la sta caricando). (Rilascio «piccole 13/12») Una versione
+ * nuova in quarantena abbandonata (più vecchia di così), o di chi sostituisce adesso (ricomincia il suo caricamento), non
+ * blocca più «Sostituisci» per un'ora con «conflitto»: questa prende il suo posto, e quella si cancella (`sostituito`);
+ * chi la finisse dopo legge `versione_superata`.
  */
 export function templateInsertStatements(i: TemplateInsertInput): UcStatement[] {
   const ws = id(i.workspaceId, "workspace");
@@ -131,7 +142,12 @@ export function templateInsertStatements(i: TemplateInsertInput): UcStatement[] 
       // Una versione nuova alla volta: una già arrivata e da controllare la blocca, e lo dice.
       toStatement(ucSql`SELECT uc_require(NOT EXISTS (SELECT 1 FROM use_case_template_files p
   WHERE p.replaces_id = ${old} AND p.workspace_id = ${ws} AND p.deleted_at IS NULL AND p.scan_status = 'in_revisione'), 'versione_in_controllo') AS ok`),
-      // Una ancora in quarantena (mai finita, o superata da questa) lascia il posto: si cancella, l'oggetto lo toglie la pulizia.
+      // Una ancora in quarantena di un'altra persona, cominciata da poco, può essere un caricamento in corso: si aspetta.
+      toStatement(ucSql`SELECT uc_require(NOT EXISTS (SELECT 1 FROM use_case_template_files p
+  WHERE p.replaces_id = ${old} AND p.workspace_id = ${ws} AND p.deleted_at IS NULL AND p.scan_status = 'in_quarantena'
+    AND p.uploaded_by_user_id IS DISTINCT FROM ${id(i.userId, "persona")} AND p.created_at > now() - make_interval(secs => ${cast(TEMPLATE_UPLOAD_ABANDONED_MS / 1000, "int")})), 'versione_in_caricamento') AS ok`),
+      // Le altre in quarantena (abbandonate, o di chi ricomincia adesso) lasciano il posto: si cancellano, l'oggetto lo
+      // toglie la pulizia.
       toStatement(ucSql`UPDATE use_case_template_files SET deleted_at = now(), deleted_reason = 'sostituito'
 WHERE replaces_id = ${old} AND workspace_id = ${ws} AND deleted_at IS NULL AND scan_status = 'in_quarantena'
 RETURNING id`),

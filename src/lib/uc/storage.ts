@@ -316,10 +316,13 @@ export function ucStore(zone: StorageZone, env: UcStorageEnv): UcObjectStore | n
   return null;
 }
 
+/** Quanto vale un token del caricamento diretto (`clientUploadToken`): 10 minuti. */
+export const CLIENT_UPLOAD_TOKEN_MS = 10 * 60_000;
+
 /**
  * Token per il caricamento diretto dal browser (modalità client-Blob, §6.2):
  * solo quel percorso esatto della quarantena, senza suffisso né sovrascrittura,
- * tipi ammessi e dimensione massima, valido 10 minuti.
+ * tipi ammessi e dimensione massima, valido 10 minuti (`CLIENT_UPLOAD_TOKEN_MS`).
  */
 export async function clientUploadToken(
   env: UcStorageEnv,
@@ -333,7 +336,7 @@ export async function clientUploadToken(
     pathname: i.pathname,
     maximumSizeInBytes: i.maxBytes,
     allowedContentTypes: [...i.allowedContentTypes],
-    validUntil: (i.now ?? new Date()).getTime() + (i.validForMs ?? 10 * 60_000),
+    validUntil: (i.now ?? new Date()).getTime() + (i.validForMs ?? CLIENT_UPLOAD_TOKEN_MS),
     addRandomSuffix: false,
     allowOverwrite: false,
   });

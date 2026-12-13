@@ -189,29 +189,44 @@ test("(gara) «Accetta il file» e «Rifiuta il file» insieme: o pulito con il 
   }
 });
 
-test("(gara) «Sostituisci» dopo un caricamento abbandonato: la versione nuova prende il posto di quella mai arrivata; una versione da controllare blocca con un messaggio chiaro", opts, async () => {
+test("(gara) «Sostituisci» con una versione nuova ancora in quarantena: di un'altra persona e di pochi minuti fa blocca con un messaggio chiaro; abbandonata (oltre 15 minuti) o di chi sostituisce adesso, lascia il posto; una da controllare blocca", opts, async () => {
   const first = await templates.uploadTemplateFileServer(as("builder"), ids.useCase, { target: { needIds: [needs[4]] }, fileName: "modulo.csv", bytes: CLEAN }, ENV);
   assert.ok(first.ok && first.value.status === "pulito", JSON.stringify(first));
   if (!first.ok) return;
-  // Un caricamento diretto cominciato cinque minuti fa e mai finito (la scheda chiusa): la riga in quarantena.
-  const abandoned = randomUUID();
-  await q(
-    `INSERT INTO use_case_template_files (id, workspace_id, use_case_id, replaces_id, uploaded_by_user_id, file_name, kind, max_bytes, upload_mode, quarantine_path, created_at)
-     VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'modulo-nuovo.csv', 'csv', 4194304, 'client', $6, now() - interval '5 minutes')`,
-    [abandoned, ids.ws, ids.useCase, first.value.fileId, ids.builder, `uc/q/${ids.ws}/${ids.useCase}/${abandoned}`],
-  );
-  // Un'altra persona sostituisce adesso: prima «conflitto» per un'ora; ora la sua versione prende il posto di quella.
+  /** Una riga in quarantena di un caricamento diretto cominciato `minutes` minuti fa e non ancora finito. */
+  const pendingUpload = async (replacesId: string, person: Person, minutes: number) => {
+    const fileId = randomUUID();
+    await q(
+      `INSERT INTO use_case_template_files (id, workspace_id, use_case_id, replaces_id, uploaded_by_user_id, file_name, kind, max_bytes, upload_mode, quarantine_path, created_at)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'modulo-nuovo.csv', 'csv', 4194304, 'client', $6, now() - make_interval(mins => $7::int))`,
+      [fileId, ids.ws, ids.useCase, replacesId, ids[person], `uc/q/${ids.ws}/${ids.useCase}/${fileId}`, minutes],
+    );
+    return fileId;
+  };
+  // Il builder ha cominciato due minuti fa (il suo caricamento può essere ancora in corso): l'analista aspetta, e lo legge.
+  const inProgress = await pendingUpload(first.value.fileId, "builder", 2);
+  const waiting = await templates.uploadTemplateFileServer(as("analyst"), ids.useCase, { target: { replacesId: first.value.fileId }, fileName: "modulo-v2.csv", bytes: CLEAN }, ENV);
+  assert.deepEqual(waiting.ok ? "ok" : [waiting.code, waiting.message], ["versione_in_caricamento", "Un'altra versione di questo file è in caricamento: riprova fra qualche minuto."]);
+  assert.deepEqual([(await fileRow(inProgress)).deleted_at, (await fileRow(first.value.fileId)).deleted_at], [null, null], "niente cancellato");
+  // Oltre i 15 minuti il token del caricamento diretto (10 minuti) è scaduto: abbandonata, lascia il posto.
+  await q(`UPDATE use_case_template_files SET created_at = now() - interval '20 minutes' WHERE id = $1::uuid`, [inProgress]);
   const next = await templates.uploadTemplateFileServer(as("analyst"), ids.useCase, { target: { replacesId: first.value.fileId }, fileName: "modulo-v2.csv", bytes: CLEAN }, ENV);
   assert.ok(next.ok && next.value.status === "pulito", JSON.stringify(next));
   if (!next.ok) return;
   assert.deepEqual(await linksOf(next.value.fileId), [needs[4]], "la versione nuova prende i legami");
-  assert.deepEqual([(await fileRow(first.value.fileId)).deleted_reason, (await fileRow(abandoned)).deleted_reason], ["sostituito", "sostituito"]);
+  assert.deepEqual([(await fileRow(first.value.fileId)).deleted_reason, (await fileRow(inProgress)).deleted_reason], ["sostituito", "sostituito"]);
   // Chi aveva cominciato quel caricamento, se lo finisce adesso, legge che un'altra versione l'ha superato.
-  const late = await templates.completeTemplateClientUpload(as("builder"), ids.useCase, { fileId: abandoned }, ENV);
+  const late = await templates.completeTemplateClientUpload(as("builder"), ids.useCase, { fileId: inProgress }, ENV);
   assert.deepEqual(late.ok ? "ok" : [late.code, late.message], ["versione_superata", "Nel frattempo è stata caricata un'altra versione di questo file: questa non si usa. Se serve, caricala di nuovo."]);
+  // Chi ricomincia il suo caricamento (un minuto fa, poi di nuovo): il suo di prima lascia il posto subito.
+  const mine = await pendingUpload(next.value.fileId, "analyst", 1);
+  const again = await templates.uploadTemplateFileServer(as("analyst"), ids.useCase, { target: { replacesId: next.value.fileId }, fileName: "modulo-v3.csv", bytes: CLEAN }, ENV);
+  assert.ok(again.ok && again.value.status === "pulito", JSON.stringify(again));
+  if (!again.ok) return;
+  assert.equal((await fileRow(mine)).deleted_reason, "sostituito");
   // Una versione nuova già caricata e da controllare blocca un'altra «Sostituisci», e lo dice.
-  const pending = await scanPdf({ replacesId: next.value.fileId });
-  const blocked = await templates.uploadTemplateFileServer(as("builder"), ids.useCase, { target: { replacesId: next.value.fileId }, fileName: "modulo-v3.csv", bytes: CLEAN }, ENV);
+  const pending = await scanPdf({ replacesId: again.value.fileId });
+  const blocked = await templates.uploadTemplateFileServer(as("builder"), ids.useCase, { target: { replacesId: again.value.fileId }, fileName: "modulo-v4.csv", bytes: CLEAN }, ENV);
   assert.deepEqual(blocked.ok ? "ok" : [blocked.code, blocked.message], ["versione_in_controllo", "C'è già una versione nuova di questo file da controllare: prima va accettata o rifiutata."]);
   assert.equal((await fileRow(pending)).scan_status, "in_revisione", "quella da controllare resta");
 });

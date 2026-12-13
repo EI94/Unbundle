@@ -9,6 +9,7 @@ import { fillInNeedIds, referentNewQuestionsPreview, referentRequestPreview } fr
 import { templateNeeds } from "./questions.ts";
 import { submitClosureOf, submitTransitionsOf } from "./submit.ts";
 import {
+  TEMPLATE_UPLOAD_ABANDONED_MS,
   TEMPLATE_WRITTEN_TABLES,
   fillInQuestionsSql,
   requestTemplatesStatement,
@@ -23,6 +24,7 @@ import {
   templateReplaceStatements,
   templateTargetOf,
 } from "./template-sql.ts";
+import { CLIENT_UPLOAD_TOKEN_MS } from "../../uc/storage.ts";
 import { uploadReferentFile } from "./upload-transport.ts";
 import { needTemplateViews, offeredTemplates, templateDownloadAllowed, templateDownloadDecision, toPublicView, type PublicItemRow, type PublicTemplateRow, type TemplateFact } from "./view.ts";
 import { toStatement, type UcStatement } from "../../uc/sql/statement.ts";
@@ -114,13 +116,22 @@ test("il caricamento: le esigenze dal database (requisito collegato, del cliente
   const replace = templateInsertStatements({ fileId: FILE_NEW, workspaceId: WS, useCaseId: UC, userId: USER, needIds: [], replacesId: FILE_OLD, fileName: "v2.xlsx", kind: "xlsx", maxBytes: 1024, mode: "client", quarantinePath: `uc/q/${WS}/${UC}/${FILE_NEW}` });
   assert.equal(replace.some((s) => /INSERT INTO use_case_template_links/.test(s.text)), false);
   assert.ok(replace.some((s) => /o\.deleted_at IS NULL AND o\.scan_status IN \('pulito', 'in_revisione'\)\s+AND EXISTS \(SELECT 1 FROM use_case_template_links l WHERE l\.file_id = o\.id\)\), 'file_non_trovato'/.test(s.text)));
-  // (Rilascio «piccole 13/12») Una versione nuova da controllare blocca, con il suo codice; una in quarantena (un
-  // caricamento abbandonato) lascia il posto a questa: si cancella come sostituita. Mai più «conflitto» per un'ora.
+  // (Rilascio «piccole 13/12») Una versione nuova da controllare blocca, con il suo codice; una in quarantena di un'altra
+  // persona, cominciata da meno di 15 minuti, anche (forse la sta caricando); le altre in quarantena (abbandonate, o di
+  // chi ricomincia adesso) lasciano il posto a questa: si cancellano come sostituite. Mai più «conflitto» per un'ora.
   assert.ok(replace.some((s) => /p\.replaces_id = .* AND p\.deleted_at IS NULL AND p\.scan_status = 'in_revisione'\), 'versione_in_controllo'/.test(s.text)));
+  const loading = replace.findIndex((s) => /'versione_in_caricamento'/.test(s.text));
+  assert.match(replace[loading].text, /p\.scan_status = 'in_quarantena'\s+AND p\.uploaded_by_user_id IS DISTINCT FROM \$\d+::uuid AND p\.created_at > now\(\) - make_interval\(secs => \$\d+::int\)\), 'versione_in_caricamento'/);
+  assert.ok(replace[loading].params.includes(USER) && replace[loading].params.includes(TEMPLATE_UPLOAD_ABANDONED_MS / 1000));
   const supersede = replace.findIndex((s) => /UPDATE use_case_template_files SET deleted_at = now\(\), deleted_reason = 'sostituito'\s+WHERE replaces_id = \$\d+::uuid AND workspace_id = \$\d+::uuid AND deleted_at IS NULL AND scan_status = 'in_quarantena'/.test(s.text));
-  assert.ok(supersede > 0 && supersede < replace.findIndex((s) => /INSERT INTO use_case_template_files/.test(s.text)), "prima della riga nuova, sotto il lock");
+  assert.ok(loading > 0 && loading < supersede, "prima si aspetta un caricamento in corso, poi si cancella il resto");
+  assert.ok(supersede < replace.findIndex((s) => /INSERT INTO use_case_template_files/.test(s.text)), "prima della riga nuova, sotto il lock");
   assert.ok(replace[supersede].params.includes(FILE_OLD));
   assert.equal(replace.some((s) => /'conflitto'/.test(s.text)), false);
+  // Il perché dei 15 minuti: dopo il token del caricamento diretto e la richiesta che lo chiude (60 secondi), una riga in
+  // quarantena non riceve più niente.
+  assert.equal(TEMPLATE_UPLOAD_ABANDONED_MS, 15 * 60 * 1000);
+  assert.ok(TEMPLATE_UPLOAD_ABANDONED_MS >= CLIENT_UPLOAD_TOKEN_MS + 60_000);
 });
 
 test("le richieste dalla scheda: 1–50 esigenze distinte, oppure la versione da sostituire", () => {
