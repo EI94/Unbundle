@@ -277,8 +277,9 @@ async function snapshotsOf(workspaceId: string) {
 }
 
 /**
- * (8.3b) L'esercizio degli use case del programma (approvati, in realizzazione e in uso) per il mantenimento: null senza la
- * 0046 o la 0045, o con una lettura che non riesce (una riga di log): il «Programma» resta quello di prima.
+ * (8.3b) L'esercizio degli use case in uso, per il loro mantenimento (gli altri tengono il costo all'anno della card), e il
+ * cambio: null senza la 0046 o la 0045, o con una lettura che non riesce (una riga di log): il «Programma» resta quello di
+ * prima.
  */
 async function exerciseOf(workspaceId: string, items: readonly HubItem[], today: string): Promise<ProgramExercise | null> {
   const ids = items.filter((item) => item.phase === "realizzato").map((item) => item.id);
