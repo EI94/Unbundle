@@ -8,6 +8,7 @@ import {
   slackPermalink,
   slackProposalKey,
   slackProposalTitle,
+  type ProposeTaskAction,
 } from "./propose-task-message.ts";
 import { proposeReplyText, slackEscape, type ProposeOutcome } from "./propose-task-replies.ts";
 import { SLACK_CALL_TIMEOUT_MS, postSlackEphemeral, slackUserInfo } from "./propose-task-slack.ts";
@@ -100,7 +101,9 @@ test("il link al messaggio e la chiave dell'origine: fatti dai campi, dentro i l
   assert.ok(slackPermalink(reply)!.length <= PROPOSAL_LIMITS.link);
   assert.equal(slackPermalink({ ...a, teamDomain: null }), null);
   const key = slackProposalKey(a);
-  assert.equal(key, "slack:T0PROVA01:C0CANALE1:1765612800.000100");
+  assert.equal(key, "slack:C0CANALE1:1765612800.000100");
+  const fromOtherTeam: ProposeTaskAction = { ...a, teamId: "T0ALTRO001" };
+  assert.equal(slackProposalKey(fromOtherTeam), key, "lo stesso messaggio da un altro workspace Slack (un canale condiviso)");
   assert.ok(key.length <= PROPOSAL_LIMITS.externalKey);
   assert.notEqual(slackProposalKey(reply), key, "una risposta in un thread è un altro messaggio");
 });

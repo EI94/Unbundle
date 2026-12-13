@@ -10,8 +10,8 @@
  *   canali come si vedono. È il testo che passa il controllo delle proposte e, se l'AI è permessa, va allo smistatore.
  * - `slackProposalTitle`: il titolo della proposta, il testo scelto fino a 200 caratteri (con «…» se è più lungo).
  * - `slackPermalink`: il link al messaggio, fatto da dominio, canale e `ts` (mai quello del corpo).
- * - `slackProposalKey`: la chiave dell'origine della proposta, una per messaggio: lo stesso messaggio non si propone due
- *   volte.
+ * - `slackProposalKey`: la chiave dell'origine della proposta, una per messaggio (canale e `ts`, senza il workspace
+ *   Slack): lo stesso messaggio non si propone due volte, nemmeno da due workspace Slack che condividono il canale.
  *
  * Modulo puro: niente database, niente rete.
  */
@@ -134,7 +134,12 @@ export function slackPermalink(a: Pick<ProposeTaskAction, "teamDomain" | "channe
   return a.threadTs && a.threadTs !== a.messageTs ? `${base}?thread_ts=${a.threadTs}&cid=${a.channelId}` : base;
 }
 
-/** La chiave dell'origine: workspace Slack, canale e `ts` del messaggio. */
-export function slackProposalKey(a: Pick<ProposeTaskAction, "teamId" | "channelId" | "messageTs">): string {
-  return `slack:${a.teamId}:${a.channelId}:${a.messageTs}`;
+/**
+ * La chiave dell'origine: canale e `ts` del messaggio, senza il workspace Slack. Un canale condiviso fra due workspace
+ * Slack collegati allo stesso workspace di Unbundle ha lo stesso id e lo stesso messaggio da tutte e due le parti: con il
+ * workspace nella chiave sarebbero due proposte. L'unicità per workspace di Unbundle la tiene chi scrive (`fresh` in
+ * `use-case-slack-proposals.ts`).
+ */
+export function slackProposalKey(a: Pick<ProposeTaskAction, "channelId" | "messageTs">): string {
+  return `slack:${a.channelId}:${a.messageTs}`;
 }

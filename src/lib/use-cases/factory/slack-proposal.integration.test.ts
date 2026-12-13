@@ -50,8 +50,12 @@ const suffix = randomBytes(3).toString("hex");
 const S = suffix.toUpperCase();
 const TEAM = `T0${S}A`;
 const TEAM_OTHER = `T0${S}B`;
+/** Un secondo workspace Slack collegato allo stesso workspace di Unbundle (per esempio un canale condiviso). */
+const TEAM_TWO = `T0${S}C`;
 const BOT = `xoxb-prova-${suffix}`;
 const BOT_OTHER = `xoxb-altro-${suffix}`;
+const BOT_TWO = `xoxb-secondo-${suffix}`;
+const BOTS: Record<string, string> = { [TEAM]: BOT, [TEAM_OTHER]: BOT_OTHER, [TEAM_TWO]: BOT_TWO };
 const CODE_A = "PX-0042";
 const CODE_B = "PX-0043";
 const ids = {
@@ -99,6 +103,7 @@ const SLACK_PEOPLE: Record<string, { team: string; email: string | null; confirm
   U0NONCONF: { team: TEAM, email: email.dev, confirmed: false },
   U0SENZACONF: { team: TEAM, email: email.dev, confirmed: null },
   U0LEADB: { team: TEAM_OTHER, email: email.lead },
+  U0LEADC: { team: TEAM_TWO, email: email.lead },
 };
 
 type SlackCall = { url: string; auth: string | null; body: string };
@@ -118,7 +123,7 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
     slackCalls.push({ url: target, auth, body });
     const id = new URLSearchParams(body).get("user") ?? "";
     const person = SLACK_PEOPLE[id];
-    const token = person?.team === TEAM_OTHER ? BOT_OTHER : BOT;
+    const token = person ? BOTS[person.team] : undefined;
     if (!person || auth !== `Bearer ${token}`) return Response.json({ ok: false, error: "user_not_found" });
     const user: Row = { id, team_id: person.team, is_bot: false, deleted: false, profile: { email: person.email } };
     if (person.confirmed !== null) user.is_email_confirmed = person.confirmed ?? true;
@@ -276,13 +281,22 @@ before(async () => {
   for (const r of rows) t[String(r.ref)] = String(r.id);
   const [b1] = await q(`INSERT INTO use_case_tasks (use_case_id, workspace_id, ref, title, areas, status, source) VALUES ($1, $2, 'T-1', 'Calcolo del prezzo', '["casi/px-0043/src/prezzo.ts"]'::jsonb, 'in_corso', 'progetto') RETURNING id`, [ids.ucB, ids.ws]);
   t["B-T-1"] = String(b1.id);
-  await q(`INSERT INTO slack_installations (workspace_id, slack_team_id, slack_team_name, bot_token) VALUES ($1, $2, 'Slack di prova', $3), ($4, $5, 'Altro Slack di prova', $6)`, [ids.ws, TEAM, BOT, ids.ws2, TEAM_OTHER, BOT_OTHER]);
+  await q(`INSERT INTO slack_installations (workspace_id, slack_team_id, slack_team_name, bot_token) VALUES ($1, $2, 'Slack di prova', $3), ($4, $5, 'Altro Slack di prova', $6), ($1, $7, 'Secondo Slack di prova', $8)`, [
+    ids.ws,
+    TEAM,
+    BOT,
+    ids.ws2,
+    TEAM_OTHER,
+    BOT_OTHER,
+    TEAM_TWO,
+    BOT_TWO,
+  ]);
 });
 
 after(async () => {
   if (!enabled) return;
   globalThis.fetch = realFetch;
-  await q(`DELETE FROM slack_installations WHERE slack_team_id = ANY($1::text[])`, [[TEAM, TEAM_OTHER]]);
+  await q(`DELETE FROM slack_installations WHERE slack_team_id = ANY($1::text[])`, [[TEAM, TEAM_OTHER, TEAM_TWO]]);
   await q(`DELETE FROM workspaces WHERE id = ANY($1::uuid[])`, [[ids.ws, ids.ws2]]);
   await q(`DELETE FROM uc_templates WHERE id = $1`, [ids.template]);
   await q(`DELETE FROM organizations WHERE id = $1`, [ids.org]);
@@ -323,7 +337,7 @@ test("una persona del team propone: la proposta nel suo use case, l'avviso al te
     { source: "slack", title: "gestire i voli dirottati, per favore", area: null, existing: null, status: "proposta" },
   );
   assert.match(String(p.link), new RegExp(`^https://rondine-${suffix}\\.slack\\.com/archives/C0PROGETTO/p\\d+$`));
-  assert.match(String(p.external_key), new RegExp(`^slack:${TEAM}:C0PROGETTO:\\d+\\.000100$`));
+  assert.match(String(p.external_key), /^slack:C0PROGETTO:\d+\.000100$/, "canale e ts, senza il workspace Slack");
   const row = JSON.stringify(await q(`SELECT * FROM use_case_task_proposals WHERE id = $1`, [p.id]));
   for (const who of [ids.dev, email.dev, "U0DEV", "U0AUTORE", "U0LEAD"]) assert.ok(!row.includes(who), `mai chi propone o chi ha scritto: ${who}`);
   const bell = await q(`SELECT recipient_user_id FROM use_case_notifications WHERE use_case_id = $1 AND kind = 'compito_proposto'`, [ids.ucA]);
@@ -366,6 +380,17 @@ test("lo stesso messaggio una volta sola in tutto il workspace, anche da un'altr
   const texts = replies.slice(-2).map((x) => String(x.body.text));
   assert.equal(texts.filter((x) => x.startsWith("Proposta di compito registrata")).length, 1);
   assert.equal(texts.filter((x) => x.startsWith("Questo messaggio è già")).length, 1);
+});
+
+test("lo stesso messaggio da due workspace Slack collegati allo stesso workspace (un canale condiviso): una proposta sola", opts, async () => {
+  const ts = nextTs();
+  const first = await propose(payloadFor({ user: "U0DEV", text: "Rifare l'elenco degli aeroporti", ts }));
+  assert.match(first.reply!, new RegExp(`^Proposta di compito registrata in \\*${CODE_A}\\*`));
+  const second = await propose(payloadFor({ user: "U0LEADC", text: `${CODE_A}: rifare l'elenco degli aeroporti`, ts, team: TEAM_TWO }));
+  assert.deepEqual(slackCalls.at(-1), { url: "https://slack.com/api/users.info", auth: `Bearer ${BOT_TWO}`, body: "user=U0LEADC" }, "il token del secondo workspace Slack");
+  assert.match(second.reply!, new RegExp(`^Questo messaggio è già tra le proposte di compito di \\*${CODE_A}\\*\\.`));
+  const rows = await q(`SELECT use_case_id FROM use_case_task_proposals WHERE workspace_id = $1 AND external_key = $2`, [ids.ws, `slack:C0PROGETTO:${ts}`]);
+  assert.deepEqual(rows.map((r) => r.use_case_id), [ids.ucA]);
 });
 
 test("chi non può proporre riceve la spiegazione e niente si scrive: fuori dal team, non verificata, corso, altro workspace, altra azienda", opts, async () => {
@@ -455,7 +480,7 @@ test("lo smistatore: senza l'ok ai sub-responsabili niente modello; con l'ok pro
 
 test("la scrittura: un compito «che c'è già» di un altro use case non si lega mai; il link e la chiave come arrivano", opts, async () => {
   const sp = await import("../../db/queries/use-case-slack-proposals.ts");
-  const key = `slack:${TEAM}:C0PROGETTO:${nextTs()}`;
+  const key = `slack:C0PROGETTO:${nextTs()}`;
   const result = await sp.recordSlackProposal(exec, {
     target: { workspaceId: ids.ws, useCaseId: ids.ucB },
     externalKey: key,

@@ -133,6 +133,7 @@ export async function recordSlackProposal(
   const ws = cast(i.target.workspaceId, "uuid");
   const builders = await loadBuilderScope(executor, i.lsDomains);
   // Il messaggio non è già tra le proposte del workspace: dopo il lock della chiave, la lettura vede quella appena scritta.
+  // La chiave non ha il workspace Slack: lo stesso messaggio da due workspace Slack collegati a questo è una proposta sola.
   const fresh = ucSql`NOT EXISTS (SELECT 1 FROM use_case_task_proposals d WHERE d.workspace_id = ${ws} AND d.external_key = ${cast(key, "text")})`;
   const statements = [
     toStatement(ucSql`SELECT pg_advisory_xact_lock(hashtext('unbundle:slack-proposal:' || ${cast(key, "text")}))`),

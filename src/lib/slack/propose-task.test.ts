@@ -78,7 +78,7 @@ test("un solo use case, l'AI permessa: la proposta va lì con area e compito che
   assert.deepEqual(rec.records, [
     {
       target: { workspaceId: WS, useCaseId: alfa.useCaseId },
-      externalKey: "slack:T0PROVA01:C0CANALE1:1765612800.000100",
+      externalKey: "slack:C0CANALE1:1765612800.000100",
       title: "Gestire i voli dirottati",
       area: "casi/px-0042/src/norme.ts",
       link: "https://rondine-prova.slack.com/archives/C0CANALE1/p1765612800000100",
