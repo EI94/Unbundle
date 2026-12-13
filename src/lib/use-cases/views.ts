@@ -70,6 +70,7 @@ import {
   type CostFigure,
   type KpiScoreMap,
   type LegacyScoreColumns,
+  type MeasuredInput,
   type ValuationModel,
   type ValueFigure,
 } from "./valuation.ts";
@@ -453,6 +454,11 @@ export type HubSourceRow = Pick<
   reopenedOn?: string | null;
   /** Giorno (Roma) dell'ultimo passaggio a «Realizzato», letto dalla Storia. */
   realizedOn?: string | null;
+  /**
+   * (8.3b) Il valore misurato in esercizio (`readMeasuredValues`), letto solo per chi vede gli euro dello use case: prende
+   * il posto della stima nella card (prima di dossier e team), quindi in Panoramica e nel «Programma».
+   */
+  measured?: MeasuredInput | null;
 };
 
 /** Il modello e il giorno con cui si proietta una scheda. */
@@ -647,7 +653,7 @@ export function projectHubItem(row: HubSourceRow, ctx: HubContext, dossier: HubD
   // Il dossier come fonte di Valore e Costo (ROI) lo legge H6a: qui non c'è ancora.
   const valueModel = parseValueModel(row.valueModel);
   const estimate = valueModel ? modelEstimate(valueModel, hubValueParams(ctx), ctx.model) : null;
-  const value = valueFigure({ ...legacy, customScores, aiScores, valueEurYear: row.valueEurYear, estimate }, ctx.model, { esgEnabled: ctx.esgEnabled });
+  const value = valueFigure({ ...legacy, customScores, aiScores, valueEurYear: row.valueEurYear, estimate, measured: row.measured ?? null }, ctx.model, { esgEnabled: ctx.esgEnabled });
   const cost = costFigure({ customScores, aiScores, costEurOnce: row.costEurOnce, costBand: row.costBand, estimate }, ctx.model);
   const intake = record(row.intake);
   const arrivedOn = romeDay(row.submittedAt ?? row.createdAt) ?? (ctx.today as IsoDate);
@@ -1134,10 +1140,10 @@ export function totalsNote(count: number, fromBand = 0): string {
 
 /**
  * Il valore all'anno della Panoramica (§4.5; il numero grande di `overviewNumber` in `panoramica.ts`): la somma, sugli
- * approvati, in realizzazione e in uso, del miglior valore annuo (dossier, poi team), solo gli euro che le card
- * scrivono (`shownPerYearEur`), ognuno arrotondato all'euro. Gli stessi use case e la stessa cifra del «Valore stimato
- * all'anno» della Home (`programResults` di `src/lib/programma/figures.ts`), dove porta «Tutti i numeri ›». Una cifra
- * senza use case non si mostra. «Valore misurato» arriva con il ROI del dossier (H6a).
+ * approvati, in realizzazione e in uso, del miglior valore annuo (il misurato in esercizio della 8.3b, il dossier, poi il
+ * team), solo gli euro che le card scrivono (`shownPerYearEur`), ognuno arrotondato all'euro. Gli stessi use case e la
+ * stessa cifra del «Valore stimato all'anno» della Home (`programResults` di `src/lib/programma/figures.ts`), dove porta
+ * «Tutti i numeri ›». Una cifra senza use case non si mostra.
  */
 export function roadmapTotals(items: readonly HubItem[]): RoadmapTotals {
   let amountEur = 0;

@@ -27,7 +27,7 @@
  *
  * Modulo puro: import relativi `.ts` (e `zod`, attraverso `value-model.ts`).
  */
-import type { CostBand } from "./types.ts";
+import type { CostBand, IsoDate } from "./types.ts";
 import {
   bandForAmount,
   costBandInfo,
@@ -39,8 +39,9 @@ import {
   type CostBandInfo,
   type CostLowBand,
 } from "./cost-bands.ts";
+import type { MeasuredParts } from "./format.ts";
 import type { CostSource, RiskChip, ValueEurSource, ValueSource, ValueWord, Zone } from "./labels.ts";
-import { parseValueModel } from "./value-model.ts";
+import { parseValueModel, type MonthCode } from "./value-model.ts";
 
 // ─── Modello del workspace ───────────────────────────────────────────
 
@@ -379,7 +380,19 @@ export interface ModelEstimate {
 /** Il Valore di «Benefici e costi» come lo scrivono riga, pannello, card e scheda. */
 export type ValueBenefits = Pick<ModelEstimate, "state" | "benefitEur" | "pendingEur" | "hours">;
 
+/**
+ * (8.3b) Il valore misurato in esercizio di uno use case (`measuredYear` di `valore/misurato.ts`): euro all'anno, i mesi
+ * confermati usati e il giorno dell'ultima conferma. Solo per chi vede già gli euro dello use case.
+ */
+export interface MeasuredInput {
+  eurYear: number;
+  months: readonly MonthCode[];
+  confirmedOn: IsoDate;
+}
+
 export interface ValueInput extends ScoreInput {
+  /** (8.3b) Il valore misurato in esercizio: vince su dossier e team. */
+  measured?: MeasuredInput | null;
   /** `annualBenefit` del ROI del dossier (letture protette di `use-case-dossiers.ts`). */
   dossierAnnualBenefitEur?: number | null;
   /** `value_eur_year`, valore stimato dal team. */
@@ -394,18 +407,42 @@ export interface ValueFigure {
   word: ValueWord | null;
   /** «team», «AI»; `null` = «da stimare». */
   source: ValueSource | null;
-  /** Euro all'anno accanto, se ci sono: prima il dossier, poi il beneficio contato del modello o il team. */
+  /**
+   * Euro all'anno accanto, se ci sono: (8.3b) prima il misurato in esercizio, poi il dossier, poi il beneficio contato del
+   * modello o il team.
+   */
   perYear: { amount: number; source: ValueEurSource } | null;
   /** Con un modello: stato, beneficio contato, da misurare e ore. Assente o null senza modello. */
   benefits?: ValueBenefits | null;
+  /**
+   * (8.3b) Solo quando gli euro all'anno sono misurati in esercizio: i mesi confermati usati e il giorno dell'ultima
+   * conferma, per «media di gennaio–marzo × 12 · confermato il 03/04». Assente senza misura: le card di prima non cambiano.
+   */
+  measured?: MeasuredParts;
 }
 
 function finiteOrNull(value: number | null | undefined): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/** Euro all'anno: `annualBenefit` del dossier («dal dossier»), poi `value_eur_year` («team»). */
-export function annualValue(input: Pick<ValueInput, "dossierAnnualBenefitEur" | "valueEurYear">): ValueFigure["perYear"] {
+/** (8.3b) Il valore misurato che vale: un numero finito, mai negativo; altrimenti null (mai un valore inventato). */
+function measuredOf(input: Pick<ValueInput, "measured">): MeasuredInput | null {
+  const m = input.measured;
+  return m && typeof m.eurYear === "number" && Number.isFinite(m.eurYear) && m.eurYear >= 0 ? m : null;
+}
+
+/** I mesi e il giorno della conferma accanto agli euro misurati; nessuna chiave senza misura. */
+function measuredDetail(measured: MeasuredInput | null): Pick<ValueFigure, "measured"> {
+  return measured ? { measured: { months: measured.months, confirmedOn: measured.confirmedOn } } : {};
+}
+
+/**
+ * Euro all'anno: (8.3b) il valore misurato in esercizio («misurato»), poi `annualBenefit` del dossier («dal dossier»),
+ * poi `value_eur_year` («team»).
+ */
+export function annualValue(input: Pick<ValueInput, "measured" | "dossierAnnualBenefitEur" | "valueEurYear">): ValueFigure["perYear"] {
+  const measured = measuredOf(input);
+  if (measured !== null) return { amount: measured.eurYear, source: "misurato" };
   const dossier = finiteOrNull(input.dossierAnnualBenefitEur);
   if (dossier !== null) return { amount: dossier, source: "dossier" };
   const team = finiteOrNull(input.valueEurYear);
@@ -422,37 +459,48 @@ export function annualValue(input: Pick<ValueInput, "dossierAnnualBenefitEur" | 
 export function valueFigure(input: ValueInput, model: ValuationModel, opts: AggregateOptions = {}): ValueFigure {
   if (input.estimate) return modelValueFigure(input, input.estimate, model);
   const perYear = annualValue(input);
+  const measured = measuredDetail(measuredOf(input));
   const version = opts.version ?? scoringVersionOf(model);
   const readable: ScoreInput = version === 1 ? { ...input, aiScores: null } : input;
   const reads = model.dimensions.impact.map((kpi) => readKpi(readable, "impact", kpi.id)).filter((r) => r !== null);
   const score = reads.length ? aggregateScores(input, model, opts).impact : null;
-  if (score === null) return { score: null, word: null, source: null, perYear };
+  if (score === null) return { score: null, word: null, source: null, perYear, ...measured };
   return {
     score,
     word: valueWord(score, model),
     source: reads.some((r) => r.from === "persona") ? "team" : "ai",
     perYear,
+    ...measured,
   };
 }
 
 /**
  * Il Valore con «Benefici e costi»: il modello vale al posto dei KPI d'impatto e del valore
  * all'anno scritto a mano. Con un beneficio contato, punteggio interpolato, parola e beneficio
- * all'anno (il dossier, quando c'è, resta prima); senza, nessuna parola: «qualitativo» o «da
- * misurare · fino a X €». La fonte è sempre il team.
+ * all'anno (il misurato in esercizio e il dossier, quando ci sono, restano prima); senza, nessuna
+ * parola: «qualitativo» o «da misurare · fino a X €», oppure gli euro misurati. La fonte del
+ * punteggio è sempre il team; `benefits` resta la stima del team, da leggere nella scheda.
  */
-function modelValueFigure(input: Pick<ValueInput, "dossierAnnualBenefitEur">, estimate: ModelEstimate, model: ValuationModel): ValueFigure {
+function modelValueFigure(input: Pick<ValueInput, "measured" | "dossierAnnualBenefitEur">, estimate: ModelEstimate, model: ValuationModel): ValueFigure {
   const counted = estimate.state === "contato";
   const score = counted ? estimate.score : null;
+  const measured = measuredOf(input);
   const dossier = finiteOrNull(input.dossierAnnualBenefitEur);
   const perYear: ValueFigure["perYear"] =
-    dossier !== null ? { amount: dossier, source: "dossier" } : counted ? { amount: estimate.benefitEur, source: "team" } : null;
+    measured !== null
+      ? { amount: measured.eurYear, source: "misurato" }
+      : dossier !== null
+        ? { amount: dossier, source: "dossier" }
+        : counted
+          ? { amount: estimate.benefitEur, source: "team" }
+          : null;
   return {
     score,
     word: valueWord(score, model),
     source: "team",
     perYear,
     benefits: { state: estimate.state, benefitEur: estimate.benefitEur, pendingEur: estimate.pendingEur, hours: estimate.hours },
+    ...measuredDetail(measured),
   };
 }
 

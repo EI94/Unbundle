@@ -20,18 +20,22 @@ import {
   formatMonthYear,
   formatScore,
   lowerFirst,
+  measuredSourceText,
   perYearText,
   phaseTone,
   startCostParts,
   valueEurSourceText,
   valueLongText,
+  valueScreenText,
+  valueShortText,
   valueSourceText,
   valueWordText,
   type CostParts,
 } from "./format.ts";
 import { COST_SOURCES } from "./labels.ts";
-import { PHASES, SUB_STATES, type CostBand } from "./types.ts";
+import { PHASES, SUB_STATES, type CostBand, type IsoDate } from "./types.ts";
 import { costFigure, valueFigure, type ValuationModel } from "./valuation.ts";
+import type { MonthCode } from "./value-model.ts";
 
 // Testi di docs/use-case/DESIGN.md §4.5, §4.6, §6.3, §7.1, §7.2, §14.3 e §14.5 (PIANO-LAVORI H2d).
 
@@ -309,6 +313,29 @@ test("Valore (§6.3, §7.1): parola, cifra lunga, euro all'anno", () => {
   assert.equal(none.perYear?.source, "dossier");
   assert.equal(valueWordText(null), "da stimare");
   assert.equal(perYearText(null), null);
+});
+
+test("(8.3b) il valore misurato a schermo: la cifra misurata, la fonte «misurato» o «misurato in esercizio», da dove viene", () => {
+  assert.equal(valueEurSourceText("misurato", "corta"), "misurato");
+  assert.equal(valueEurSourceText("misurato", "lunga"), "misurato in esercizio");
+  const measured = { eurYear: 739_200, months: ["2027-01", "2027-02", "2027-03"] as MonthCode[], confirmedOn: "2027-04-03" as IsoDate };
+  // «Benefici e costi» solo da misurare: la card scrive la cifra misurata, anche nella forma con la parola (MCP, export).
+  const pending = valueFigure({ estimate: { state: "da_misurare", benefitEur: 0, pendingEur: 5_840, hours: 0, score: null, costs: null }, measured }, MODEL);
+  assert.equal(valueScreenText(pending), "739.200 €/anno");
+  assert.equal(valueShortText(pending), "739.200 €/anno");
+  assert.equal(panelValueText(pending), "Valore 739.200 € l'anno");
+  // Con un beneficio contato e la parola: la parola resta, la cifra è la misurata.
+  const counted = valueFigure({ estimate: { state: "contato", benefitEur: 12_250, pendingEur: 0, hours: 350, score: 4, costs: null }, measured }, MODEL);
+  assert.equal(valueShortText(counted), "Alto · 739.200 €/anno");
+  // Da dove viene: «Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04», oppure «Stimato».
+  assert.equal(measuredSourceText(counted.measured ?? null), "Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04");
+  assert.equal(measuredSourceText({ months: ["2027-03"] as MonthCode[], confirmedOn: "2027-04-02" as IsoDate }), "Misurato in esercizio · marzo × 12 · confermato il 02/04");
+  assert.equal(measuredSourceText({ months: ["2026-10", "2026-12"] as MonthCode[], confirmedOn: "2027-01-05" as IsoDate }), "Misurato in esercizio · media di ottobre e dicembre × 12 · confermato il 05/01");
+  assert.equal(measuredSourceText({ months: ["2026-11", "2026-12", "2027-01"] as MonthCode[], confirmedOn: "2027-02-03" as IsoDate }), "Misurato in esercizio · media di novembre–gennaio × 12 · confermato il 03/02");
+  assert.equal(measuredSourceText(null), "Stimato · nessuna misura confermata");
+  const texts = [measuredSourceText(counted.measured ?? null), measuredSourceText(null), valueEurSourceText("misurato", "corta"), valueEurSourceText("misurato", "lunga")];
+  assert.deepEqual(findHubForbiddenIn(texts, "area"), []);
+  for (const text of texts) assert.doesNotMatch(text, ISO, text);
 });
 
 test("tono della pillola: «Da rivedere» giallo, il resto il tono della fase", () => {
