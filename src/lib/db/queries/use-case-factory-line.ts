@@ -18,6 +18,10 @@ import "server-only";
  *   poi il livello completo) e il consiglio dell'ultimo banco di ogni ruolo, letti per tutti i casi insieme
  *   (`loadEvalFacts`). In «Da fare per te», a chi costruisce il caso, il consiglio del banco e le evals di `main` sotto
  *   soglia (con i modelli veri, mai in costruzione).
+ * - **(8.3b) Le voci `valore_*`** (la misura senza risposta, il referente che manca, il costo sopra la stima, «migliora»):
+ *   le scrivono B2, B3 e B5 con una firma sola ({@link VALUE_TODO_PRODUCERS}; docs/rilascio-8/RILASCIO-8.3b-CONTRATTO.md
+ *   §2). Qui si chiedono sui casi della pagina e si tengono solo quelle dei casi della pagina, con la frase, il verbo e il
+ *   link del produttore; un produttore che non riesce non fa cadere la pagina.
  */
 import type { UcExecutor } from "@/lib/db/uc-executor";
 import { tasksTablesReady } from "@/lib/db/queries/use-case-tasks-notices";
@@ -36,6 +40,11 @@ import { caseOnlyAddTodoText, caseOnlyRemoveTodoText } from "@/lib/use-cases/fac
 import { CLI_TOKEN_PROVIDER } from "@/lib/use-cases/cli/codes";
 import { ciKeysStoreReady } from "@/lib/db/queries/use-case-ci-keys";
 import { CI_VERSION_WINDOW_DAYS } from "@/lib/use-cases/ci/api";
+import { measureTodos } from "@/lib/db/queries/use-case-misura";
+import { costTodos } from "@/lib/db/queries/use-case-valore";
+import { improvementTodos } from "@/lib/db/queries/factory-improvements";
+import { VALUE_TODO_KINDS, type ValueTodo, type ValueTodoInput, type ValueTodoKind } from "@/lib/use-cases/valore/contract";
+import { logSafeError } from "@/lib/log/safe-error";
 
 /**
  * Vero se la persona costruisce in almeno un caso del workspace (la voce «Agent Factory» nella barra): un ruolo di
@@ -109,7 +118,9 @@ export interface FactoryTodo {
     | "esercizio_prova"
     | "esercizio_fermo"
     | "esercizio_in_uso"
-    | "esercizio_chiave";
+    | "esercizio_chiave"
+    // (8.3b) Il valore e «migliora» (B2, B3, B5), con il verbo e il link del loro produttore.
+    | ValueTodoKind;
   /** Vuoti per «Collega Claude Code», che è del workspace e non di un caso. */
   useCaseId: string;
   caseId: string;
@@ -117,6 +128,10 @@ export interface FactoryTodo {
   text: string;
   /** (8.1b) Un indirizzo fuori da Unbundle: la PR su GitHub. */
   href?: string;
+  /** (8.3b) Un percorso dentro Unbundle scritto dal produttore della voce (`valore_*`); la pagina lo tiene nel workspace. */
+  path?: string;
+  /** (8.3b) Il verbo breve scritto dal produttore della voce (`valore_*`), per la riga e il pulsante pieno. */
+  button?: string;
   /** (Rilascio 10, ondata 6b) Il compito della voce («T-3»), per il verbo breve della pagina. */
   ref?: string;
   /** (Rilascio 10, ondata 6b) Quante cose chiede la voce (domande, proposte), per il verbo breve della pagina. */
@@ -138,10 +153,46 @@ export interface FactoryOverview {
   /** (8.3a) I casi con l'agente al lavoro oltre quelli letti per la pagina: «e altri N». */
   exerciseMore: number;
   tasksReady: boolean;
+  /** (8.3b) Gli use case che chi guarda costruisce (anche da fuori, 8.0c): per le proposte di B5. */
+  builderOf: string[];
 }
 
 /** Sotto questo numero di PR unite (con il compito preso) la mediana non si dice: sarebbe il tempo di una persona. */
 export const MIN_MERGED_FOR_MEDIAN = 3;
+
+/** (8.3b) Chi scrive le voci `valore_*` di «Da fare per te»: una firma sola per B2, B3 e B5 (il contratto, §2). */
+export type ValueTodoProducer = (executor: UcExecutor, input: ValueTodoInput) => Promise<ValueTodo[]>;
+
+/** (8.3b) La misura del mese e il referente (B2), il costo sopra la stima (B3), «migliora» (B5). */
+export const VALUE_TODO_PRODUCERS: readonly ValueTodoProducer[] = Object.freeze([measureTodos, costTodos, improvementTodos]);
+
+const isValueTodoKind = (kind: unknown): kind is ValueTodoKind => (VALUE_TODO_KINDS as readonly unknown[]).includes(kind);
+
+/**
+ * (8.3b) Le voci `valore_*` dei produttori, ognuno da solo: uno che non riesce (o che lancia) dà nessuna voce, gli altri
+ * restano. Solo le voci di un caso della pagina, con una frase: il link lo controlla la pagina (`factoryTodoHref`).
+ */
+async function valueTodos(executor: UcExecutor, producers: readonly ValueTodoProducer[], input: ValueTodoInput, byCase: ReadonlyMap<string, FactoryCaseRow>): Promise<FactoryTodo[]> {
+  const lists = await Promise.all(
+    producers.map((produce) =>
+      Promise.resolve()
+        .then(() => produce(executor, input))
+        .catch((error: unknown) => {
+          logSafeError("agent-factory", "voci_valore_non_lette", error, { workspaceId: input.workspaceId });
+          return [] as ValueTodo[];
+        }),
+    ),
+  );
+  const out: FactoryTodo[] = [];
+  for (const t of lists.flatMap((list) => (Array.isArray(list) ? list : []))) {
+    const c = byCase.get(t?.useCaseId);
+    if (!c || !isValueTodoKind(t.kind) || typeof t.text !== "string" || !t.text.trim()) continue;
+    const button = typeof t.button === "string" && t.button.trim() ? t.button.trim() : undefined;
+    const count = typeof t.count === "number" && Number.isInteger(t.count) && t.count > 0 ? t.count : undefined;
+    out.push({ kind: t.kind, useCaseId: c.useCaseId, caseId: c.caseId, code: c.code, text: t.text, path: typeof t.href === "string" ? t.href : "", ...(button ? { button } : {}), ...(count ? { count } : {}) });
+  }
+  return out;
+}
 
 const num = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
 const statusOf = (v: unknown): CaseStatus => ((CASE_STATUSES as readonly string[]).includes(String(v)) ? (String(v) as CaseStatus) : "bozza");
@@ -154,11 +205,21 @@ export function connectCliTodoText(clientName: string): string {
 /**
  * La pagina per chi guarda: con `seeAll` (manager di Lateral Space) tutti i dossier del workspace, altrimenti quelli
  * dove la persona è nel team. `canSeeNeeds`: chi vede «Cosa serve» (le domande dei coding agent da decidere).
- * `lsDomains`: i domini di Lateral Space, per dire chi costruisce da fuori (senza, nessuno).
+ * `lsDomains`: i domini di Lateral Space, per dire chi costruisce da fuori (senza, nessuno). (8.3b) `valueTodoProducers`:
+ * chi scrive le voci `valore_*` (le prove ne passano di finti; senza, {@link VALUE_TODO_PRODUCERS}).
  */
 export async function loadFactoryOverview(
   executor: UcExecutor,
-  input: { workspaceId: string; userId: string; seeAll: boolean; canSeeNeeds: boolean; lsDomains?: readonly string[]; caseOnly?: boolean },
+  input: {
+    workspaceId: string;
+    userId: string;
+    seeAll: boolean;
+    canSeeNeeds: boolean;
+    lsDomains?: readonly string[];
+    caseOnly?: boolean;
+    now?: Date;
+    valueTodoProducers?: readonly ValueTodoProducer[];
+  },
 ): Promise<FactoryOverview> {
   const ws = cast(input.workspaceId, "uuid");
   const me = cast(input.userId, "uuid");
@@ -361,6 +422,16 @@ FROM workspaces w WHERE w.id = ${ws}`),
     const c = byCase.get(t.useCaseId);
     if (c) todos.push({ kind: `esercizio_${t.kind}` as FactoryTodo["kind"], useCaseId: c.useCaseId, caseId: c.caseId, code: c.code, text: t.text, ...(t.count ? { count: t.count } : {}) });
   }
+  // (8.3b) Il valore e «migliora»: i produttori decidono a chi, sui casi di questa pagina (mai uno fuori).
+  const valueInput: ValueTodoInput = {
+    workspaceId: input.workspaceId,
+    userId: input.userId,
+    cases: cases.map((c) => ({ useCaseId: c.useCaseId, caseId: c.caseId, code: c.code })),
+    builderOf,
+    lsDomains: input.lsDomains ?? [],
+    now: input.now ?? new Date(),
+  };
+  todos.push(...(await valueTodos(executor, input.valueTodoProducers ?? VALUE_TODO_PRODUCERS, valueInput, byCase)));
   // (8.0d) «Solo questo use case»: al manager «Togli …» (caso chiuso, o use case che non c'è più), al responsabile del caso
   // «Aggiungi … al team» (la riga che manca dopo l'invito). Mai a «Solo questo use case» stesso.
   if (!input.caseOnly) {
@@ -374,7 +445,7 @@ FROM workspaces w WHERE w.id = ${ws}`),
       }
     }
   }
-  return { cases, families, todos, queue, judgeQueue, exerciseMore: exercise.more, tasksReady };
+  return { cases, families, todos, queue, judgeQueue, exerciseMore: exercise.more, tasksReady, builderOf: [...builderOf] };
 }
 
 const SEMVER = /^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$/;
