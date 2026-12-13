@@ -37,13 +37,14 @@ type Recorded = {
   prompts: string[];
   dispatched: string[];
   logs: string[];
+  markers: string[];
   calls: string[];
 };
 
 type Options = Partial<ProposeTaskDeps> & { cases?: SlackProposer["cases"]; answer?: unknown; consent?: boolean };
 
 function deps(options: Options = {}): { deps: ProposeTaskDeps; rec: Recorded } {
-  const rec: Recorded = { replies: [], records: [], prompts: [], dispatched: [], logs: [], calls: [] };
+  const rec: Recorded = { replies: [], records: [], prompts: [], dispatched: [], logs: [], markers: [], calls: [] };
   const { cases = [alfa], answer, consent, ...over } = options;
   const base: ProposeTaskDeps = {
     installation: async (teamId) => (rec.calls.push("installation"), teamId === "T0PROVA01" ? { workspaceId: WS, botToken: "xoxb-finto" } : null),
@@ -64,6 +65,7 @@ function deps(options: Options = {}): { deps: ProposeTaskDeps; rec: Recorded } {
     reply: async (_url, text) => void rec.replies.push(text),
     dispatch: async (caseId) => void rec.dispatched.push(caseId),
     logError: (event, error) => void rec.logs.push(`${event} ${(error as Error)?.name ?? ""}`),
+    logMarker: (event, extra) => void rec.markers.push(`${event} ${JSON.stringify(extra)}`),
   };
   return { deps: { ...base, ...over }, rec };
 }
@@ -180,6 +182,20 @@ test("chi non può proporre: un'altra azienda, Slack non collegato, dossier spen
     if (label === "un'altra azienda nel payload") assert.deepEqual(rec.calls, [], "si ferma prima di leggere l'installazione");
   }
   assert.equal(replies.size, 1, "chi non può proporre riceve sempre la stessa spiegazione: non si scopre chi ha un account");
+});
+
+test("l'e-mail di Slack: «non confermata» non vale; se Slack non lo dice vale, con un segno nel log senza dati personali", async () => {
+  const user = (emailConfirmed: boolean | null) => async () => ({ teamId: "T0PROVA01", email: "lead@ls.test", emailConfirmed, deleted: false, bot: false });
+  const refused = deps({ slackUser: user(false) });
+  assert.equal((await handleProposeTaskAction(action(), refused.deps)).outcome.kind, "non_nel_team");
+  assert.deepEqual([refused.rec.records.length, refused.rec.markers], [0, []]);
+  const confirmed = deps({ consent: false, slackUser: user(true) });
+  assert.equal((await handleProposeTaskAction(action(), confirmed.deps)).outcome.kind, "creata");
+  assert.deepEqual(confirmed.rec.markers, [], "nessun segno quando Slack lo dice");
+  const unknown = deps({ consent: false, slackUser: user(null) });
+  assert.equal((await handleProposeTaskAction(action(), unknown.deps)).outcome.kind, "creata");
+  assert.deepEqual(unknown.rec.markers, [`email_confermata_assente {"workspaceId":"${WS}"}`]);
+  for (const secret of ["lead@ls.test", "U0PERSONA1", USER]) assert.ok(!unknown.rec.markers[0].includes(secret), secret);
 });
 
 test("il testo: vuoto, o con dati che le proposte non tengono, si ferma prima del modello e del database", async () => {

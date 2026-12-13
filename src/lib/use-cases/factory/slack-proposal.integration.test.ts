@@ -86,7 +86,8 @@ const email = {
   other: `altro-${suffix}@ls.test`,
 };
 /** Le persone di Slack: l'id, il workspace Slack e l'e-mail che dà `users.info`. */
-const SLACK_PEOPLE: Record<string, { team: string; email: string | null; confirmed?: boolean }> = {
+/** `confirmed`: `is_email_confirmed` di Slack; null = Slack non lo manda. */
+const SLACK_PEOPLE: Record<string, { team: string; email: string | null; confirmed?: boolean | null }> = {
   U0LEAD: { team: TEAM, email: email.lead.toUpperCase() },
   U0DEV: { team: TEAM, email: email.dev },
   U0OWNER: { team: TEAM, email: email.owner },
@@ -96,6 +97,7 @@ const SLACK_PEOPLE: Record<string, { team: string; email: string | null; confirm
   U0ALTRO: { team: TEAM, email: email.other },
   U0SENZA: { team: TEAM, email: `sconosciuta-${suffix}@cliente.test` },
   U0NONCONF: { team: TEAM, email: email.dev, confirmed: false },
+  U0SENZACONF: { team: TEAM, email: email.dev, confirmed: null },
   U0LEADB: { team: TEAM_OTHER, email: email.lead },
 };
 
@@ -118,7 +120,9 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
     const person = SLACK_PEOPLE[id];
     const token = person?.team === TEAM_OTHER ? BOT_OTHER : BOT;
     if (!person || auth !== `Bearer ${token}`) return Response.json({ ok: false, error: "user_not_found" });
-    return Response.json({ ok: true, user: { id, team_id: person.team, is_bot: false, deleted: false, is_email_confirmed: person.confirmed ?? true, profile: { email: person.email } } });
+    const user: Row = { id, team_id: person.team, is_bot: false, deleted: false, profile: { email: person.email } };
+    if (person.confirmed !== null) user.is_email_confirmed = person.confirmed ?? true;
+    return Response.json({ ok: true, user });
   }
   if (target.startsWith("https://hooks.slack.com/")) {
     replies.push({ url: target, body: JSON.parse(body) as Row });
@@ -330,6 +334,19 @@ test("una persona del team propone: la proposta nel suo use case, l'avviso al te
   // La pagina: la proposta tra quelle da decidere, «Da Slack».
   const open = await props.listOpenProposals(exec, { workspaceId: ids.ws, useCaseId: ids.ucA });
   assert.deepEqual(open.map((x) => [x.source, x.title]), [["slack", "gestire i voli dirottati, per favore"]]);
+});
+
+test("Slack non dice se l'e-mail è confermata: la proposta parte, con il segno nel log (solo il workspace)", opts, async (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "warn", (...args: unknown[]) => void lines.push(args.map(String).join(" ")));
+  const r = await propose(payloadFor({ user: "U0SENZACONF", text: "Controllare i turni di notte" }));
+  assert.match(r.reply!, /^Proposta di compito registrata/);
+  const markers = lines.filter((line) => line.includes("email_confermata_assente"));
+  assert.deepEqual(markers, [`[slack/proponi-compito] email_confermata_assente {"workspaceId":"${ids.ws}"}`]);
+  // «Non confermata» invece non vale (U0NONCONF, più sotto); confermata non lascia segni.
+  const before = lines.length;
+  await propose(payloadFor({ user: "U0DEV", text: "Controllare i turni del mattino" }));
+  assert.equal(lines.slice(before).filter((line) => line.includes("email_confermata_assente")).length, 0);
 });
 
 test("lo stesso messaggio una volta sola in tutto il workspace, anche da un'altra persona, per un altro use case o con due clic insieme", opts, async () => {

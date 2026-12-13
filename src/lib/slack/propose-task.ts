@@ -8,8 +8,9 @@
  * 2. **Un'altra azienda:** chi usa l'azione deve essere del workspace Slack dell'installazione (`user.team_id`, e quello
  *    che dice `users.info`): in un canale condiviso con un'altra azienda le proposte non partono.
  * 3. **I dossier accesi** per il workspace (`UC_ENABLED`, `UC_WORKSPACE_IDS`) e le tabelle delle proposte pronte.
- * 4. **Chi propone:** l'e-mail di Slack (confermata) di una persona di Unbundle nel team di uno use case aperto del
- *    workspace (`loadSlackProposer`). Gli use case che può scegliere sono i suoi.
+ * 4. **Chi propone:** l'e-mail di Slack di una persona di Unbundle nel team di uno use case aperto del workspace
+ *    (`loadSlackProposer`). Gli use case che può scegliere sono i suoi. Un'e-mail che Slack dice non confermata non vale;
+ *    se Slack non lo dice, vale, con il segno `email_confermata_assente` nel log.
  * 5. **Il testo** come lo legge una persona (`slackMessageText`), con il controllo delle proposte di GitHub
  *    (`proposalTitleAllowed`): prima di ogni modello, prima di scrivere.
  * 6. **Lo smistatore** (`slack-triage.ts`): le regole (il codice nel testo, l'unico use case), poi il modello piccolo, solo
@@ -66,6 +67,8 @@ export interface ProposeTaskDeps {
   dispatch(caseId: string): Promise<void>;
   /** Una riga di log senza testi: l'evento e i soli id. */
   logError(event: string, error: unknown, extra?: Record<string, string | number | boolean | null>): void;
+  /** Un segno nel log, senza dati personali (solo id): per contare un caso da tenere d'occhio. */
+  logMarker(event: string, extra: Record<string, string | number | boolean | null>): void;
 }
 
 /** L'esito e, per una proposta nuova, il dossier (per le e-mail in coda). */
@@ -92,6 +95,10 @@ export async function proposeTaskFromSlack(action: ProposeTaskAction, deps: Prop
   const slackUser = await deps.slackUser(installation.botToken, action.userId);
   if (slackUser?.teamId && slackUser.teamId !== action.teamId) return done({ kind: "esterno" });
   if (!slackUser || slackUser.deleted || slackUser.bot || !slackUser.email || slackUser.emailConfirmed === false) return done({ kind: "non_nel_team" });
+  // `is_email_confirmed` che manca: Slack lo documenta, ma l'oggetto della persona cambia con l'API e il contesto. Si
+  // accetta, con un segno nel log (solo il workspace) per sapere se succede davvero; se non compare mai, la regola
+  // diventa stretta (RUNBOOK §10.31).
+  if (slackUser.emailConfirmed === null) deps.logMarker("email_confermata_assente", { workspaceId });
   const proposer = await deps.proposer(workspaceId, slackUser.email);
   if (!proposer || proposer.cases.length === 0) return done({ kind: "non_nel_team" });
 

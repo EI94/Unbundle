@@ -20,7 +20,10 @@ type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Resp
 export interface SlackUserInfo {
   teamId: string | null;
   email: string | null;
-  /** `is_email_confirmed` di Slack; null se Slack non lo dice. */
+  /**
+   * `is_email_confirmed` di Slack; null se Slack non lo dice (l'oggetto della persona cambia con l'API e il contesto). Chi
+   * chiama rifiuta `false` e accetta null con un segno nel log.
+   */
   emailConfirmed: boolean | null;
   deleted: boolean;
   bot: boolean;

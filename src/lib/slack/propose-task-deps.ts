@@ -49,5 +49,6 @@ export function proposeTaskDeps(env: Readonly<Record<string, string | undefined>
       await dispatchDue({ caseId });
     },
     logError: (event, error, extra = {}) => logSafeError(LOG_SCOPE, event, error, extra),
+    logMarker: (event, extra) => console.warn(`[${LOG_SCOPE}] ${event}`, JSON.stringify(extra)),
   };
 }
