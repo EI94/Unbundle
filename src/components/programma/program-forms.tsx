@@ -19,12 +19,14 @@ import {
   saveIndexWeightsAction,
   saveLeadershipAsksAction,
   saveLsCostsAction,
+  saveUsdEurRateAction,
   setKeyResultBaseAction,
   updateKpiTargetsAction,
 } from "@/lib/actions/use-case-program";
 import { KPI_CATALOG, type KpiRow } from "@/lib/programma/kpis";
-import { parseAsks, parseEmployees, parseLsCosts, parseRevenue, parseValue, parseWeights } from "@/lib/programma/inputs";
-import { PILLAR_TEXT, PROGRAM_TEXT, longDate } from "@/lib/programma/text";
+import { parseAsks, parseEmployees, parseLsCosts, parseRevenue, parseUsdEurRate, parseValue, parseWeights } from "@/lib/programma/inputs";
+import { PILLAR_TEXT, PROGRAM_TEXT, formatRate, longDate, rateNoteText } from "@/lib/programma/text";
+import { DEFAULT_USD_TO_EUR } from "@/lib/use-cases/esercizio/vocab";
 import type { ProgramView, ViewKeyResult } from "@/lib/programma/view";
 import { INDEX_PILLARS, type IndexWeights } from "@/lib/programma/figures";
 import { formatInteger } from "@/lib/use-cases/format";
@@ -214,18 +216,51 @@ export function LsCostsForm({ view }: { view: ProgramView }) {
     run(() => saveLsCostsAction(view.workspaceId, texts), undefined, "Costi salvati.");
   };
   return (
-    <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2" data-slot="ls-costs-form">
-      <Field label="Canone di supporto, al mese" error={errors.supportMonthEur} hint="Esclude lo sviluppo dei singoli use case.">
-        {({ id, describedBy }) => <Input id={id} inputMode="decimal" value={texts.supportMonthEur} onChange={set("supportMonthEur")} placeholder="4.000" aria-describedby={describedBy} aria-invalid={describedBy ? true : undefined} />}
-      </Field>
-      <Field label="Sviluppo, % del valore all'anno" error={errors.devPct} hint="Vale per gli use case in cui lo accendi.">
-        {({ id, describedBy }) => <Input id={id} inputMode="decimal" value={texts.devPct} onChange={set("devPct")} placeholder="15" aria-describedby={describedBy} aria-invalid={describedBy ? true : undefined} />}
-      </Field>
-      <Field label="Canone dal mese" error={errors.supportFrom}>
-        {({ id, describedBy }) => <Input id={id} type="month" value={texts.supportFrom} onChange={set("supportFrom")} aria-describedby={describedBy} aria-invalid={describedBy ? true : undefined} />}
-      </Field>
-      <Field label="Fino al mese (vuoto: senza fine)" error={errors.supportTo}>
-        {({ id, describedBy }) => <Input id={id} type="month" value={texts.supportTo} onChange={set("supportTo")} aria-describedby={describedBy} aria-invalid={describedBy ? true : undefined} />}
+    <>
+      <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2" data-slot="ls-costs-form">
+        <Field label="Canone di supporto, al mese" error={errors.supportMonthEur} hint="Esclude lo sviluppo dei singoli use case.">
+          {({ id, describedBy }) => <Input id={id} inputMode="decimal" value={texts.supportMonthEur} onChange={set("supportMonthEur")} placeholder="4.000" aria-describedby={describedBy} aria-invalid={describedBy ? true : undefined} />}
+        </Field>
+        <Field label="Sviluppo, % del valore all'anno" error={errors.devPct} hint="Vale per gli use case in cui lo accendi.">
+          {({ id, describedBy }) => <Input id={id} inputMode="decimal" value={texts.devPct} onChange={set("devPct")} placeholder="15" aria-describedby={describedBy} aria-invalid={describedBy ? true : undefined} />}
+        </Field>
+        <Field label="Canone dal mese" error={errors.supportFrom}>
+          {({ id, describedBy }) => <Input id={id} type="month" value={texts.supportFrom} onChange={set("supportFrom")} aria-describedby={describedBy} aria-invalid={describedBy ? true : undefined} />}
+        </Field>
+        <Field label="Fino al mese (vuoto: senza fine)" error={errors.supportTo}>
+          {({ id, describedBy }) => <Input id={id} type="month" value={texts.supportTo} onChange={set("supportTo")} aria-describedby={describedBy} aria-invalid={describedBy ? true : undefined} />}
+        </Field>
+        <div className="sm:col-span-2">
+          <Button type="submit" variant="outline" disabled={pending}>
+            {T.save}
+          </Button>
+        </div>
+      </form>
+      {ls.usdEurRate ? <UsdEurRateForm workspaceId={view.workspaceId} rate={ls.usdEurRate} /> : null}
+    </>
+  );
+}
+
+/**
+ * (8.3b) Il cambio da dollari a euro del «Programma», con cui i costi delle esecuzioni (in dollari, come il banco) diventano
+ * euro nel mantenimento e in «Costa più del previsto». Solo Lateral Space (sta nei suoi costi); vuoto torna al predefinito.
+ * Senza la 0046 non c'è (`ls.usdEurRate` null).
+ */
+export function UsdEurRateForm({ workspaceId, rate }: { workspaceId: string; rate: { rate: number; fromSettings: boolean } }) {
+  const [text, setText] = useState(rate.fromSettings ? formatRate(rate.rate) : "");
+  const { pending, errors, setErrors, run } = useSave();
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const parsed = parseUsdEurRate(text);
+    if (!parsed.ok) return setErrors({ usdEurRate: parsed.error });
+    run(() => saveUsdEurRateAction(workspaceId, text), undefined, T.rateSaved);
+  };
+  return (
+    <form onSubmit={submit} className="mt-4 grid gap-3 sm:grid-cols-2" data-slot="usd-eur-rate-form">
+      <Field label={T.rateLabel} error={errors.usdEurRate} hint={`${T.rateHint(DEFAULT_USD_TO_EUR)} ${rateNoteText(rate)}`}>
+        {({ id, describedBy }) => (
+          <Input id={id} inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} placeholder={formatRate(DEFAULT_USD_TO_EUR)} aria-describedby={describedBy} aria-invalid={describedBy ? true : undefined} />
+        )}
       </Field>
       <div className="sm:col-span-2">
         <Button type="submit" variant="outline" disabled={pending}>

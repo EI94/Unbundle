@@ -11,6 +11,7 @@ import { PROGRAM_LIMITS } from "../db/use-case-hub-program-ddl.ts";
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
 export const INPUT_ERRORS = Object.freeze({
+  rate: "Scrivi un cambio più di zero e al massimo 10, per esempio 0,92.",
   number: "Scrivi un numero, per esempio 1.250.",
   integer: "Scrivi un numero intero.",
   positive: "Deve essere più di zero.",
@@ -170,6 +171,19 @@ export function parseAsks(asks: ReadonlyArray<{ id: string; text: string }>): Pa
   if (clean.some((a) => a.text.length > PROGRAM_LIMITS.askText)) return { ok: false, error: INPUT_ERRORS.askLong };
   if (clean.some((a) => !/^[a-z0-9-]{1,40}$/i.test(a.id))) return { ok: false, error: INPUT_ERRORS.askEmpty };
   return { ok: true, value: clean };
+}
+
+/**
+ * (8.3b) Il cambio da dollari a euro: euro per un dollaro, con la virgola o il punto e fino a sei decimali («0,92»,
+ * «0.923456»), più di zero e al massimo 10; vuoto = null, cioè il predefinito.
+ */
+export function parseUsdEurRate(text: string): Parsed<number | null> {
+  const s = text.trim().replace(/€/g, "").trim();
+  if (!s) return { ok: true, value: null };
+  if (!/^[0-9]{1,2}(?:[.,][0-9]{1,6})?$/.test(s)) return { ok: false, error: INPUT_ERRORS.rate };
+  const n = Math.round(Number(s.replace(",", ".")) * 1e6) / 1e6;
+  if (!Number.isFinite(n) || n <= 0 || n > 10) return { ok: false, error: INPUT_ERRORS.rate };
+  return { ok: true, value: n };
 }
 
 /** Un valore (di un KPI o di un risultato chiave): un numero qualsiasi, anche negativo. */
