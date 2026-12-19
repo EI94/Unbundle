@@ -23,7 +23,8 @@ const NONE = (): { links: BoardUseCaseLink[]; byStep: Map<string, string[]> } =>
 /** Gli use case nati dalla mappatura che chi guarda può vedere (listHubItems), con i passi a cui sono legati. Area spenta: nessuno. */
 export async function boardUseCaseLinks(workspaceId: string, viewer: UseCaseViewer, stepIds: ReadonlySet<string>): Promise<{ links: BoardUseCaseLink[]; byStep: Map<string, string[]> }> {
   if (stepIds.size === 0 || !isUseCaseHubWorkspace(workspaceId)) return NONE();
-  const list = await listHubItems(workspaceId, viewer);
+  // Solo id, titoli e codici: niente valore misurato (B6b).
+  const list = await listHubItems(workspaceId, viewer, { measured: false });
   if (!list || list.items.length === 0) return NONE();
   const visible = new Map(list.items.map((item) => [item.id, { title: item.title, code: "code" in item ? item.code : null }]));
   const rows = await db

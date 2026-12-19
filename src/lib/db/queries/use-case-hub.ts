@@ -149,9 +149,9 @@ async function readDossiers(workspaceId: string, useCaseIds: readonly string[], 
  * Le schede con il loro valore misurato in esercizio (`HubSourceRow.measured`), solo per le proiezioni dei revisori. Una
  * lettura che non riesce non fa cadere la pagina: le schede restano alle stime.
  */
-async function withMeasured<R extends { id: string }>(workspaceId: string, rows: readonly R[], today: string): Promise<Array<R & { measured: MeasuredValue | null }>> {
+async function withMeasured<R extends { id: string }>(workspaceId: string, rows: readonly R[], today: string, wanted = true): Promise<Array<R & { measured: MeasuredValue | null }>> {
   let measured = new Map<string, MeasuredValue>();
-  if (rows.length > 0) {
+  if (wanted && rows.length > 0) {
     try {
       measured = await readMeasuredValues(await getAppUcExecutor(), workspaceId, rows.map((row) => row.id), today as IsoDate);
     } catch (error) {
@@ -290,6 +290,11 @@ export interface HubReadOptions {
   /** `?created=<id>`: la ricevuta, se la scheda è di chi guarda (`isOwnReceipt`). */
   createdId?: string | null;
   now?: Date;
+  /**
+   * (B6b) false: le schede restano alle stime, senza la sonda della 0046 né la lettura del valore misurato. Per chi non usa
+   * le cifre (la board della mappatura, il pacchetto, `cardState` del MCP); predefinito: con il valore misurato.
+   */
+  measured?: boolean;
 }
 
 function receiptOf(viewer: UseCaseViewer, rows: readonly HubRow[], createdId: string | null | undefined): HubReceipt | null {
@@ -331,7 +336,7 @@ export async function listHubItems(workspaceId: string, viewer: UseCaseViewer, o
     return { ...base, agents: paletteForTitles(palette, items), projection: "contributore", items };
   }
 
-  const items = (await withMeasured(workspaceId, rows, ctx.today)).map((row) => projectHubItem(row, ctx, dossiers.of(row.id))).sort(compareWaiting);
+  const items = (await withMeasured(workspaceId, rows, ctx.today, opts.measured !== false)).map((row) => projectHubItem(row, ctx, dossiers.of(row.id))).sort(compareWaiting);
   return {
     ...base,
     agents: workspaceAgentPalette(items),
@@ -445,7 +450,7 @@ export async function getUseCaseDetail(
   workspaceId: string,
   useCaseId: string,
   viewer: UseCaseViewer,
-  opts: Pick<HubReadOptions, "now"> = {},
+  opts: Pick<HubReadOptions, "now" | "measured"> = {},
 ): Promise<UseCaseDetailResult | null> {
   const abilities = abilitiesForUseCase(viewer);
   if (!abilities.canOpenArea || !abilities.projection || !isUuid(workspaceId) || !isUuid(useCaseId)) return null;
@@ -466,7 +471,7 @@ export async function getUseCaseDetail(
     const answer = item.own ? pendingAnswer({ intake: row.intake, phase: item.phase, subState: item.subState }) : null;
     return { ...base, projection: "contributore", useCase: item, answer };
   }
-  const [measuredRow] = await withMeasured(workspaceId, [row], ctx.today);
+  const [measuredRow] = await withMeasured(workspaceId, [row], ctx.today, opts.measured !== false);
   const detail = projectUseCaseDetail(measuredRow, ctx, dossier);
   const figures = { model: ctx.model, costBands: ctx.costBands, esgEnabled: ctx.esgEnabled, valueParams: ctx.valueParams };
   if (abilities.projection === "gestore") {

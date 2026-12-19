@@ -42,6 +42,12 @@ function romeMonthStart(month: MonthCode) {
   return ucSql`(${cast(`${month}-01`, "date")}::timestamp AT TIME ZONE 'Europe/Rome')`;
 }
 
+/** (B6b) La 0046 e la 0045 pronte: le due sonde partono insieme. */
+async function valoreAndExerciseReady(executor: UcExecutor): Promise<boolean> {
+  const [valore, esercizio] = await Promise.all([valoreStoreReady(executor), esercizioStoreReady(executor)]);
+  return valore && esercizio;
+}
+
 // ─── Il valore misurato ──────────────────────────────────────────────
 
 /** Il valore misurato degli use case dati (di un workspace); vuota con la 0046 non pronta. */
@@ -181,7 +187,7 @@ function projectEstimatesFrom(rows: readonly Record<string, unknown>[]): Map<str
  */
 export async function readProgramExercise(executor: UcExecutor, workspaceId: string, useCaseIds: readonly string[], today: IsoDate): Promise<ProgramExerciseRead | null> {
   if (!UUID.test(workspaceId)) return null;
-  if (!(await valoreStoreReady(executor)) || !(await esercizioStoreReady(executor))) return null;
+  if (!(await valoreAndExerciseReady(executor))) return null;
   const ids = uuids(useCaseIds);
   if (ids.length === 0) {
     const [rate] = await executor.batch([rateSql(workspaceId)]);
@@ -202,12 +208,16 @@ export const COST_TODO_BUTTON = "Aggiorna la stima";
  * case): «Il costo vero è il 40 % sopra la stima da 2 mesi: aggiorna «Benefici e costi».» quando gli ultimi mesi interi, due
  * o più di fila, costano oltre la soglia di «Costa più del previsto» (`costOverEstimate`). (B6b) La stima è quella di
  * «Costa più del previsto»: la stima al mese del progetto approvato (`projectMonthlyEstimateSql`), mai un'altra cifra; il
- * link porta a «Valutazione del team». Solo i casi di `input.cases`. Risponde `[]` con la 0046 o la 0045 non pronte.
+ * link porta a «Valutazione del team». Solo i casi di `input.cases` che chi guarda costruisce (`builderOf`). Risponde `[]`
+ * con la 0046 o la 0045 non pronte.
  */
 export async function costTodos(executor: UcExecutor, input: ValueTodoInput): Promise<ValueTodo[]> {
-  const ids = uuids(input.cases.map((c) => c.useCaseId));
+  // (B6b) Il responsabile del caso (`ls_lead`) costruisce il caso: chi non costruisce nessun caso della pagina non ne è
+  // responsabile, e non si legge niente; gli altri solo sui casi che costruiscono.
+  const builds = new Set(uuids([...input.builderOf]));
+  const ids = uuids(input.cases.map((c) => c.useCaseId)).filter((id) => builds.has(id));
   if (!UUID.test(input.workspaceId) || !UUID.test(input.userId) || ids.length === 0) return [];
-  if (!(await valoreStoreReady(executor)) || !(await esercizioStoreReady(executor))) return [];
+  if (!(await valoreAndExerciseReady(executor))) return [];
   const ws = cast(input.workspaceId, "uuid");
   const [leadRows] = await executor.batch([
     toStatement(ucSql`SELECT DISTINCT c.portfolio_use_case_id AS use_case_id FROM uc_case_members m JOIN uc_cases c ON c.id = m.case_id

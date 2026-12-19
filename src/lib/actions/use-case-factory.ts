@@ -148,7 +148,8 @@ async function packageCard(session: Session, access: WorkspaceAccess, target: Fa
   const readerRole = isCaseOnly(access.role) ? CASE_ONLY_PACKAGE_READER : access.role;
   const viewer = viewerFromSession({ id: session.user.id, email: session.user.email ?? null, emailVerified: session.user.emailVerified === true }, readerRole);
   const canSeeNeeds = abilitiesForUseCase(viewer).canSeeNeeds;
-  const detail = await getUseCaseDetail(target.workspaceId, target.useCaseId, viewer);
+  // Il pacchetto prende testi e voci di «Benefici e costi», mai il valore misurato (B6b): la scheda senza la sua lettura.
+  const detail = await getUseCaseDetail(target.workspaceId, target.useCaseId, viewer, { measured: false });
   if (!detail || detail.projection === "contributore") return null;
   const u = detail.useCase;
   const computed = u.valueModel ? computedOutput(u.valueModel, { params: detail.valueParams, value: u.value, cost: u.cost, costBands: detail.costBands }) : null;

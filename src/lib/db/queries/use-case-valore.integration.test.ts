@@ -216,6 +216,14 @@ test("la card dei revisori prende il valore misurato (lista, scheda, export); a 
   assert.deepEqual(detail.useCase.value.perYear, { amount: 739_200, source: "misurato" });
   const exported = await hub.exportUseCaseRows(ids.ws, viewer("client"), { now: NOW });
   assert.equal(exported?.rows.find((r) => r.Codice === "XX-0049")?.["Valore all'anno"], 739_200);
+  // (B6b) Chi non usa le cifre (la board della mappatura, il pacchetto, `cardState` del MCP) le legge senza la misura.
+  const plain = await hub.listHubItems(ids.ws, viewer("client"), { now: NOW, measured: false });
+  assert.ok(plain && plain.projection !== "contributore");
+  assert.equal(plain.items.find((i) => i.code === "XX-0049")?.value.perYear, null);
+  assert.deepEqual(plain.items.find((i) => i.code === "XX-0053")?.value.perYear, { amount: 50_000, source: "team" });
+  const plainDetail = await hub.getUseCaseDetail(ids.ws, byCode.get("XX-0053")!, viewer("client"), { now: NOW, measured: false });
+  assert.ok(plainDetail && plainDetail.projection !== "contributore");
+  assert.deepEqual(plainDetail.useCase.value.perYear, { amount: 50_000, source: "team" });
   // Chi propone: la sua proiezione non porta cifre, e la misura non entra nemmeno lì.
   const contributor = await hub.listHubItems(ids.ws, viewer("contributor"), { now: NOW });
   assert.equal(contributor?.projection, "contributore");
@@ -272,7 +280,8 @@ test("il cambio: lo scrive solo Lateral Space; da 0 a 10 escluso lo zero; null t
 
 test("«Da fare per te» `valore_costo`: al responsabile del caso, con il testo della specifica; mai a un altro, mai fuori dai casi della pagina", opts, async () => {
   const cases = [...fx.FIXTURE_CASES.map((c) => ({ useCaseId: byCode.get(c.code)!, caseId: randomUUID(), code: c.code })), { useCaseId: ids.costly, caseId: ids.caseCostly, code: "XX-0060" }];
-  const input = (userId: string, list = cases) => ({ workspaceId: ids.ws, userId, cases: list, builderOf: new Set<string>(), lsDomains: LS_DOMAINS, now: NOW });
+  // `builderOf` come lo dà la pagina: il responsabile del caso costruisce il caso.
+  const input = (userId: string, list = cases) => ({ workspaceId: ids.ws, userId, cases: list, builderOf: new Set(list.map((c) => c.useCaseId)), lsDomains: LS_DOMAINS, now: NOW });
   const todos = await valore.costTodos(exec, input(ids.lead));
   // (B6b) Il link porta a «Valutazione del team», dove si aggiorna «Benefici e costi».
   const expected = {
@@ -297,6 +306,8 @@ test("«Da fare per te» `valore_costo`: al responsabile del caso, con il testo 
   assert.deepEqual(await valore.costTodos(exec, input(ids.client)), [], "chi non è responsabile del caso");
   assert.deepEqual(await valore.costTodos(exec, input(ids.lead, cases.filter((c) => c.code !== "XX-0012"))), [], "solo i casi della pagina");
   assert.deepEqual(await valore.costTodos(exec, { ...input(ids.lead), workspaceId: ids.wsB }), []);
+  // (B6b) Chi non costruisce i casi della pagina non ne è responsabile: niente voce, senza nemmeno chiederlo al database.
+  assert.deepEqual(await valore.costTodos(exec, { ...input(ids.lead), builderOf: new Set<string>() }), []);
 });
 
 // ─── Il «Programma» ──────────────────────────────────────────────────
@@ -378,13 +389,15 @@ test("con la 0046 non pronta la pagina va come prima: card alle stime, «Program
   // Come un deploy che arriva prima del self-heal: la tabella delle misure e la colonna del cambio non ci sono.
   await q(`ALTER TABLE use_case_value_measures RENAME TO use_case_value_measures_b3_spenta`);
   await q(`ALTER TABLE program_settings DROP COLUMN usd_eur_rate`);
+  // (B6b) La sonda vera si ricorda per tutto il processo: un deploy prima del self-heal è un processo nuovo.
+  ready.forgetValoreStoreReadyForTests();
   try {
     assert.equal(await valoreReady(), false);
     assert.equal((await valore.readMeasuredValues(exec, ids.ws, useCaseIds, today())).size, 0);
     assert.equal(await valore.readUsdEurRate(exec, ids.ws), null);
     assert.deepEqual(await valore.saveUsdEurRate(exec, { userId: ids.ls, isLateralSpace: true }, ids.ws, 0.95), { ok: false, code: "non_disponibile", message: valore.RATE_ERRORS.unavailable });
     const cases = fx.FIXTURE_CASES.map((c) => ({ useCaseId: byCode.get(c.code)!, caseId: randomUUID(), code: c.code }));
-    assert.deepEqual(await valore.costTodos(exec, { workspaceId: ids.ws, userId: ids.lead, cases, builderOf: new Set(), lsDomains: LS_DOMAINS, now: NOW }), []);
+    assert.deepEqual(await valore.costTodos(exec, { workspaceId: ids.ws, userId: ids.lead, cases, builderOf: new Set(cases.map((c) => c.useCaseId)), lsDomains: LS_DOMAINS, now: NOW }), []);
     // La card torna alla stima.
     const list = await hub.listHubItems(ids.ws, viewer("client"), { now: NOW });
     assert.ok(list && list.projection !== "contributore");
