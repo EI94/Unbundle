@@ -69,6 +69,8 @@ export const CONSTRUCTION_TEXT = Object.freeze({
   proposalFrom: (source: "github" | "slack") => (source === "github" ? "Da GitHub" : "Da Slack"),
   proposalOn: (day: string) => `il ${day}`,
   proposalExisting: (ref: string) => `forse c'è già: ${ref}`,
+  /** (Slack) L'area che propone lo smistatore: diventa l'area del compito, se la proposta si accetta. */
+  proposalArea: (area: string) => `area: ${area}`,
   taskAreas: (areas: readonly string[]) => `Aree: ${areas.join(", ")}`,
   taskEstimate: (hours: string) => `Stima: ${hours} ore`,
   taskEvidence: (text: string) => `Prove: ${text}`,

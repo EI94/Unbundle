@@ -268,8 +268,18 @@ export async function readExternalGrant(executor: UcExecutor, workspaceId: strin
 }
 
 /**
- * In fila per persona e workspace: due «Aggiungi» insieme non mescolano due «Dove», e la riga `osservatore` di un dossier
- * nuovo non entra mentre «Togli» toglie le concessioni (`grantGuardStatements`).
+ * La chiave del lock di una persona in un workspace, come la compone `grantLockSql`: la stessa per ogni scrittura delle
+ * sue concessioni, anche per l'accettazione di un invito «Solo questo use case» (`acceptWorkspaceInvitation`,
+ * workspace-collaboration.ts), che la passa intera.
+ */
+export function externalBuildersLockKey(workspaceId: string, userId: string): string {
+  return `unbundle:external-builders:${workspaceId.toLowerCase()}:${userId.toLowerCase()}`;
+}
+
+/**
+ * In fila per persona e workspace: due «Aggiungi» insieme non mescolano due «Dove», la riga `osservatore` di un dossier
+ * nuovo non entra mentre «Togli» toglie le concessioni (`grantGuardStatements`), e (8.0d-2) un invito accettato mentre
+ * «Togli» lavora non lascia una concessione dietro di sé: l'accettazione prende lo stesso lock.
  */
 function grantLockSql(workspaceId: string, userId: string) {
   return toStatement(
@@ -632,18 +642,38 @@ export function revokeCaseOnlyInvitesStatement(workspaceId: string, userId: stri
   return toStatement(revokeCaseOnlyInvitesSql(cast(workspaceId, "uuid"), cast(userId, "uuid")));
 }
 
+/** (8.0d-2) La 0043 c'è: gli inviti «Solo questo use case» hanno il loro caso (`use_case_builder_invites`). Falso se la sonda non riesce. */
+export async function caseOnlyInviteCasesReady(executor: UcExecutor): Promise<boolean> {
+  try {
+    const [rows] = await executor.batch([toStatement(ucSql`SELECT ${raw(CASE_ONLY_PROBE_SQL)} AS ready`)]);
+    return rows[0]?.ready === true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * (8.0d) Il responsabile toglie la riga `osservatore` di «Solo questo use case» dal team del dossier: esce da quel caso
  * (la concessione per il suo use case) e, senza altri casi, anche dal workspace (i token della CLI revocati, la membership
  * `esterno_caso` cancellata). Le istruzioni vanno nella transazione della riga tolta (`removeCaseMember`, `after`): o tutto
  * o niente. Per chi non è `esterno_caso` non fanno niente (la concessione della 8.0c resta, come prima). `cliProvider`: il
  * provider dei token della CLI.
+ *
+ * (8.0d-2) Gli inviti ancora aperti si revocano per quello che questa uscita deve togliere: quelli per questo caso, sempre
+ * (un link vecchio non la riporta nel caso da cui esce); con l'ultimo caso, che la fa uscire dal workspace, tutti, come
+ * «Togli» e Persone. Gli inviti per altri casi di chi resta non c'entrano con questa uscita e restano. `inviteCases`: la
+ * 0043 c'è (`caseOnlyInviteCasesReady`); senza, o se la sonda non riesce, si revocano tutti come prima (si chiude, non si
+ * apre).
  */
-export function caseOnlyLeaveCaseStatements(i: { workspaceId: string; caseId: string; userId: string; cliProvider: string }): UcStatement[] {
+export function caseOnlyLeaveCaseStatements(i: { workspaceId: string; caseId: string; userId: string; cliProvider: string; inviteCases?: boolean }): UcStatement[] {
   const ws = cast(i.workspaceId, "uuid");
   const user = cast(i.userId, "uuid");
   const isCaseOnly = ucSql`EXISTS (SELECT 1 FROM workspace_memberships xb_lw WHERE xb_lw.workspace_id = ${ws} AND xb_lw.user_id = ${user} AND xb_lw.role::text = 'esterno_caso')`;
   const noGrantLeft = ucSql`NOT EXISTS (SELECT 1 FROM use_case_external_builders xb_lg WHERE xb_lg.workspace_id = ${ws} AND xb_lg.user_id = ${user})`;
+  // L'invito `xb_ri` (di `revokeCaseOnlyInvitesSql`) è per lo use case di questo dossier.
+  const forThisCase = ucSql`EXISTS (SELECT 1 FROM use_case_builder_invites xb_lbi JOIN uc_cases xb_lc ON xb_lc.portfolio_use_case_id = xb_lbi.use_case_id
+    WHERE xb_lbi.invitation_id = xb_ri.id AND xb_lc.id = ${cast(i.caseId, "uuid")} AND xb_lc.workspace_id = ${ws})`;
+  const revoked = i.inviteCases ? ucSql`${isCaseOnly} AND (${noGrantLeft} OR ${forThisCase})` : isCaseOnly;
   return [
     grantLockSql(i.workspaceId, i.userId),
     toStatement(ucSql`DELETE FROM use_case_external_builders g USING uc_cases c
@@ -653,9 +683,9 @@ RETURNING g.id`),
     toStatement(ucSql`UPDATE workspace_integration_tokens SET revoked_at = now(), updated_at = now()
 WHERE workspace_id = ${ws} AND owner_user_id = ${user} AND provider = ${cast(i.cliProvider, "text")} AND revoked_at IS NULL AND ${isCaseOnly} AND ${noGrantLeft}
 RETURNING id`),
-    // (8.0d-2, revisione) Nessun link vecchio la riporta dentro, nemmeno per un altro caso: ogni suo invito «Solo questo use
-    // case» ancora vivo si revoca, prima che la membership se ne vada (dopo, `isCaseOnly` sarebbe falso).
-    toStatement(revokeCaseOnlyInvitesSql(ws, user, isCaseOnly)),
+    // (8.0d-2) Nessun link vecchio la riporta nel caso da cui esce, né, con l'ultimo caso, nel workspace: prima che la
+    // membership se ne vada (dopo, `isCaseOnly` sarebbe falso). Gli inviti per altri casi di chi resta restano.
+    toStatement(revokeCaseOnlyInvitesSql(ws, user, revoked)),
     toStatement(ucSql`DELETE FROM workspace_memberships WHERE workspace_id = ${ws} AND user_id = ${user} AND role::text = 'esterno_caso' AND ${noGrantLeft}
 RETURNING id`),
   ];

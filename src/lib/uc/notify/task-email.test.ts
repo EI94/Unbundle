@@ -128,8 +128,18 @@ test("(8.1b) la proposta di compito: nella coda, nel motore e nella campanella d
   const email = renderEmail(plan.build(null));
   assert.match(email.subject, /^Cliente prova: proposta di compito «Smistamento.*»$/);
   assert.match(email.text, /la accetti \(nasce il compito, da prendere\) o la scarti/);
+  assert.match(email.text, /è arrivata da GitHub una proposta di compito/, "senza origine, GitHub come prima");
   assert.deepEqual(planDelivery(claimed(kind, { useCase: UC }), facts(false), OPTS), { action: "cancel", reason: "destinatario_non_lateral_space" });
   assert.deepEqual(planDelivery(claimed(kind, {}), facts(), OPTS), { action: "cancel", reason: "use_case_assente" });
+  // (Slack) «Proponi come compito»: la stessa e-mail, che dice da dove arriva; un'origine che non conosce è GitHub.
+  const fromSlack = planDelivery(claimed(kind, { useCase: UC, from: "slack" }), facts(), OPTS);
+  assert.equal(fromSlack.action, "send");
+  if (fromSlack.action !== "send") return;
+  const slackEmail = renderEmail(fromSlack.build(null));
+  assert.match(slackEmail.text, /è arrivata da Slack una proposta di compito/);
+  assert.equal(slackEmail.subject, email.subject);
+  const odd = planDelivery(claimed(kind, { useCase: UC, from: "posta" }), facts(), OPTS);
+  assert.ok(odd.action === "send" && /da GitHub/.test(renderEmail(odd.build(null)).text));
 });
 
 // (8.2a) Il banco di prova e le evals: interne, solo a Lateral Space, con il link al progetto; il ruolo e il modello

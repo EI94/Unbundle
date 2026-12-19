@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildPdf, buildXlsx, pdfTextContent } from "../../uc/files/fixtures.ts";
+import { appendPdfUpdate, buildPdf, buildXlsx, pdfTextContent } from "../../uc/files/fixtures.ts";
 import { inspectFile } from "../../uc/files/inspect.ts";
+import { PDF_MESSAGES } from "../../uc/files/pdf-text.ts";
 import {
   PERSONAL_WARNING_CODES,
   checkReferentFile,
@@ -82,6 +83,24 @@ test("un PDF con poco testo non si rifiuta: va in revisione", () => {
   assert.equal(out.status, "in_revisione");
   assert.equal(out.reason, null);
   assert.equal(out.message, REFERENT_ERROR_MESSAGES.pdf_in_revisione);
+});
+
+test("un PDF incompleto si rifiuta subito con il suo messaggio, mai in revisione: referente, team e file da compilare (lo stesso controllo)", () => {
+  // Tagliato a metà, tagliato appena prima della fine e un modulo compilato (aggiornamento in coda) tagliato: per chi
+  // carica dal link, per il team e per «File da compilare» il controllo è questo (`checkReferentFile`).
+  const pdf = buildPdf([{ content: pdfTextContent(LINES) }, { content: pdfTextContent(["Pagina quasi vuota"]) }]);
+  const filled = appendPdfUpdate(pdf, [{ num: 4, stream: pdfTextContent(LINES.map((line) => `${line} (compilato)`)) }]);
+  assert.equal(decide(filled, "compilato.pdf").status, "pulito", "intero si legge");
+  for (const [bytes, label] of [
+    [pdf.subarray(0, Math.floor(pdf.length / 2)), "a metà"],
+    [pdf.subarray(0, pdf.length - 6), "prima della fine"],
+    [filled.subarray(0, pdf.length + 30), "nell'aggiornamento"],
+  ] as const) {
+    const out = decide(bytes, "documento.pdf");
+    assert.deepEqual([out.status, out.reason, out.message], ["rifiutato", "file_non_leggibile", PDF_MESSAGES.pdf_incompleto], label);
+    assert.deepEqual(out.findings, { codice: "pdf_incompleto" }, label);
+  }
+  assert.equal(PDF_MESSAGES.pdf_incompleto, "Il PDF è incompleto: manca la fine del file. Scaricalo o esportalo di nuovo, poi caricalo.");
 });
 
 test("dati sanitari o discriminatori: rifiutato, con il motivo", () => {

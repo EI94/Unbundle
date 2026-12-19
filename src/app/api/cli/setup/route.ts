@@ -1,9 +1,12 @@
 import { SETUP_TOPICS, SETUP_TOPIC_LABELS, FACTORY_FRAMEWORKS } from "@/lib/db/use-case-hub-factory-ddl";
-import { familyChoices, namesToHide, readFactory, saveProjectDetails, saveProjectTopic, startProject, submitProject } from "@/lib/db/queries/use-case-factory";
+import { approveProject, familyChoices, namesToHide, readFactory, saveProjectDetails, saveProjectTopic, startProject, submitProject } from "@/lib/db/queries/use-case-factory";
+import { loadCaseCore, transitionCase } from "@/lib/db/queries/uc-cases";
+import { ucLsDomains } from "@/lib/db/queries/uc-access";
+import type { Result } from "@/lib/uc/types";
 import { givenNames, nameTokens, redact } from "@/lib/use-cases/factory/package";
 import { SETUP_GUIDE } from "@/lib/use-cases/cli/brief";
 import { caseOnlyContextOf, requireCliWrite, resolveCliCase, runCliWrite } from "@/lib/use-cases/cli/case";
-import { canWriteFactory } from "@/lib/use-cases/factory/permissions";
+import { canApproveProject, canWriteFactory } from "@/lib/use-cases/factory/permissions";
 import { cliError, cliJson, openCli, readCliBody } from "@/lib/use-cases/cli/route-kit";
 import { notBuilderMessage } from "@/lib/use-cases/cli/case-errors";
 
@@ -18,7 +21,9 @@ import { notBuilderMessage } from "@/lib/use-cases/cli/case-errors";
  *   passa dai nomi da nascondere.
  * - POST `azione`: `apri` (una versione nuova, con le scelte dell'ultima), `scelta` (un argomento: diventa anche
  *   una decisione), `dettagli` (framework, strumenti nuovi, stima; (8.3a) la ricetta con la copia dei passi, o null per
- *   «nessuna»), `invia` (in approvazione, con la revisione vista). Le stesse regole della pagina «Progetto dell'agente».
+ *   «nessuna»), `invia` (in approvazione, con la revisione vista), `approva` (la revisione da approvare vista: solo il
+ *   responsabile del caso, con il suo accesso personale, mai con il token di un caso; come «Approva il progetto», se il
+ *   caso è «pronto per lo sviluppo» passa a «in sviluppo»). Le stesse regole della pagina «Progetto dell'agente».
  */
 export const runtime = "nodejs";
 
@@ -102,5 +107,30 @@ export async function POST(request: Request): Promise<Response> {
       return r.ok ? { ok: true, value: { versione: r.value.version, strumentiNuovi: r.value.newTools } } : r;
     });
   }
-  return cliError(400, "azione", "azione: una tra apri, scelta, dettagli, invia.");
+  if (action === "approva") {
+    // Come «Approva il progetto» della pagina: il responsabile del caso, e solo con il suo accesso personale. Il token
+    // di un caso (l'MCP del caso, un agente che costruisce) non approva mai.
+    if (opened.value.principal.caseUseCaseId !== null) return cliError(403, "permesso_negato", "Il progetto si approva con il tuo accesso personale, non con il token di un caso.");
+    if (!canApproveProject(c.factory.roles)) return cliError(403, "permesso_negato", "Il progetto lo approva il responsabile del caso.");
+    return runCliWrite(request, opened.value, "setup.approva", b, async (): Promise<Result<{ versione: number; spostato: boolean | null }>> => {
+      const approved = await approveProject(executor, c.actor, c.target, { revision: b.revisione });
+      if (!approved.ok) return approved;
+      const core = await loadCaseCore(executor, c.target.workspaceId, c.dossierId);
+      // spostato: null = lo stato non doveva cambiare; false = doveva, ma il passaggio non è riuscito (si cambia dalla pagina).
+      if (core?.status !== "pronto_sviluppo") return { ok: true, value: { versione: approved.value.version, spostato: null } };
+      const moved = await transitionCase(
+        executor,
+        {
+          workspaceId: c.target.workspaceId,
+          caseId: c.dossierId,
+          actor: { type: "utente", userId: c.access.user.userId, roles: c.access.roles },
+          user: c.access.user,
+          lsDomains: ucLsDomains(),
+        },
+        { to: "in_sviluppo" },
+      );
+      return { ok: true, value: { versione: approved.value.version, spostato: moved.ok } };
+    });
+  }
+  return cliError(400, "azione", "azione: una tra apri, scelta, dettagli, invia, approva.");
 }

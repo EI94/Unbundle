@@ -39,9 +39,10 @@ const SUFFIX = suffix.toUpperCase();
  * - c: Contributore in A; p: segue un corso in A; om: membro dell'organizzazione A;
  * - x1, x2, x3: persone nuove, da invitare; other: l'account sbagliato;
  * - e5: «Solo questo use case» in A con la concessione per A1 e senza la riga (il to-do «Aggiungi … al team»);
- * - e6: «Solo questo use case» in A senza concessioni (lo use case cancellato).
+ * - e6: «Solo questo use case» in A senza concessioni (lo use case cancellato);
+ * - y1, y2: persone da fuori per le gare di «Togli» e per gli inviti di un'uscita da un caso solo (in fondo).
  */
-const people = ["lead", "lead2", "c", "p", "om", "x1", "x2", "x3", "other", "e5", "e6"] as const;
+const people = ["lead", "lead2", "c", "p", "om", "x1", "x2", "x3", "other", "e5", "e6", "y1", "y2"] as const;
 type Person = (typeof people)[number];
 const ids = {
   orgA: randomUUID(),
@@ -532,4 +533,107 @@ test("B14: nessun token degli inviti nel database, né negli inviti né nella co
     );
     assert.equal(found.n, 0);
   }
+});
+
+/** Quante sessioni di questo database aspettano un lock per un'istruzione che comincia con `prefix` (o un advisory lock). */
+async function waiting(what: { prefix: string } | "advisory"): Promise<number> {
+  const rows =
+    what === "advisory"
+      ? await q(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'`)
+      : await q(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1`, [`${what.prefix}%`]);
+  return Number(rows[0].n);
+}
+async function waitFor(check: () => Promise<boolean>, label: string, ms = 15_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.fail(`${label}: non è successo in ${ms} ms`);
+}
+
+test("(8.0d-2, gara) «Togli» mentre la persona accetta un altro invito: nessuna concessione, membership o riga rimasta indietro", opts, async () => {
+  const { acceptWorkspaceInvitation } = await import("../../db/queries/workspace-collaboration.ts");
+  const { Client } = await import("pg");
+  const accept = (token: string) => acceptWorkspaceInvitation({ token, userId: ids.y1, userEmail: EMAIL.y1, emailVerified: true });
+  // y1 è «Solo questo use case» per A2 (un invito accettato) e ha un invito ancora aperto per A1.
+  const first = await invite(EMAIL.y1, ids.ucA2);
+  assert.ok(first.ok, first.ok ? "" : first.code);
+  if (!first.ok) return;
+  assert.equal((await accept(first.value.token)).ok, true);
+  const second = await invite(EMAIL.y1, ids.ucA1);
+  assert.ok(second.ok, second.ok ? "" : second.code);
+  if (!second.ok) return;
+  // Un'altra connessione tiene ferma la concessione per A2: «Togli» parte, prende il lock della persona e si ferma a metà,
+  // prima di togliere le concessioni. Intanto arriva l'accettazione dell'invito per A1.
+  const held = new Client({ connectionString: url });
+  await held.connect();
+  let removing: ReturnType<typeof team.removeExternalBuilder> | null = null;
+  let accepting: ReturnType<typeof accept> | null = null;
+  try {
+    await held.query("BEGIN");
+    await held.query("SELECT id FROM use_case_external_builders WHERE workspace_id = $1 AND user_id = $2 FOR UPDATE", [ids.wsA, ids.y1]);
+    removing = team.removeExternalBuilder(exec, { workspaceId: ids.wsA, actorUserId: ids.lead, userId: ids.y1, lsDomains: [LS] });
+    await waitFor(async () => (await waiting({ prefix: "DELETE FROM use_case_external_builders" })) > 0, "«Togli» si ferma sulla concessione");
+    let settled = false;
+    accepting = accept(second.value.token).finally(() => {
+      settled = true;
+    });
+    // L'accettazione finisce subito (prima della correzione) o aspetta «Togli», in fila sulla stessa persona.
+    await waitFor(async () => settled || (await waiting("advisory")) > 0, "l'accettazione finisce o si mette in fila");
+  } finally {
+    await held.query("ROLLBACK");
+    await held.end();
+  }
+  const [removed, accepted] = await Promise.all([removing!, accepting!]);
+  assert.ok(removed.ok, removed.ok ? "" : removed.message);
+  assert.deepEqual(await grants("y1"), [], "nessuna concessione rimasta indietro");
+  assert.equal(await membership("y1"), null);
+  assert.deepEqual(await liveInvites(EMAIL.y1), []);
+  // In fila: «Togli» revoca l'invito ancora aperto, e l'accettazione dopo lo trova annullato.
+  assert.deepEqual(accepted, { ok: false, reason: "revoked" });
+  assert.equal(await team.joinCaseOnlyDossier(exec, { workspaceId: ids.wsA, userId: ids.y1, useCaseId: ids.ucA1, lsDomains: [LS] }), "senza_dossier", "e nessuna riga nel dossier di A1");
+});
+
+test("(8.0d-2) la riga tolta da un caso solo revoca gli inviti di quel caso, non quelli degli altri; con l'ultimo caso, tutti", opts, async () => {
+  const { acceptWorkspaceInvitation } = await import("../../db/queries/workspace-collaboration.ts");
+  const accept = (token: string) => acceptWorkspaceInvitation({ token, userId: ids.y2, userEmail: EMAIL.y2, emailVerified: true });
+  // y2 costruisce A1 e A2 (due inviti accettati, le righe nei due dossier); ha ancora aperti un invito per A1 (rimandato
+  // dal responsabile) e uno per A3, di un altro responsabile, che con A1 non c'entra.
+  for (const useCaseId of [ids.ucA2, ids.ucA1]) {
+    const created = await invite(EMAIL.y2, useCaseId);
+    assert.ok(created.ok, created.ok ? "" : created.code);
+    if (!created.ok) return;
+    assert.equal((await accept(created.value.token)).ok, true);
+    assert.equal(await team.joinCaseOnlyDossier(exec, { workspaceId: ids.wsA, userId: ids.y2, useCaseId, lsDomains: [LS] }), "aggiunto");
+  }
+  const sameCase = await invite(EMAIL.y2, ids.ucA1);
+  const otherCase = await invite(EMAIL.y2, ids.ucA3, { by: "lead2" });
+  assert.ok(sameCase.ok && otherCase.ok, JSON.stringify([code(sameCase), code(otherCase)]));
+  if (!sameCase.ok || !otherCase.ok) return;
+  const removeRow = async (caseId: string) => {
+    const user = await ucCases.loadUserContext(exec, ids.lead, [LS]);
+    assert.ok(user);
+    const roles = await ucCases.loadCaseRoles(exec, caseId, user, [LS]);
+    return team.removeCaseMemberReleasingTasks(
+      exec,
+      { workspaceId: ids.wsA, caseId, actor: { type: "utente", userId: ids.lead, roles: roles.effective }, user, lsDomains: [LS] },
+      { userId: ids.y2, role: "osservatore" },
+    );
+  };
+  // Fuori da A1: resta in A2 e nel workspace. Si revoca l'invito per A1 (non la riporta in A1), non quello per A3.
+  const left = await removeRow(ids.caseA1);
+  assert.ok(left.ok, left.ok ? "" : left.message);
+  assert.equal(await membership("y2"), "esterno_caso");
+  assert.deepEqual(await grants("y2"), [ids.ucA2]);
+  assert.deepEqual(await liveInvites(EMAIL.y2), [otherCase.value.invitationId], "l'invito per A3 resta aperto");
+  assert.deepEqual(await accept(sameCase.value.token), { ok: false, reason: "revoked" }, "il link vecchio per A1 non la riporta dentro");
+  // Fuori da A2, l'ultimo caso: esce dal workspace, e ogni suo invito ancora aperto si revoca (come «Togli» e Persone).
+  const out = await removeRow(ids.caseA2);
+  assert.ok(out.ok, out.ok ? "" : out.message);
+  assert.equal(await membership("y2"), null);
+  assert.deepEqual(await grants("y2"), []);
+  assert.deepEqual(await liveInvites(EMAIL.y2), []);
+  assert.deepEqual(await accept(otherCase.value.token), { ok: false, reason: "revoked" });
+  assert.equal(await membership("y2"), null);
 });

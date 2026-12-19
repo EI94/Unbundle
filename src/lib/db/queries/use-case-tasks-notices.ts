@@ -72,6 +72,11 @@ export interface TaskNoticeExtra {
    * commit (le 40 cifre; l'e-mail ne mostra 7). Senza, o con un commit che non è di 40 cifre, niente riga in più.
    */
   fromCi?: { commit: string };
+  /**
+   * (8.1b, Slack) Da dove arriva la proposta di compito, quando non è GitHub: l'e-mail `compito_proposto` dice «da Slack».
+   * Senza, «da GitHub», come prima.
+   */
+  from?: "slack";
 }
 
 /** (8.2b) Il commit di main che manda la CI: le 40 cifre esadecimali, in minuscolo. */
@@ -135,6 +140,7 @@ export function taskEmailSql(
     ...(extra.qualityText ? { qualityText: extra.qualityText } : {}),
     ...(extra.drop !== undefined && Number.isFinite(extra.drop) ? { drop: extra.drop } : {}),
     ...(extra.fromCi && CI_COMMIT.test(extra.fromCi.commit) ? { source: "ci", commit: extra.fromCi.commit } : {}),
+    ...(extra.from === "slack" ? { from: "slack" } : {}),
   });
   // Il compito (e la PR) nella chiave: due compiti, o due PR, lo stesso giorno sono due e-mail. La PR come impronta
   // corta: un nome di repository lungo non supera la colonna (varchar 200).

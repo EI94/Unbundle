@@ -33,7 +33,8 @@ import {
 import { loadQuestionDocuments } from "../db/queries/uc-questions.ts";
 import { ENVELOPE_MAGIC } from "./crypto.ts";
 import { ucBlobPath } from "./files/filename.ts";
-import { buildPdf, pdfTextContent } from "./files/fixtures.ts";
+import { appendPdfUpdate, buildPdf, pdfTextContent } from "./files/fixtures.ts";
+import { PDF_MESSAGES } from "./files/pdf-text.ts";
 import { REFERENT_PRIVACY_NOTICE } from "./public-view.ts";
 import { caseFileRows, datasetsWithoutFile } from "./views/documents.ts";
 import type { CaseRole } from "./vocab.ts";
@@ -246,6 +247,24 @@ test("«visita medica» in a CSV header or in a PDF: rejected, deleted, audited 
   const pdf = buildPdf([{ content: pdfTextContent([...LINES, "Il pilota deve presentare la visita medica ogni anno"]) }]);
   const inPdf = value(await uploadFromUser(exec!, analyst, { itemId: item("doc.procedura_assistenza"), fileName: "procedura.pdf", declaration: true, bytes: new Uint8Array(pdf) }, ENV));
   assert.equal(inPdf.status, "rifiutato");
+  assert.deepEqual(filesOnDisk(), before, "nothing of a rejected file stays in any store");
+});
+
+test("incomplete PDF (cut at upload, or a saved form cut in its last update): rejected at once with its message, never waiting for review", opts, async () => {
+  const analyst = await uploader(ids.analyst);
+  const before = filesOnDisk();
+  const whole = buildPdf([{ content: pdfTextContent(LINES) }]);
+  const filled = appendPdfUpdate(whole, [{ num: 4, stream: pdfTextContent(LINES.map((line) => `${line} (compilato)`)) }]);
+  for (const [bytes, name] of [
+    [whole.subarray(0, Math.floor(whole.length / 2)), "tagliato.pdf"],
+    [filled.subarray(0, whole.length + 30), "compilato.pdf"],
+  ] as const) {
+    const r = value(await uploadFromUser(exec!, analyst, { itemId: item("doc.procedura_assistenza"), fileName: name, declaration: true, bytes: new Uint8Array(bytes) }, ENV));
+    assert.deepEqual([r.status, r.usable, r.message], ["rifiutato", false, PDF_MESSAGES.pdf_incompleto], name);
+    const row = await fileRow(r.fileId);
+    assert.deepEqual([row.scan_status, row.deletion_reason, row.quarantine_path, row.blob_path], ["rifiutato", "file_non_leggibile", null, null], name);
+    assert.deepEqual(row.scan_findings, { codice: "pdf_incompleto" }, name);
+  }
   assert.deepEqual(filesOnDisk(), before, "nothing of a rejected file stays in any store");
 });
 

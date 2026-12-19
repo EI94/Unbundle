@@ -23,15 +23,18 @@ export const DOCUMENT_ACCEPT = ".pdf,.txt,.csv,.md,.docx,.xlsx,.pptx";
 
 /**
  * Carica i file uno alla volta; dice quanti sono andati e quanti no, e quanti si sono salvati senza la lettura con l'AI
- * perché manca l'ok ai sub-responsabili (`consentMissing`). Mai il messaggio di un errore.
+ * perché manca l'ok ai sub-responsabili (`consentMissing`). (Rilascio «piccole 13/12») Per ogni file che la rotta
+ * rifiuta (4xx) il motivo che la rotta scrive in italiano (`refused`: «Il PDF è incompleto…»), come l'intervista
+ * (`uploadInterviewDocument`); mai il messaggio di un errore del server o della rete, mai un codice.
  */
 export async function uploadDocuments(
   files: readonly File[],
   deps: { workspaceId: string; departmentId: string; fetch: typeof fetch },
-): Promise<{ uploaded: number; failed: number; consentMissing: number }> {
+): Promise<{ uploaded: number; failed: number; consentMissing: number; refused: string[] }> {
   let uploaded = 0;
   let failed = 0;
   let consentMissing = 0;
+  const refused: string[] = [];
   for (const file of files) {
     const form = new FormData();
     form.append("file", file);
@@ -43,23 +46,34 @@ export async function uploadDocuments(
         uploaded += 1;
         const body: unknown = await response.json().catch(() => null);
         if (body && typeof body === "object" && (body as { ai?: unknown }).ai === "ok_mancante") consentMissing += 1;
-      } else failed += 1;
+      } else {
+        failed += 1;
+        if (response.status >= 400 && response.status < 500) {
+          const body: unknown = await response.json().catch(() => null);
+          const message = body && typeof body === "object" ? (body as { message?: unknown }).message : null;
+          if (typeof message === "string" && message.trim()) refused.push(message.trim());
+        }
+      }
     } catch {
       failed += 1;
     }
   }
-  return { uploaded, failed, consentMissing };
+  return { uploaded, failed, consentMissing, refused };
 }
 
 /**
  * Il toast dopo un caricamento: riuscito se tutti i file sono andati; se qualcuno si è salvato senza la lettura con
- * l'AI, la riga dell'ok (rilascio 9a).
+ * l'AI, la riga dell'ok (rilascio 9a). (Rilascio «piccole 13/12») Se la rotta ha rifiutato dei file, i loro motivi
+ * (`refused`, una volta ciascuno), e «Caricamento non riuscito. Riprova.» solo se altri file non sono andati.
  */
-export const uploadToast = (result: { uploaded: number; failed: number; consentMissing?: number }) =>
-  result.failed > 0 || result.uploaded === 0 ? COMPANION_TEXT.documents.failed : (result.consentMissing ?? 0) > 0 ? CONTEXT_TEXT.documents.savedNoConsent : COMPANION_TEXT.documents.uploaded;
+export const uploadToast = (result: { uploaded: number; failed: number; consentMissing?: number; refused?: readonly string[] }) => {
+  const refused = result.refused ?? [];
+  if (refused.length > 0) return [...new Set(refused), ...(result.failed > refused.length ? [COMPANION_TEXT.documents.failed] : [])].join(" ");
+  return result.failed > 0 || result.uploaded === 0 ? COMPANION_TEXT.documents.failed : (result.consentMissing ?? 0) > 0 ? CONTEXT_TEXT.documents.savedNoConsent : COMPANION_TEXT.documents.uploaded;
+};
 
 /** «Apri», verso la scheda dei sub-responsabili in Impostazioni: solo con la riga dell'ok. */
-export const uploadToastAction = (result: { uploaded: number; failed: number; consentMissing?: number }, workspaceId: string, open: (href: string) => void) =>
+export const uploadToastAction = (result: { uploaded: number; failed: number; consentMissing?: number; refused?: readonly string[] }, workspaceId: string, open: (href: string) => void) =>
   uploadToast(result) === CONTEXT_TEXT.documents.savedNoConsent ? { label: CONTEXT_TEXT.documents.openSettings, run: () => open(subprocessorsSettingsHref(workspaceId)) } : undefined;
 
 export function Documents(p: { workspaceId: string; departmentId: string; disabled?: boolean; onUploaded(): void }): JSX.Element {

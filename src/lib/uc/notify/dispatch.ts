@@ -667,7 +667,9 @@ export function planDelivery(n: ClaimedNotification, f: DeliveryFacts, o: { orig
       const useCase = typeof n.payload.useCase === "string" && /^[0-9a-f-]{36}$/i.test(n.payload.useCase) ? n.payload.useCase.toLowerCase() : null;
       if (!useCase) return cancel("use_case_assente");
       const link = `${o.origin}/dashboard/${n.workspaceId.toLowerCase()}/use-cases/${useCase}/progetto`;
-      return { action: "send", to, link: null, build: () => ({ ...base, template: "compito_proposto", link, external: externalBuilder(recipient) }), after: null };
+      // (Slack) «Proponi come compito»: l'e-mail dice da dove arriva; ogni altro valore è GitHub, come prima.
+      const from = n.payload.from === "slack" ? "slack" : "github";
+      return { action: "send", to, link: null, build: () => ({ ...base, template: "compito_proposto", link, from, external: externalBuilder(recipient) }), after: null };
     }
     case "banco_consiglio": {
       // Email interna: una al giorno per caso. Il ruolo e il modello consigliato vengono dalla coda, controllati con le

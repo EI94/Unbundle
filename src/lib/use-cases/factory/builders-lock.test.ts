@@ -4,7 +4,7 @@
 // stesso lock. Qui la forma delle istruzioni; le corse vere stanno in external-team.integration.test.ts.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deleteGrantsStatements, grantGuardStatements, removeGrantsStatements, writeGrantStatements } from "../../db/queries/use-case-builders.ts";
+import { deleteGrantsStatements, externalBuildersLockKey, grantGuardStatements, removeGrantsStatements, writeGrantStatements } from "../../db/queries/use-case-builders.ts";
 
 const WS = "3f2a9c1e-0000-4000-8000-0000000000a1";
 const USER = "3f2a9c1e-0000-4000-8000-0000000000b1";
@@ -44,4 +44,15 @@ test("due modi di scrivere lo stesso id prendono lo stesso lock: la chiave è in
   // Persone o workspace diversi: lock diversi.
   assert.notDeepEqual(deleteGrantsStatements(WS, ACTOR)[0].params, deleteGrantsStatements(WS, USER)[0].params);
   assert.notDeepEqual(deleteGrantsStatements(ACTOR, USER)[0].params, deleteGrantsStatements(WS, USER)[0].params);
+});
+
+test("(8.0d-2) l'accettazione di un invito «Solo questo use case» prende lo stesso lock della persona: la stessa chiave", () => {
+  // `acceptWorkspaceInvitation` passa la chiave intera (`externalBuildersLockKey`); le scritture qui sopra la compongono in SQL.
+  for (const [ws, user] of [
+    [WS, USER],
+    [WS.toUpperCase(), USER.toUpperCase()],
+  ]) {
+    const [lock] = deleteGrantsStatements(ws, user);
+    assert.equal(externalBuildersLockKey(ws, user), `unbundle:external-builders:${lock.params[0]}:${lock.params[1]}`);
+  }
 });

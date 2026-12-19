@@ -27,8 +27,7 @@ import "server-only";
  */
 import type { UcExecutor } from "@/lib/db/uc-executor";
 import { GITHUB_PROBE_SQL, type GithubDeliveryOutcome } from "@/lib/db/use-case-hub-github-ddl";
-import { checkLsText } from "@/lib/db/queries/uc-cases";
-import { scanPayload } from "@/lib/uc/text/scan";
+import { proposalTitleAllowed } from "@/lib/use-cases/factory/proposal-text";
 import { proposalsStoreReady, proposalStatements } from "@/lib/db/queries/use-case-task-proposals";
 import { TASKS_PROBE_SQL } from "@/lib/db/use-case-hub-tasks-ddl";
 import { tasksLock } from "@/lib/db/queries/use-case-tasks";
@@ -128,14 +127,9 @@ async function proposalTarget(executor: UcExecutor, e: Extract<GithubEvent, { ki
 
 /**
  * Il titolo di una proposta arriva da GitHub, scritto da chiunque abbia accesso al repository, e nessuno lo rilegge
- * prima di salvarlo: oltre al controllo dei testi del team, niente contatti (e-mail, telefono) e niente `@persona`.
+ * prima di salvarlo: il controllo unico delle proposte (`proposal-text.ts`, lo stesso dei messaggi di Slack).
  */
-export function proposalTitleAllowed(title: string): boolean {
-  if (!checkLsText({ titolo: title }).ok) return false;
-  const scan = scanPayload({ titolo: title }, { context: "testo_ls" });
-  if (scan.truncated || scan.warnings.some((w) => w.category === "contatto")) return false;
-  return !/(^|[\s(\[])@[A-Za-z0-9][A-Za-z0-9-]{0,38}\b/.test(title);
-}
+export { proposalTitleAllowed };
 
 /** Una proposta di compito da un'issue o da un commento `/compito`. */
 async function applyProposal(executor: UcExecutor, deliveryId: string, event: string, e: Extract<GithubEvent, { kind: "proposta" }>): Promise<GithubApplyResult> {

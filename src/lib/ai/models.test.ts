@@ -580,6 +580,12 @@ const CONFIGURABLE_CALLS: Readonly<Record<string, { settings: string; uses: stri
     uses: 'portfolioRankingCallSettings(modelId, "referentFollowUp")',
     call: "src/lib/db/queries/use-case-referent-ai.ts",
   },
+  // (8.1b) Lo smistatore di «Proponi come compito» da Slack: claude-haiku-5-5 o USE_CASE_SLACK_TRIAGE_MODEL.
+  slackTriage: {
+    settings: "src/lib/use-cases/factory/slack-triage.ts",
+    uses: 'portfolioRankingCallSettings(modelId, "slackTriage")',
+    call: "src/lib/slack/triage-model.ts",
+  },
 };
 
 const ROOT = new URL("../../../", import.meta.url);
@@ -640,7 +646,7 @@ test("ogni chiamata usa il modello e le impostazioni del suo compito, per ultime
   assert.equal(spreads.length, 19, spreads.join("\n"));
   for (const [task, { settings, uses, call }] of Object.entries(CONFIGURABLE_CALLS)) {
     assert.ok(readFileSync(new URL(settings, ROOT), "utf8").includes(uses), `${settings}: impostazioni di «${task}»`);
-    assert.match(readFileSync(new URL(call, ROOT), "utf8"), /(\.\.\.portfolioRankingCallSettings\(modelId\)|referentAiCallSettings\(model\))/, call);
+    assert.match(readFileSync(new URL(call, ROOT), "utf8"), /(\.\.\.portfolioRankingCallSettings\(modelId\)|referentAiCallSettings\(model\)|slackTriageCallSettings\(model\))/, call);
     tasks.add(task as ClaudeTask);
   }
   assert.deepEqual([...tasks].sort(), Object.keys(CLAUDE_TASKS).sort(), "ogni compito ha la sua chiamata");
@@ -670,9 +676,10 @@ test("ogni generateObject dell'app passa subito da throwIfRefused, prima di usar
     assert.equal(guarded.length, calls, `${file}: ${calls} generateObject, ${guarded.length} dentro await throwIfRefused("scope", generateObject(...))`);
     sites.push(...guarded.map((match) => `${file} ${match[1]}`));
   }
-  // Le quattordici chiamate con CLAUDE_MODEL (le tre di «Contesto» comprese), più l'auto-ranking del portfolio e la
-  // proposta del filo con il referente.
-  assert.equal(sites.length, 16, sites.join("\n"));
+  // Le quattordici chiamate con CLAUDE_MODEL (le tre di «Contesto» comprese), più l'auto-ranking del portfolio, la
+  // proposta del filo con il referente e (8.1b) lo smistatore di Slack.
+  assert.equal(sites.length, 17, sites.join("\n"));
+  assert.ok(sites.includes("src/lib/slack/triage-model.ts slack-triage"), "lo smistatore di Slack passa da throwIfRefused");
   for (const scope of ["context/read", "context/brief", "context/ask"]) {
     assert.ok(sites.some((site) => site.endsWith(` ${scope}`)), `manca la chiamata protetta di ${scope}`);
   }

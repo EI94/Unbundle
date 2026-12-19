@@ -161,7 +161,7 @@ function ProposalLine({ p, ids }: { p: ProposalView; ids: { workspaceId: string;
     <li className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 text-sm">
         <p className="break-words">{p.title}</p>
-        <p className="mt-0.5 text-xs text-muted-foreground">
+        <p className="mt-0.5 text-xs break-words text-muted-foreground">
           {p.link ? (
             <a href={p.link} className="underline" target="_blank" rel="noreferrer">
               {from}
@@ -170,6 +170,7 @@ function ProposalLine({ p, ids }: { p: ProposalView; ids: { workspaceId: string;
             from
           )}{" "}
           · {T.proposalOn(day(p.createdAt))}
+          {p.area ? ` · ${T.proposalArea(p.area)}` : ""}
           {p.existingRef ? ` · ${T.proposalExisting(p.existingRef)}` : ""}
         </p>
       </div>

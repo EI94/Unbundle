@@ -233,6 +233,32 @@ test("referente: dati sanitari → rifiutato, nessun oggetto, il motivo resta", 
   assert.ok(row.rejection_reason);
 });
 
+test("referente e team: un PDF incompleto è rifiutato subito con il suo messaggio, senza oggetto, mai «Da controllare»", opts, async () => {
+  const { appendPdfUpdate, buildPdf, pdfTextContent } = await import("../../uc/files/fixtures.ts");
+  const { PDF_MESSAGES } = await import("../../uc/files/pdf-text.ts");
+  const whole = buildPdf([{ content: pdfTextContent(LINES.split("\n")) }]);
+  // Un PDF tagliato a metà dal link; dalla scheda un modulo compilato (aggiornamento in coda) tagliato dopo il primo %%EOF.
+  const filled = appendPdfUpdate(whole, [{ num: 4, stream: pdfTextContent(LINES.split("\n").map((line) => `${line} (compilato)`)) }]);
+  const teamNeed = state.needs[3];
+  const statusBefore = await statusOf(teamNeed);
+  const uploads = [
+    await pub.uploadReferentFileServer(link, { needId: state.needs[2], fileName: "tagliato.pdf", declaration: true, bytes: new Uint8Array(whole.subarray(0, Math.floor(whole.length / 2))) }, ENV),
+    await files.uploadReviewerFileServer(as("builder"), ids.useCase, { needId: teamNeed, fileName: "compilato.pdf", declaration: true, bytes: new Uint8Array(filled.subarray(0, whole.length + 30)) }, ENV),
+  ];
+  for (const up of uploads) {
+    assert.ok(up.ok, JSON.stringify(up));
+    if (!up.ok) continue;
+    assert.deepEqual([up.value.status, up.value.usable, up.value.message], ["rifiutato", false, PDF_MESSAGES.pdf_incompleto]);
+    const row = await fileRow(up.value.fileId);
+    assert.deepEqual([row.scan_status, row.rejection_reason, row.blob_path, row.quarantine_path], ["rifiutato", "file_non_leggibile", null, null]);
+    assert.deepEqual(row.findings, { codice: "pdf_incompleto" });
+  }
+  // Niente da controllare a mano e niente effetti: l'esigenza del team resta com'era.
+  assert.equal(await statusOf(teamNeed), statusBefore);
+  const reviewing = await q(`SELECT id FROM use_case_need_files WHERE id = ANY($1::uuid[]) AND scan_status = 'in_revisione'`, [uploads.map((u) => (u.ok ? u.value.fileId : randomUUID()))]);
+  assert.equal(reviewing.length, 0);
+});
+
 // (Rilascio 5.1) Un elenco con nomi, email e telefoni in colonna (dati inventati): come lo stesso testo in un .txt.
 const CONTACTS_ROWS = [
   ["Fornitore", "Nome", "Cognome", "Email", "Telefono"],
@@ -425,6 +451,57 @@ test("team: (rilascio 5.1) «Allega un file» con colonne di nomi, email e telef
   if (up.ok) assert.equal((await fileRow(up.value.fileId)).personal_warning, true);
   const cf = await files.uploadReviewerFileServer(as("builder"), ids.useCase, { needId: need, fileName: "codici.csv", declaration: true, bytes: TAX_CODES_CSV }, ENV);
   assert.ok(cf.ok && cf.value.status === "rifiutato" && cf.value.message === REFERENT_PUBLIC_TEXT.fileRejected.identificativi, JSON.stringify(cf));
+});
+
+test("(gara) team: «Accetta il file» e «Rifiuta il file» insieme sullo stesso PDF: o pulito con il suo oggetto, o rifiutato senza", opts, async () => {
+  const { buildPdf, pdfTextContent } = await import("../../uc/files/fixtures.ts");
+  // L'esigenza con più posto per i file del team (al massimo 5 per domanda).
+  const [roomy] = await q(
+    `SELECT n.id::text AS id FROM unnest($1::uuid[]) AS n(id)
+     ORDER BY (SELECT count(*) FROM use_case_need_files f WHERE f.need_id = n.id AND f.use_case_id = $2::uuid AND f.source = 'revisore' AND f.deleted_at IS NULL AND f.scan_status <> 'rifiutato'), n.id LIMIT 1`,
+    [state.needs, ids.useCase],
+  );
+  const fileIds: string[] = [];
+  for (let n = 0; n < 3; n++) {
+    const up = await files.uploadReviewerFileServer(as("builder"), ids.useCase, { needId: String(roomy.id), fileName: `scansione-${n}.pdf`, declaration: true, bytes: buildPdf([{ content: pdfTextContent([`Poco ${n}`]) }]) }, ENV);
+    assert.ok(up.ok && up.value.status === "in_revisione", JSON.stringify(up));
+    if (up.ok) fileIds.push(up.value.fileId);
+  }
+  const outcomes = await Promise.all(
+    fileIds.map((fileId) => Promise.all([files.reviewNeedFile(as("analyst"), ids.useCase, fileId, "accetta", ENV), files.reviewNeedFile(as("ls"), ids.useCase, fileId, "rifiuta", ENV)])),
+  );
+  for (const [index, fileId] of fileIds.entries()) {
+    const [accepted, rejected] = outcomes[index];
+    assert.equal([accepted.ok, rejected.ok].filter(Boolean).length, 1, `una sola decisione vince: ${JSON.stringify(outcomes[index])}`);
+    const row = await fileRow(fileId);
+    if (row.scan_status === "pulito") {
+      const download = await files.openReviewerFileDownload({ workspaceId: ids.ws, useCaseId: ids.useCase, fileId, viewer: viewerOf("analyst"), userId: ids.analyst }, ENV);
+      assert.ok(download.ok, "pulito: l'oggetto c'è e si scarica");
+      if (download.ok) await download.value.body.cancel();
+    } else {
+      assert.deepEqual([row.scan_status, row.rejection_reason, row.blob_path], ["rifiutato", "revisione_rifiutata", null]);
+    }
+  }
+});
+
+test("(gara) team: un rifiuto rimasto a metà (l'oggetto non si è cancellato): «Accetta il file» lo dice, e «Rifiuta il file» lo finisce", opts, async () => {
+  const { buildPdf, pdfTextContent } = await import("../../uc/files/fixtures.ts");
+  const [roomy] = await q(
+    `SELECT n.id::text AS id FROM unnest($1::uuid[]) AS n(id)
+     ORDER BY (SELECT count(*) FROM use_case_need_files f WHERE f.need_id = n.id AND f.use_case_id = $2::uuid AND f.source = 'revisore' AND f.deleted_at IS NULL AND f.scan_status <> 'rifiutato'), n.id LIMIT 1`,
+    [state.needs, ids.useCase],
+  );
+  const up = await files.uploadReviewerFileServer(as("builder"), ids.useCase, { needId: String(roomy.id), fileName: "a-meta.pdf", declaration: true, bytes: buildPdf([{ content: pdfTextContent(["Poco a metà"]) }]) }, ENV);
+  assert.ok(up.ok && up.value.status === "in_revisione", JSON.stringify(up));
+  if (!up.ok) return;
+  // La decisione segnata, l'oggetto ancora lì: come dopo un «riprova» di «Rifiuta il file».
+  await q(`UPDATE use_case_need_files SET reviewed_at = now(), reviewed_by_user_id = $2::uuid WHERE id = $1::uuid`, [up.value.fileId, ids.analyst]);
+  const accepted = await files.reviewNeedFile(as("ls"), ids.useCase, up.value.fileId, "accetta", ENV);
+  assert.deepEqual(accepted.ok ? "ok" : [accepted.error, accepted.message], ["rifiuto_in_corso", "Qualcuno ha già scelto di rifiutare questo file: premi «Rifiuta il file» per finire."]);
+  assert.equal((await fileRow(up.value.fileId)).scan_status, "in_revisione", "niente accettato");
+  const rejected = await files.reviewNeedFile(as("ls"), ids.useCase, up.value.fileId, "rifiuta", ENV);
+  assert.ok(rejected.ok, JSON.stringify(rejected));
+  assert.deepEqual([(await fileRow(up.value.fileId)).scan_status, (await fileRow(up.value.fileId)).blob_path], ["rifiutato", null]);
 });
 
 // Gli aiuti di prova comuni alle suite di «Chiedi al referente»: questa non li usa tutti.
