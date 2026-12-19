@@ -303,6 +303,8 @@ test("RUNBOOK §10.32: la 0046 dal self-heal, la sonda, a mano solo di riserva, 
   for (const name of ["measuresPrepared", "measureRequests", "measuresJoined", "measuresNoReferent", "measuresUnanswered", "improvementsReminded", "improvementErrors", "ricette_non_lette", "proposte_non_lette", "voci_valore_non_lette"]) {
     assert.ok(section.includes(name), name);
   }
+  // (B6b) Le consegne vecchie rimandate da GitHub: sempre anche l'ultima di ogni PR.
+  assert.match(section, /si rimanda sempre anche l'ultima di ogni PR/);
   assert.doesNotMatch(section, /### 10\.31 /, "la 8.3b è la §10.32: la §10.31 è il rilascio Slack");
 });
 

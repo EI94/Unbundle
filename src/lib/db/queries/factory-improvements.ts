@@ -7,7 +7,9 @@
  *   `use_case_factory_repos`), senza workspace per il repository modello. Le regole dei rami e delle etichette stanno in
  *   `miglioramenti.ts`. Mai chi ha aperto o approvato la PR, mai il titolo o il corpo.
  *   - **Idempotente:** un lock per PR, poi `ON CONFLICT` sugli indici unici parziali. Un evento più vecchio di quello già
- *     scritto (`gh_updated_at`) non cambia niente; uno ripetuto riscrive gli stessi valori; «unita» resta unita.
+ *     scritto (`gh_updated_at`) non cambia niente; uno ripetuto riscrive gli stessi valori; «unita» resta unita. (B6b) Si
+ *     scrivono stato e date dell'evento o, se GitHub li ha cambiati dopo, quelli della PR della 8.1b: una consegna vecchia
+ *     che arriva tardi non fa «aperta» una PR chiusa, nemmeno in una riga nuova.
  *   - Una PR diventata proposta resta proposta: un evento dopo senza l'etichetta ne aggiorna stato e date (anche dove il
  *     repository non è più registrato), mai il resto.
  * - **La campanella `miglioramento`** (una riga per persona e use case in `use_case_notifications`, una al giorno): nella
@@ -86,6 +88,35 @@ const EXCLUDED: Incoming = {
   updatedAt: raw("EXCLUDED.gh_updated_at"),
 };
 
+/** Le colonne della riga `s` di {@link newestSql}. */
+const NEWEST: Incoming = {
+  state: raw("s.state"),
+  draft: raw("s.draft"),
+  openedAt: raw("s.opened_at"),
+  mergedAt: raw("s.merged_at"),
+  closedAt: raw("s.closed_at"),
+  updatedAt: raw("s.gh_updated_at"),
+};
+
+/**
+ * (B6b) I valori da scrivere, una riga `s`: quelli dell'evento, oppure quelli della PR della 8.1b (`use_case_pull_requests`
+ * dello stesso workspace, che la stessa consegna ha già scritto) se GitHub li ha cambiati dopo l'evento. Così una consegna
+ * vecchia che arriva tardi, o che si rimanda da GitHub, non scrive «aperta» per una PR già chiusa o unita, nemmeno in una
+ * riga nuova. La riga della 8.1b c'è solo per le PR dei compiti (`<codice>/…`); il modello non ne ha.
+ */
+function newestSql(workspaceId: string | null, pr: ImprovementPullRequest): SqlFragment {
+  const inc = incomingOf(pr);
+  const event = ucSql`SELECT ${inc.state} AS state, ${inc.draft} AS draft, ${inc.openedAt} AS opened_at, ${inc.mergedAt} AS merged_at, ${inc.closedAt} AS closed_at, ${inc.updatedAt} AS gh_updated_at`;
+  if (workspaceId === null) return ucSql`(${event}) s`;
+  return ucSql`(SELECT x.* FROM (${event}
+  UNION ALL
+  SELECT p.state, p.draft, p.opened_at, p.merged_at, CASE WHEN p.state = 'aperta' THEN NULL ELSE coalesce(p.closed_at, p.merged_at, now()) END, p.gh_updated_at
+  FROM use_case_pull_requests p
+  WHERE p.workspace_id = ${cast(workspaceId, "uuid")} AND lower(p.repo) = lower(${cast(pr.repo, "text")}) AND p.number = ${cast(pr.number, "int")}
+    AND p.gh_updated_at IS NOT NULL AND (${inc.updatedAt} IS NULL OR p.gh_updated_at > ${inc.updatedAt})) x
+  ORDER BY x.gh_updated_at DESC NULLS LAST LIMIT 1) s`;
+}
+
 /**
  * Le colonne che un evento cambia su una riga che c'è già (`f`): un evento senza ora, o più vecchio di quello già scritto,
  * non cambia stato né bozza; «unita» resta unita e un'unione vale anche se arriva tardi (GitHub non disfa un'unione).
@@ -115,12 +146,12 @@ function rowMatch(alias: string, workspaceId: string | null, pr: ImprovementPull
  * minuscolo, come {@link rowMatch} e gli indici unici della 0046 (`factory_improvements_*_pr_unique`).
  */
 function upsertSql(workspaceId: string | null, cls: ImprovementClassification, useCaseId: string | null, pr: ImprovementPullRequest): SqlFragment {
-  const inc = incomingOf(pr);
   const { stale, set } = stateSet(EXCLUDED);
   const target = workspaceId === null ? raw("(lower(repo), number) WHERE workspace_id IS NULL") : raw("(workspace_id, lower(repo), number) WHERE workspace_id IS NOT NULL");
   return ucSql`INSERT INTO factory_improvements AS f (kind, scope, workspace_id, use_case_id, repo, number, recipe_key, state, draft, opened_at, merged_at, closed_at, gh_updated_at)
-VALUES (${cast(cls.kind, "text")}, ${cast(cls.scope, "text")}, ${cast(workspaceId, "uuid")}, ${cast(useCaseId, "uuid")}, ${cast(pr.repo, "text")}, ${cast(pr.number, "int")},
-  ${cast(cls.recipeKey, "text")}, ${inc.state}, ${inc.draft}, ${inc.openedAt}, ${inc.mergedAt}, ${inc.closedAt}, ${inc.updatedAt})
+SELECT ${cast(cls.kind, "text")}, ${cast(cls.scope, "text")}, ${cast(workspaceId, "uuid")}, ${cast(useCaseId, "uuid")}, ${cast(pr.repo, "text")}, ${cast(pr.number, "int")},
+  ${cast(cls.recipeKey, "text")}, s.state, s.draft, s.opened_at, s.merged_at, s.closed_at, s.gh_updated_at
+FROM ${newestSql(workspaceId, pr)}
 ON CONFLICT ${target} DO UPDATE SET
   kind = CASE WHEN ${stale} THEN f.kind ELSE EXCLUDED.kind END,
   scope = CASE WHEN ${stale} THEN f.scope ELSE EXCLUDED.scope END,
@@ -130,10 +161,11 @@ ON CONFLICT ${target} DO UPDATE SET
 RETURNING f.id, f.workspace_id, f.scope, f.use_case_id, f.repo, f.state, f.draft`;
 }
 
-/** Solo una riga che c'è già: lo stato e le date, mai che cosa è la proposta. */
+/** Solo una riga che c'è già: lo stato e le date (anche qui le più nuove fra l'evento e la 8.1b), mai che cosa è la proposta. */
 function updateSql(workspaceId: string | null, pr: ImprovementPullRequest): SqlFragment {
-  const { set } = stateSet(incomingOf(pr));
+  const { set } = stateSet(NEWEST);
   return ucSql`UPDATE factory_improvements f SET ${set}
+FROM ${newestSql(workspaceId, pr)}
 WHERE ${rowMatch("f", workspaceId, pr)}
 RETURNING f.id, f.workspace_id, f.scope, f.use_case_id, f.repo, f.state, f.draft`;
 }

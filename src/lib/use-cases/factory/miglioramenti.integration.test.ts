@@ -152,6 +152,7 @@ const bells = (ws: string) =>
   q(`SELECT recipient_user_id, use_case_id, read_at FROM use_case_notifications WHERE workspace_id = $1 AND kind = 'miglioramento' ORDER BY recipient_user_id, use_case_id`, [ws]);
 const bellsCount = async () => Number((await q(`SELECT count(*)::int AS n FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]))[0].n);
 const sorted = (...xs: string[]) => [...xs].sort();
+const isoOf = (v: unknown) => (v instanceof Date ? v : new Date(String(v))).toISOString();
 
 before(async () => {
   if (!enabled) return;
@@ -407,6 +408,40 @@ test("l'etichetta «miglioramento» su una PR di un compito: da lì è una propo
   const closed = await send("pull_request", prPayload({ number: 15, branch, state: "closed", action: "closed", labels: [] }));
   assert.equal(closed.json.miglioramento, "applicato");
   assert.equal((await rowIn(ids.ws, FAM, 15))?.state, "chiusa", "gli eventi dopo aggiornano lo stato");
+});
+
+test("(B6b) un evento vecchio che arriva tardi non fa «aperta» una PR già chiusa: la riga nuova prende stato e date dalla PR della 8.1b, se è più nuova", opts, async () => {
+  await q(`DELETE FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]);
+  const branch = `${CODE.a.toLowerCase()}/t-3-in-ritardo`;
+  const [t1, t2, t3] = [tick(), tick(), tick()];
+  try {
+    // Aperta senza etichetta (la 8.1b la scrive, B5 no); l'etichetta «miglioramento» a t2; chiusa a t3, l'etichetta già tolta.
+    await send("pull_request", prPayload({ number: 23, branch, updatedAt: t1 }));
+    await send("pull_request", prPayload({ number: 23, branch, state: "closed", action: "closed", updatedAt: t3 }));
+    assert.deepEqual(await rowsOf(FAM, 23), [], "senza etichetta B5 non la scrive");
+    const pr8 = await q(`SELECT state, gh_updated_at FROM use_case_pull_requests WHERE lower(repo) = lower($1) AND number = 23 ORDER BY workspace_id`, [FAM]);
+    assert.deepEqual(pr8.map((r) => [r.state, isoOf(r.gh_updated_at)]), [["chiusa", t3], ["chiusa", t3]], "la 8.1b sa che è chiusa");
+    // Poi arriva tardi la consegna di t2 (o la si rimanda da GitHub): con l'etichetta, ancora aperta.
+    const late = await send("pull_request", prPayload({ number: 23, branch, action: "labeled", labels: ["miglioramento"], updatedAt: t2 }));
+    assert.equal(late.json.miglioramento, "applicato");
+    const rows = await rowsOf(FAM, 23);
+    assert.deepEqual(
+      rows.map((r) => [r.workspace_id, r.scope, r.use_case_id, r.state, r.closed_at !== null, isoOf(r.gh_updated_at)]),
+      [
+        [ids.ws, "caso", ids.a, "chiusa", true, t3],
+        [ids.ws2, "caso", ids.d, "chiusa", true, t3],
+      ].sort((x, y) => String(x[0]).localeCompare(String(y[0]))),
+    );
+    assert.equal(await bellsCount(), 0, "nessuna campanella per una PR chiusa");
+    // Una PR della 8.1b più vecchia dell'evento non conta: l'evento vale (riaperta a t4).
+    const t4 = tick();
+    await send("pull_request", prPayload({ number: 23, branch, action: "reopened", labels: ["miglioramento"], updatedAt: t4 }));
+    assert.deepEqual((await rowsOf(FAM, 23)).map((r) => r.state), ["aperta", "aperta"]);
+  } finally {
+    await q(`DELETE FROM factory_improvements WHERE lower(repo) = lower($1) AND number = 23`, [FAM]);
+    await q(`DELETE FROM use_case_pull_requests WHERE lower(repo) = lower($1) AND number = 23`, [FAM]);
+    await q(`DELETE FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]);
+  }
 });
 
 const casesOf = async (ws: string) =>
