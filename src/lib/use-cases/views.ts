@@ -1158,6 +1158,11 @@ export function roadmapTotals(items: readonly HubItem[]): RoadmapTotals {
   return { expectedValue: count ? { amountEur, count } : null };
 }
 
+/** (B6b) Gli euro all'anno di uno use case sono misurati in esercizio (la fonte «misurato», anche a 0 €). */
+function isMeasuredValue(value: Pick<HubItem["value"], "perYear">): boolean {
+  return value.perYear?.source === "misurato";
+}
+
 /** «fino a 23.400 €» nella Home, «Tutti i numeri» (solo revisori). */
 export interface PendingValueTotal {
   /** La somma dei «fino a X €» delle card, ognuno arrotondato all'euro. */
@@ -1171,13 +1176,14 @@ export interface PendingValueTotal {
  * valore all'anno (approvati, in realizzazione e in uso), i «fino a X €» delle card, cioè gli euro delle voci da
  * misurare di «Benefici e costi» (`value.benefits.pendingEur`), gli stessi delle parti tratteggiate di «Valore per
  * tipo di ritorno», ognuno arrotondato all'euro come lo scrive la card. null senza use case con una parte da misurare,
- * anche quando il workspace conta le voci da misurare (`includeUnmeasured`: lo zero).
+ * anche quando il workspace conta le voci da misurare (`includeUnmeasured`: lo zero). (B6b) Mai uno use case con il
+ * valore misurato in esercizio: la misura c'è, ed è già nel valore all'anno.
  */
 export function pendingValueTotal(items: readonly HubItem[]): PendingValueTotal | null {
   let amountEur = 0;
   let count = 0;
   for (const item of items) {
-    if (!PROGRAM_VALUE_PHASES.includes(item.phase)) continue;
+    if (!PROGRAM_VALUE_PHASES.includes(item.phase) || isMeasuredValue(item.value)) continue;
     const pending = item.value.benefits?.pendingEur ?? 0;
     if (!Number.isFinite(pending) || pending <= 0) continue;
     amountEur += roundAmount(pending);
@@ -1273,7 +1279,8 @@ export function exportRow(item: HubItem, texts: ExportTexts, bands: readonly Cos
     "Valore all'anno": cents(value.perYear?.amount),
     "Ritorno principale": model ? LEVER_LABELS[model.primary] : "",
     "Ore all'anno": value.benefits ? cents(value.benefits.hours) : null,
-    "Da misurare all'anno": value.benefits ? cents(value.benefits.pendingEur) : null,
+    // (B6b) Con il valore misurato in esercizio non resta niente da misurare: la misura è in «Valore all'anno».
+    "Da misurare all'anno": value.benefits && !isMeasuredValue(value) ? cents(value.benefits.pendingEur) : null,
     Costo: cents(cost?.amount),
     Fascia: cost ? bandText(cost, bands) : "",
     "Fonte del costo": cost ? COST_SOURCE_LABEL[cost.source].long : NOT_ESTIMATED_LABEL,

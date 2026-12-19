@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { COST_BANDS, DEFAULT_COST_BANDS_CONFIG } from "./cost-bands.ts";
 import type { ContributorUseCase, UseCaseViewer } from "./permissions.ts";
 import type { ValuationModel } from "./valuation.ts";
-import { DEFAULT_VALUE_PARAMS, valueModelSchema } from "./value-model.ts";
+import type { IsoDate } from "./types.ts";
+import { DEFAULT_VALUE_PARAMS, valueModelSchema, type MonthCode } from "./value-model.ts";
 import {
   DEFAULT_HUB_VIEW,
   EXPORT_COLUMNS,
@@ -806,6 +807,18 @@ test("(rilascio 10) «fino a» della Home: i «da misurare» delle card approvat
   const counted: HubContext = { ...ctx, valueParams: { ...DEFAULT_VALUE_PARAMS, originMonth: "2026-10", includeUnmeasured: true } };
   const all = [item({ status: "accepted", valueModel: onlyPending }, counted), item({ status: "in_progress", valueModel: partly }, counted)];
   assert.equal(pendingValueTotal(all), null);
+  // (B6b) Uno use case con il valore misurato in esercizio non ha più niente «da misurare»: la misura c'è già, e sta nel
+  // valore all'anno. Né la Home né l'export lo contano due volte.
+  const measured = { eurYear: 9_000, months: ["2026-07", "2026-08", "2026-09"] as MonthCode[], confirmedOn: "2026-10-03" as IsoDate };
+  const measuredPending = item({ status: "implemented", valueModel: onlyPending, measured }, ctx);
+  const measuredPartly = item({ status: "implemented", valueModel: partly, measured }, ctx);
+  assert.deepEqual([measuredPending.value.benefits?.pendingEur, measuredPartly.value.benefits?.pendingEur], [1_200, 2_000], "la stima del team resta da leggere");
+  assert.deepEqual(pendingValueTotal([approved, measuredPending, measuredPartly]), { amountEur: 1_200, count: 1 });
+  assert.equal(pendingValueTotal([measuredPending, measuredPartly]), null);
+  const texts = { description: null, flowDescription: null, humanInTheLoop: null, guardrails: null, dataRequirements: null };
+  assert.equal(exportRow(measuredPartly, texts)["Da misurare all'anno"], null);
+  assert.equal(exportRow(measuredPartly, texts)["Valore all'anno"], 9_000);
+  assert.equal(exportRow(building, texts)["Da misurare all'anno"], 2_000, "senza misura resta");
 });
 
 // ─── Proiezione e scheda dei revisori ────────────────────────────────
