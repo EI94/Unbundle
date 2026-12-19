@@ -110,11 +110,14 @@ function rowMatch(alias: string, workspaceId: string | null, pr: ImprovementPull
   return ucSql`${where} AND lower(${a}.repo) = lower(${cast(pr.repo, "text")}) AND ${a}.number = ${cast(pr.number, "int")}`;
 }
 
-/** L'INSERT della proposta, o l'aggiornamento della riga che c'è già (stesso workspace, repository e numero). */
+/**
+ * L'INSERT della proposta, o l'aggiornamento della riga che c'è già (stesso workspace, repository e numero). Il repository in
+ * minuscolo, come {@link rowMatch} e gli indici unici della 0046 (`factory_improvements_*_pr_unique`).
+ */
 function upsertSql(workspaceId: string | null, cls: ImprovementClassification, useCaseId: string | null, pr: ImprovementPullRequest): SqlFragment {
   const inc = incomingOf(pr);
   const { stale, set } = stateSet(EXCLUDED);
-  const target = workspaceId === null ? raw("(repo, number) WHERE workspace_id IS NULL") : raw("(workspace_id, repo, number) WHERE workspace_id IS NOT NULL");
+  const target = workspaceId === null ? raw("(lower(repo), number) WHERE workspace_id IS NULL") : raw("(workspace_id, lower(repo), number) WHERE workspace_id IS NOT NULL");
   return ucSql`INSERT INTO factory_improvements AS f (kind, scope, workspace_id, use_case_id, repo, number, recipe_key, state, draft, opened_at, merged_at, closed_at, gh_updated_at)
 VALUES (${cast(cls.kind, "text")}, ${cast(cls.scope, "text")}, ${cast(workspaceId, "uuid")}, ${cast(useCaseId, "uuid")}, ${cast(pr.repo, "text")}, ${cast(pr.number, "int")},
   ${cast(cls.recipeKey, "text")}, ${inc.state}, ${inc.draft}, ${inc.openedAt}, ${inc.mergedAt}, ${inc.closedAt}, ${inc.updatedAt})

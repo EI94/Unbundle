@@ -125,6 +125,32 @@ test("su un database senza la 0046 la sonda è falsa, il DDL la rende vera (in u
   assert.equal((await q(`SELECT to_regclass('public.use_case_agent_runs') IS NOT NULL AS ok`))[0].ok, true, "il rinomina è stato annullato");
 });
 
+test("(B6b) una riga per PR su lower(repo); un database con gli indici di prova (su `repo`): sonda falsa, il DDL la rende vera (annullata)", opts, async () => {
+  const defs = await q(
+    `SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'factory_improvements' AND indexdef LIKE 'CREATE UNIQUE INDEX%' AND indexname <> 'factory_improvements_pkey' ORDER BY 1`,
+  );
+  assert.deepEqual(
+    defs.map((d) => [d.indexname, /\(workspace_id, lower\(\(repo\)::text\), number\) WHERE \(workspace_id IS NOT NULL\)|\(lower\(\(repo\)::text\), number\) WHERE \(workspace_id IS NULL\)/.test(String(d.indexdef))]),
+    [
+      ["factory_improvements_client_pr_unique", true],
+      ["factory_improvements_model_pr_unique", true],
+    ],
+  );
+  // Gli indici della 0046 di prova, mai uscita: su `repo`, con i nomi di prima. La sonda non li prende per quelli giusti.
+  const marker = `prova-0046-indici-${suffix}`;
+  const text = [
+    `DROP INDEX factory_improvements_client_pr_unique, factory_improvements_model_pr_unique;`,
+    `CREATE UNIQUE INDEX factory_improvements_client_unique ON factory_improvements (workspace_id, repo, number) WHERE workspace_id IS NOT NULL;`,
+    `CREATE UNIQUE INDEX factory_improvements_model_unique ON factory_improvements (repo, number) WHERE workspace_id IS NULL;`,
+    `DO $$ BEGIN IF ${ddl.VALORE_PROBE_SQL} THEN RAISE EXCEPTION 'sonda vera con gli indici su repo'; END IF; END $$;`,
+    ...ddl.VALORE_DDL,
+    `DO $$ BEGIN IF NOT ${ddl.VALORE_PROBE_SQL} THEN RAISE EXCEPTION 'sonda ancora falsa'; END IF; END $$;`,
+    `DO $$ BEGIN RAISE EXCEPTION '${marker}'; END $$;`,
+  ].join("\n");
+  await assert.rejects(q(text), (error: unknown) => String((error as { message?: unknown })?.message ?? error).includes(marker));
+  assert.equal(await probe(), true, "annullata: tutto come prima");
+});
+
 test("un self-heal della 0046 che fallisce non ferma l'app; da un'anteprima non parte", opts, async () => {
   // Un'istanza nuova del modulo per ogni prova: quella di `before()` ha già fatto il suo giro e non lo rifà.
   const fresh = async (tag: string) => (await import(new URL(`./ensure-schema.ts?valore=${tag}-${suffix}`, import.meta.url).href)) as typeof import("./ensure-schema.ts");
@@ -232,8 +258,11 @@ test("le proposte: dove toccano, la ricetta solo sul modello, unita con la sua d
   await q(P, ["miglioramento", "caso", ids.ws, ids.useCase, FAMILY_REPO, 7, null]);
   await q(P, ["miglioramento", "famiglia", ids.ws, null, FAMILY_REPO, 9, null]);
   // Una riga per PR: nel workspace, e per il modello; lo stesso numero di un altro workspace va.
-  await rejects(P, ["miglioramento", "modello", null, null, MODEL_REPO, 41, null], "factory_improvements_model_unique");
-  await rejects(P, ["miglioramento", "famiglia", ids.ws, null, FAMILY_REPO, 7, null], "factory_improvements_client_unique");
+  await rejects(P, ["miglioramento", "modello", null, null, MODEL_REPO, 41, null], "factory_improvements_model_pr_unique");
+  await rejects(P, ["miglioramento", "famiglia", ids.ws, null, FAMILY_REPO, 7, null], "factory_improvements_client_pr_unique");
+  // (B6b) Lo stesso repository con altre maiuscole è la stessa PR, come la cercano le letture e `ON CONFLICT`.
+  await rejects(P, ["miglioramento", "modello", null, null, MODEL_REPO.toLowerCase(), 41, null], "factory_improvements_model_pr_unique");
+  await rejects(P, ["miglioramento", "famiglia", ids.ws, null, FAMILY_REPO.toUpperCase(), 7, null], "factory_improvements_client_pr_unique");
   await q(P, ["miglioramento", "famiglia", ids.other, null, FAMILY_REPO, 7, null]);
   // Unita solo con la sua data; chiusa senza.
   await rejects(`UPDATE factory_improvements SET state = 'unita' WHERE workspace_id = $1 AND number = 9`, [ids.ws], "factory_improvements_merged_check");

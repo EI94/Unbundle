@@ -197,7 +197,7 @@ WHERE NOT EXISTS (SELECT 1 FROM latest)`),
     const ended = p.state === "aperta" ? raw("NULL::timestamptz") : ucSql`${opened} + interval '3 days'`;
     const merged = p.state === "unita" ? ucSql`${opened} + interval '3 days'` : raw("NULL::timestamptz");
     const recipeKey = "recipeKey" in p ? p.recipeKey : null;
-    const conflict = model ? raw("(repo, number) WHERE workspace_id IS NULL") : raw("(workspace_id, repo, number) WHERE workspace_id IS NOT NULL");
+    const conflict = model ? raw("(lower(repo), number) WHERE workspace_id IS NULL") : raw("(workspace_id, lower(repo), number) WHERE workspace_id IS NOT NULL");
     statements.push(
       toStatement(ucSql`INSERT INTO factory_improvements (kind, scope, workspace_id, use_case_id, repo, number, recipe_key, state, opened_at, merged_at, closed_at, gh_updated_at)
 VALUES (${cast(p.kind, "text")}, ${cast(p.scope, "text")}, ${model ? raw("NULL::uuid") : ws}, ${cast(useCaseId ?? null, "uuid")}, ${cast(repo, "text")}, ${cast(p.number, "int")},

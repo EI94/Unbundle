@@ -328,6 +328,22 @@ test("gli eventi vecchi non tornano indietro: chiusa resta chiusa, riaperta suon
   assert.deepEqual((await rowsOf(FAM, 11)).map((x) => x.state), ["unita", "unita"]);
 });
 
+test("(B6b) lo stesso repository scritto con altre maiuscole è la stessa PR: una riga per workspace, che segue l'evento", opts, async () => {
+  try {
+    await send("pull_request", prPayload({ number: 22, branch: "migliora/famiglia/maiuscole", draft: true }));
+    assert.deepEqual((await rowsOf(FAM, 22)).map((x) => [x.repo, x.state]), [[FAM, "aperta"], [FAM, "aperta"]]);
+    // GitHub dice il nome con altre maiuscole (il repository rinominato così): la riga è la stessa, non una nuova.
+    const upper = await send("pull_request", prPayload({ number: 22, repo: FAM.toUpperCase(), headRepo: FAM.toUpperCase(), branch: "migliora/famiglia/maiuscole", state: "closed", action: "closed" }));
+    assert.equal(upper.json.miglioramento, "applicato");
+    assert.deepEqual((await rowsOf(FAM, 22)).map((x) => [x.workspace_id, x.state]), [
+      [ids.ws, "chiusa"],
+      [ids.ws2, "chiusa"],
+    ].sort((x, y) => String(x[0]).localeCompare(String(y[0]))));
+  } finally {
+    await q(`DELETE FROM factory_improvements WHERE lower(repo) = lower($1) AND number = 22`, [FAM]);
+  }
+});
+
 test("una PR `migliora/<caso>/…`: l'ambito «caso» dove il caso è registrato; la campanella solo a chi costruisce quel caso", opts, async () => {
   await q(`DELETE FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]);
   const r = await send("pull_request", prPayload({ number: 12, branch: `migliora/${CODE.a.toLowerCase()}/istruzione-sconti`, labels: ["miglioramento"] }));

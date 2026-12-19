@@ -12,9 +12,9 @@
  *      fatto da solo e controllato (dalle esecuzioni), i minuti di prima e di adesso, il costo orario, il valore, lo stato, la
  *      richiesta al referente che la porta e le risposte. Accanto alla richiesta, come la conferma dell'impatto della 5.1
  *      (0026): le tabelle del referente non cambiano. Mai chi ha risposto: il referente è quello della richiesta;
- *    - `factory_improvements`: le proposte di miglioramento e le ricette nuove, una per PR: repository, numero, che cosa
- *      propone, dove tocca (caso, famiglia, modello), workspace e use case quando ci sono, stato e date. Nessuna colonna
- *      sulla persona: mai chi l'ha aperta, mai chi l'ha approvata (§2.7, D14);
+ *    - `factory_improvements`: le proposte di miglioramento e le ricette nuove, una per PR (il repository in minuscolo):
+ *      repository, numero, che cosa propone, dove tocca (caso, famiglia, modello), workspace e use case quando ci sono,
+ *      stato e date. Nessuna colonna sulla persona: mai chi l'ha aperta, mai chi l'ha approvata (§2.7, D14);
  * 3. poi `program_settings.usd_eur_rate`: il cambio da USD a euro che scrive Lateral Space, con il suo vincolo cercato per
  *    nome;
  * 4. per ultimo, sotto l'advisory lock della 0025, il CHECK dei tipi della campanella allargato con `misura` e
@@ -163,8 +163,10 @@ END $$;`,
   CONSTRAINT factory_improvements_recipe_check CHECK ((kind = 'ricetta') = (recipe_key IS NOT NULL) AND (kind <> 'ricetta' OR scope = 'modello')),
   CONSTRAINT factory_improvements_merged_check CHECK ((state = 'unita') = (merged_at IS NOT NULL))
 );`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS factory_improvements_client_unique ON factory_improvements (workspace_id, repo, number) WHERE workspace_id IS NOT NULL;`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS factory_improvements_model_unique ON factory_improvements (repo, number) WHERE workspace_id IS NULL;`,
+  // (B6b) Una riga per PR come la cercano le letture e `ON CONFLICT` di `factory-improvements.ts`: il repository in
+  // minuscolo (GitHub non distingue le maiuscole). I nomi non sono quelli della 0046 di prova, mai uscita (su `repo`).
+  `CREATE UNIQUE INDEX IF NOT EXISTS factory_improvements_client_pr_unique ON factory_improvements (workspace_id, lower(repo), number) WHERE workspace_id IS NOT NULL;`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS factory_improvements_model_pr_unique ON factory_improvements (lower(repo), number) WHERE workspace_id IS NULL;`,
   `CREATE INDEX IF NOT EXISTS factory_improvements_workspace_idx ON factory_improvements (workspace_id, opened_at DESC) WHERE workspace_id IS NOT NULL;`,
   `CREATE INDEX IF NOT EXISTS factory_improvements_use_case_idx ON factory_improvements (use_case_id) WHERE use_case_id IS NOT NULL;`,
   `ALTER TABLE program_settings ADD COLUMN IF NOT EXISTS usd_eur_rate numeric(10,${USD_EUR_RATE_LIMITS.scale});`,
@@ -222,12 +224,16 @@ END $$;`;
 
 // ─── Sonda ───────────────────────────────────────────────────────────
 
-/** Gli indici della 0046, per nome (oltre alle chiavi primarie e ai vincoli UNIQUE). */
+/**
+ * Gli indici della 0046, per nome (oltre alle chiavi primarie e ai vincoli UNIQUE). (B6b) I due unici delle proposte sono su
+ * `lower(repo)` e hanno nomi nuovi: un database con la 0046 di prova (gli indici su `repo`, con i nomi di prima) trova la
+ * sonda falsa, e il self-heal aggiunge questi.
+ */
 export const VALORE_INDEXES = [
   "use_case_value_measures_workspace_idx",
   "use_case_value_measures_request_idx",
-  "factory_improvements_client_unique",
-  "factory_improvements_model_unique",
+  "factory_improvements_client_pr_unique",
+  "factory_improvements_model_pr_unique",
   "factory_improvements_workspace_idx",
   "factory_improvements_use_case_idx",
 ] as const;
