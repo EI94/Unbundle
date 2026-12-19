@@ -243,6 +243,11 @@ export interface ValueParts {
 export interface MeasuredParts {
   months: readonly MonthCode[];
   confirmedOn: IsoDate;
+  /**
+   * (B6b) La stima di cui la misura ha preso il posto: gli euro all'anno senza la misura (il dossier, poi il beneficio contato
+   * o il team); null senza. Lo sviluppo di Lateral Space e il canone del «Programma» restano su questa cifra.
+   */
+  estimate?: { amount: number; source: ValueEurSource } | null;
 }
 
 /** (8.3b) Gli euro all'anno misurati in esercizio, se il Valore li ha. */

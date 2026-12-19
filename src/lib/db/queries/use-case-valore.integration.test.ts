@@ -206,8 +206,9 @@ test("la card dei revisori prende il valore misurato (lista, scheda, export); a 
   assert.ok(list && list.projection !== "contributore");
   const item = (code: string) => list.items.find((i) => i.code === code)!;
   assert.deepEqual(item("XX-0049").value.perYear, { amount: 739_200, source: "misurato" });
-  assert.deepEqual(item("XX-0049").value.measured, { months: expectedMeasured("XX-0049").months, confirmedOn: expectedMeasured("XX-0049").confirmedOn });
+  assert.deepEqual(item("XX-0049").value.measured, { months: expectedMeasured("XX-0049").months, confirmedOn: expectedMeasured("XX-0049").confirmedOn, estimate: null });
   assert.deepEqual(item("XX-0053").value.perYear, { amount: 1_200, source: "misurato" }, "il misurato vince sul team");
+  assert.deepEqual(item("XX-0053").value.measured?.estimate, { amount: 50_000, source: "team" }, "(B6b) la stima del team resta accanto");
   assert.equal(item("XX-0013").value.perYear, null, "senza misura confermata la card resta com'era");
   assert.equal(item("XX-0013").value.measured, undefined);
   const detail = await hub.getUseCaseDetail(ids.ws, byCode.get("XX-0049")!, viewer("client"), { now: NOW });

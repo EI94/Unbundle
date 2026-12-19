@@ -221,7 +221,7 @@ export function LsCostsForm({ view }: { view: ProgramView }) {
         <Field label="Canone di supporto, al mese" error={errors.supportMonthEur} hint="Esclude lo sviluppo dei singoli use case.">
           {({ id, describedBy }) => <Input id={id} inputMode="decimal" value={texts.supportMonthEur} onChange={set("supportMonthEur")} placeholder="4.000" aria-describedby={describedBy} aria-invalid={describedBy ? true : undefined} />}
         </Field>
-        <Field label="Sviluppo, % del valore all'anno" error={errors.devPct} hint="Vale per gli use case in cui lo accendi.">
+        <Field label="Sviluppo, % del valore stimato all'anno" error={errors.devPct} hint="Vale per gli use case in cui lo accendi.">
           {({ id, describedBy }) => <Input id={id} inputMode="decimal" value={texts.devPct} onChange={set("devPct")} placeholder="15" aria-describedby={describedBy} aria-invalid={describedBy ? true : undefined} />}
         </Field>
         <Field label="Canone dal mese" error={errors.supportFrom}>
@@ -287,7 +287,7 @@ export function CaseDevControl({ workspaceId, item, devPct }: { workspaceId: str
       </label>
       <select id={`${id}-mode`} className={cn(SELECT_CLASS, "w-auto")} value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
         <option value="nessuno">Nessuno sviluppo</option>
-        <option value="percentuale">{devPct !== null ? `${String(devPct).replace(".", ",")} % del valore` : "A percentuale"}</option>
+        <option value="percentuale">{devPct !== null ? `${String(devPct).replace(".", ",")} % del valore stimato` : "A percentuale"}</option>
         <option value="importo">Importo fisso</option>
       </select>
       {mode === "importo" ? (

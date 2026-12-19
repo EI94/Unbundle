@@ -353,7 +353,7 @@ test("(8.3b) euro all'anno: prima il misurato in esercizio, poi il dossier, poi 
   // Il Valore: la cifra misurata con i suoi mesi e il giorno della conferma; la parola e il punteggio restano quelli della stima.
   const team = valueFigure({ customScores: { impact: { efficiency: 4, profitability: 4 } }, valueEurYear: 40_000, measured }, v2Model);
   assert.deepEqual(team.perYear, { amount: 739_200, source: "misurato" });
-  assert.deepEqual(team.measured, { months: measured.months, confirmedOn: measured.confirmedOn });
+  assert.deepEqual(team.measured, { months: measured.months, confirmedOn: measured.confirmedOn, estimate: { amount: 40_000, source: "team" } });
   assert.equal(team.word, "alto");
   // Senza misura nessuna chiave nuova: le card di oggi sono identiche.
   assert.deepEqual(Object.keys(valueFigure({ valueEurYear: 40_000 }, v2Model)).sort(), ["perYear", "score", "source", "word"]);
@@ -365,6 +365,21 @@ test("(8.3b) euro all'anno: prima il misurato in esercizio, poi il dossier, poi 
   const pending: ModelEstimate = { state: "da_misurare", benefitEur: 0, pendingEur: 5_840, hours: 0, score: null, costs: null };
   assert.deepEqual(valueFigure({ estimate: pending, measured }, v2Model).perYear, { amount: 739_200, source: "misurato" });
   assert.equal(valueFigure({ estimate: pending }, v2Model).perYear, null);
+});
+
+test("(B6b) con il valore misurato la card tiene la stima di cui la misura ha preso il posto: gli euro all'anno senza la misura", () => {
+  const measured = { eurYear: 739_200, months: ["2027-01", "2027-02", "2027-03"] as MonthCode[], confirmedOn: "2027-04-03" as IsoDate };
+  // Senza «Benefici e costi»: il dossier, poi il team; né l'uno né l'altro, nessuna stima.
+  assert.deepEqual(valueFigure({ valueEurYear: 40_000, measured }, v2Model).measured?.estimate, { amount: 40_000, source: "team" });
+  assert.deepEqual(valueFigure({ dossierAnnualBenefitEur: 52_000, valueEurYear: 40_000, measured }, v2Model).measured?.estimate, { amount: 52_000, source: "dossier" });
+  assert.equal(valueFigure({ measured }, v2Model).measured?.estimate, null);
+  // Con «Benefici e costi»: il beneficio contato; un modello solo da misurare o qualitativo non ha una stima in euro.
+  const counted: ModelEstimate = { state: "contato", benefitEur: 12_250, pendingEur: 0, hours: 350, score: 3, costs: null };
+  assert.deepEqual(valueFigure({ estimate: counted, measured }, v2Model).measured?.estimate, { amount: 12_250, source: "team" });
+  const pending: ModelEstimate = { state: "da_misurare", benefitEur: 0, pendingEur: 5_840, hours: 0, score: null, costs: null };
+  assert.equal(valueFigure({ estimate: pending, measured }, v2Model).measured?.estimate, null);
+  // Un valore misurato a zero è una misura: la stima resta accanto.
+  assert.deepEqual(valueFigure({ valueEurYear: 40_000, measured: { ...measured, eurYear: 0 } }, v2Model).measured, { months: measured.months, confirmedOn: measured.confirmedOn, estimate: { amount: 40_000, source: "team" } });
 });
 
 // ─── Costo di realizzazione (§7.2) ───────────────────────────────────

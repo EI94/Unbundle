@@ -240,6 +240,35 @@ test("il mantenimento di uno use case in uso: il più alto tra la stima e il cos
   assert.equal(before.exercise, null);
 });
 
+// ─── Lo sviluppo di Lateral Space e il canone ────────────────────────
+
+test("(B6b) lo sviluppo di Lateral Space e il canone restano sulla stima: la misura non li sposta", () => {
+  // La decisione: lo sviluppo è una percentuale del valore prospettico (rilascio 7). Al 15 % sulla stima di 40.000 € fa
+  // 6.000 €, anche con il valore misurato a 739.200 €.
+  const estimated = item({ valueEurYear: 40_000 });
+  const measured = item({ valueEurYear: 40_000, measured: MEASURED });
+  const dev = (i: HubItem) => {
+    const settings: ProgramSettings = { ...SETTINGS, costs: { ...SETTINGS.costs, devPct: 15, caseDev: new Map([[i.id.toLowerCase(), { mode: "percentuale" as const, amountEur: null }]]) } };
+    const view = buildProgramView(input([i], { settings, viewer: { isLateralSpace: true, canEdit: true } }));
+    const card = view.initiatives.flatMap((r) => r.cards)[0];
+    return { value: card.value, lsDev: card.lsDev, oneoff: card.oneoff, ls: view.ls?.caseDev[0].lsDev, cost: view.curve.base.cost.at(-1) };
+  };
+  const before = dev(estimated);
+  assert.deepEqual([before.value, before.lsDev, before.oneoff, before.ls], [40_000, 6_000, 6_000, 6_000]);
+  const after = dev(measured);
+  assert.deepEqual([after.value, after.lsDev, after.oneoff, after.ls], [739_200, 6_000, 6_000, 6_000]);
+  assert.equal(after.cost, before.cost, "il costo della curva non cambia con la misura");
+  // La stima è la cifra che la card avrebbe senza la misura: qui quella del team.
+  assert.deepEqual(measured.value.measured?.estimate, { amount: 40_000, source: "team" });
+  // Il canone si divide sulla stima: 30.000 € e 10.000 € fanno tre quarti e un quarto, anche con la prima misurata a 90.000 €.
+  const a = item({ valueEurYear: 30_000, measured: { ...MEASURED, eurYear: 90_000 } });
+  const b = item({ valueEurYear: 10_000 });
+  const support: ProgramSettings = { ...SETTINGS, costs: { ...SETTINGS.costs, supportMonthEur: 4_000, supportFrom: "2027-01", supportTo: null } };
+  const ls = buildProgramView(input([a, b], { settings: support, viewer: { isLateralSpace: true, canEdit: true } }));
+  const year = (i: HubItem) => ls.initiatives.flatMap((r) => r.cards).find((c) => c.id === i.id)?.supportYear;
+  assert.deepEqual([year(a), year(b)], [36_000, 12_000]);
+});
+
 // ─── «Da rivedere» ───────────────────────────────────────────────────
 
 test("«Da rivedere» con il valore misurato: rende meno di 2 € per euro di mantenimento con i numeri veri, non con la stima", () => {
