@@ -137,10 +137,12 @@ test("(B6b) «In uso»: una misura di 0 € dice da dove viene, come ogni misura
   assert.ok(!text.includes("Stimato"), text);
 });
 
-test("«Valore all'anno»: «Valore misurato sul totale» con la parte in esercizio e quella della realizzazione", () => {
+test("«Valore all'anno»: «Valore misurato sul totale» con le parti che ci sono, in esercizio e dalla realizzazione", () => {
   const text = textOf(panel(view([measuredItem, estimatedItem]), "valore"));
   const pct = ((739_200 / 749_200) * 100).toLocaleString("it-IT", { maximumFractionDigits: 0 });
-  assert.ok(text.includes(`Valore misurato sul totale ${pct} % · misurato in esercizio 739.200 € · dalla realizzazione 0 €`), text);
+  assert.ok(text.includes(`Valore misurato sul totale ${pct} % · misurato in esercizio 739.200 €`), text);
+  // (B6b) Una parte a zero non si scrive: niente «dalla realizzazione 0 €».
+  assert.ok(!text.includes("dalla realizzazione"), text);
   assert.ok(!text.includes("nella realizzazione"), "la riga di prima non c'è più");
 });
 

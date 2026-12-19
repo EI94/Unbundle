@@ -98,7 +98,9 @@ export const PROGRAM_TEXT = Object.freeze({
   ofWhichMeasured: (eur: number) => `di cui misurato: ${formatEuro(eur)}`,
   measuredInUse: "Di cui misurato in esercizio",
   measuredShare: "Valore misurato sul totale",
-  measuredSplit: (esercizio: number, realizzazione: number) => `misurato in esercizio ${formatEuro(esercizio)} · dalla realizzazione ${formatEuro(realizzazione)}`,
+  /** (B6b) Solo le parti che ci sono: una parte a zero non si scrive. */
+  measuredSplit: (esercizio: number, realizzazione: number) =>
+    [esercizio > 0 ? `misurato in esercizio ${formatEuro(esercizio)}` : null, realizzazione > 0 ? `dalla realizzazione ${formatEuro(realizzazione)}` : null].filter((part) => part !== null).join(" · "),
   measuredNote: "Il valore misurato è la media dei mesi confermati dal referente negli ultimi 3, per 12.",
   rateLabel: "Cambio da dollari a euro",
   rateHint: (defaultRate: number) => `Euro per un dollaro, per il costo delle esecuzioni degli agenti. Vuoto: il predefinito (${formatRate(defaultRate)}).`,

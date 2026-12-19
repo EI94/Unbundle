@@ -895,7 +895,8 @@ export function PanelBody({ panel, view, open, extras = {} }: { panel: ProgramPa
           <Pairs
             rows={[
               ...view.initiatives.map((row) => [T.stage[row.stage], formatEuro(row.value)] as [string, ReactNode]),
-              // (8.3b) «Valore misurato sul totale»: il misurato in esercizio più la realizzazione, e quanto viene da ognuno.
+              // (8.3b) «Valore misurato sul totale»: il misurato in esercizio più la realizzazione, e quanto viene da ognuno
+              // (B6b: solo le parti che ci sono).
               ...(view.metrics.valore_misurato_pct !== null
                 ? ([[T.measuredShare, view.metrics.valore_misurato_pct > 0 ? joinFact(formatPct(view.metrics.valore_misurato_pct), T.measuredSplit(view.measuredParts.esercizio, view.measuredParts.realizzazione)) : formatPct(0)]] as Array<
                     [string, ReactNode]

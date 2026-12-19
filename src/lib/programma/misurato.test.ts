@@ -193,8 +193,12 @@ test("«di cui misurato» e il KPI «Valore misurato in esercizio»: gli use cas
   assert.equal(view.results.measuredInUse, 739_200, "«di cui misurato: 739.200 €»");
   assert.equal(PROGRAM_TEXT.ofWhichMeasured(view.results.measuredInUse), "di cui misurato: 739.200 €");
   assert.equal(view.metrics.valore_misurato_esercizio, 739_200);
-  // «Valore misurato sul totale»: il misurato in esercizio più la realizzazione, sul valore all'anno; il pannello dice i due.
+  // «Valore misurato sul totale»: il misurato in esercizio più la realizzazione, sul valore all'anno; il pannello dice i due,
+  // (B6b) solo quelli che ci sono.
   assert.deepEqual(view.measuredParts, { esercizio: 739_200, realizzazione: 0 });
+  assert.equal(PROGRAM_TEXT.measuredSplit(739_200, 0), "misurato in esercizio 739.200 €");
+  assert.equal(PROGRAM_TEXT.measuredSplit(0, 52_000), "dalla realizzazione 52.000 €");
+  assert.equal(PROGRAM_TEXT.measuredSplit(739_200, 52_000), "misurato in esercizio 739.200 € · dalla realizzazione 52.000 €");
   assert.equal(view.metrics.valore_misurato_pct, (739_200 / (739_200 + 10_000 + 6_000)) * 100);
   // Il KPI nuovo del catalogo: «Risultato», automatico, con la nota della specifica.
   const kpi = catalogKpi("valore_misurato_esercizio");
