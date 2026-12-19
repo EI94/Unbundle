@@ -118,7 +118,14 @@ test("«In uso»: di cui misurato, da dove viene il valore di ogni use case, il 
   const text = textOf(panel(view([measuredItem, estimatedItem]), "in_uso"));
   assert.ok(text.includes("Di cui misurato in esercizio 739.200 €"), text);
   assert.ok(text.includes("Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04"), text);
-  assert.ok(text.includes("Stimato · nessuna misura confermata"), "uno use case in uso senza misura lo dice");
+  // (B6b) «Stimato · nessuna misura confermata» solo dove una misura può arrivare: con l'agente al lavoro.
+  assert.ok(!text.includes("Stimato · nessuna misura confermata"), "senza un agente al lavoro non c'è niente da misurare");
+  const atWork = hub({ value: { score: null, word: null, source: null, perYear: { amount: 10_000, source: "team" } }, dossier: { caseId: "caso-1", code: "XX-0099", status: "in_esercizio", readiness: null } });
+  const rodaggio = hub({ phase: "in_realizzazione", subState: "dossier", phaseLabel: "In realizzazione", realizedOn: null, value: { score: null, word: null, source: null, perYear: { amount: 5_000, source: "team" } }, dossier: { caseId: "caso-2", code: "XX-0098", status: "stabilizzazione", readiness: null } });
+  const working = textOf(panel(view([atWork, rodaggio], null), "in_uso"));
+  assert.equal(working.split("Stimato · nessuna misura confermata").length - 1, 1, working);
+  assert.ok(textOf(panel(view([atWork, rodaggio], null), "in_realizzazione")).includes("Stimato · nessuna misura confermata"), "anche in rodaggio");
+  assert.ok(!textOf(panel(view([hub({ dossier: { caseId: "caso-3", code: "XX-0097", status: "sospeso", readiness: null } })], null), "in_uso")).includes("Stimato"), "un agente sospeso non lavora");
   assert.ok(text.includes("Mantenimento: il più alto tra la stima (1.200 € all'anno) e il costo misurato delle esecuzioni (840 € all'anno)."), text);
   assert.ok(text.includes("Il valore misurato è la media dei mesi confermati dal referente negli ultimi 3, per 12."));
   assert.ok(text.includes("Le esecuzioni costano in dollari: in euro al cambio di 0,92 € per dollaro, scritto da Lateral Space."));
@@ -127,6 +134,17 @@ test("«In uso»: di cui misurato, da dove viene il valore di ogni use case, il 
   // Senza l'esercizio (la 0046 non pronta): niente mantenimento nuovo, niente cambio.
   const before = textOf(panel(view([estimatedItem], null), "in_uso"));
   assert.ok(!before.includes("Mantenimento:") && !before.includes("cambio"), before);
+});
+
+test("(B6b) il mantenimento di un agente al lavoro da questo mese: le esecuzioni contano dal mese prossimo, mai «nessuna esecuzione misurata»", () => {
+  const fresh = hub({ value: { score: null, word: null, source: null, perYear: { amount: 10_000, source: "team" } } });
+  const exercise: ProgramExercise = { ...EXERCISE, runCostsUsd: new Map(), projectMonthlyEur: new Map([[fresh.id, 100]]), runningNow: new Set([fresh.id]) };
+  const text = textOf(panel(view([fresh], exercise), "in_uso"));
+  assert.ok(text.includes("Mantenimento: la stima (1.200 € all'anno); le esecuzioni di questo mese contano dal mese prossimo."), text);
+  assert.ok(!text.includes("nessuna esecuzione misurata"), text);
+  // Senza esecuzioni, nemmeno questo mese: lo dice.
+  const idle = textOf(panel(view([fresh], { ...exercise, runningNow: new Set() }), "in_uso"));
+  assert.ok(idle.includes("Mantenimento: la stima (1.200 € all'anno); nessuna esecuzione misurata negli ultimi 3 mesi."), idle);
 });
 
 test("(B6b) «In uso»: una misura di 0 € dice da dove viene, come ogni misura", () => {

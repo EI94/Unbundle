@@ -153,6 +153,8 @@ export interface ProgramExerciseRead {
   runCostsUsd: Map<string, Array<{ month: MonthCode; usd: number }>>;
   /** id dello use case (minuscolo) → la stima al mese dell'ultimo progetto approvato, in euro. */
   projectMonthlyEur: Map<string, number>;
+  /** (B6b) Gli use case (id minuscolo) con almeno un'esecuzione nel mese di oggi, che non è ancora intero. */
+  runningNow: Set<string>;
 }
 
 /**
@@ -171,6 +173,12 @@ function projectEstimatesSql(workspaceId: string, ids: readonly string[]) {
 FROM use_cases u WHERE u.workspace_id = ${cast(workspaceId, "uuid")} AND u.id = ANY(${cast([...ids], "uuid[]")})`);
 }
 
+/** (B6b) Gli use case dati con almeno un'esecuzione nel mese di oggi (a Roma). */
+function runningNowSql(workspaceId: string, ids: readonly string[], today: IsoDate) {
+  return toStatement(ucSql`SELECT DISTINCT r.use_case_id FROM use_case_agent_runs r
+WHERE r.workspace_id = ${cast(workspaceId, "uuid")} AND r.use_case_id = ANY(${cast([...ids], "uuid[]")}) AND r.occurred_at >= ${romeMonthStart(today.slice(0, 7) as MonthCode)}`);
+}
+
 function projectEstimatesFrom(rows: readonly Record<string, unknown>[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const r of rows) {
@@ -183,7 +191,8 @@ function projectEstimatesFrom(rows: readonly Record<string, unknown>[]): Map<str
 
 /**
  * Il cambio, il costo delle esecuzioni e la stima dei progetti degli use case dati, in una lettura sola: per il
- * mantenimento del «Programma». null con la 0046 o la 0045 non pronte: il mantenimento resta quello di prima.
+ * mantenimento del «Programma». (B6b) In più chi ha lavorato nel mese di oggi, che il pannello dice. null con la 0046 o la
+ * 0045 non pronte: il mantenimento resta quello di prima.
  */
 export async function readProgramExercise(executor: UcExecutor, workspaceId: string, useCaseIds: readonly string[], today: IsoDate): Promise<ProgramExerciseRead | null> {
   if (!UUID.test(workspaceId)) return null;
@@ -191,11 +200,21 @@ export async function readProgramExercise(executor: UcExecutor, workspaceId: str
   const ids = uuids(useCaseIds);
   if (ids.length === 0) {
     const [rate] = await executor.batch([rateSql(workspaceId)]);
-    return { rate: effectiveUsdEurRate(rateFrom(rate[0])), runCostsUsd: new Map(), projectMonthlyEur: new Map() };
+    return { rate: effectiveUsdEurRate(rateFrom(rate[0])), runCostsUsd: new Map(), projectMonthlyEur: new Map(), runningNow: new Set() };
   }
   const window = wholeMonthsBefore(today, MEASURED_MONTHS_WINDOW);
-  const [rate, runs, projects] = await executor.batch([rateSql(workspaceId), runCostsSql(workspaceId, ids, window, today), projectEstimatesSql(workspaceId, ids)]);
-  return { rate: effectiveUsdEurRate(rateFrom(rate[0])), runCostsUsd: runCostsFrom(runs), projectMonthlyEur: projectEstimatesFrom(projects) };
+  const [rate, runs, projects, running] = await executor.batch([
+    rateSql(workspaceId),
+    runCostsSql(workspaceId, ids, window, today),
+    projectEstimatesSql(workspaceId, ids),
+    runningNowSql(workspaceId, ids, today),
+  ]);
+  return {
+    rate: effectiveUsdEurRate(rateFrom(rate[0])),
+    runCostsUsd: runCostsFrom(runs),
+    projectMonthlyEur: projectEstimatesFrom(projects),
+    runningNow: new Set(running.map((r) => rowString(r.use_case_id)?.toLowerCase()).filter((id): id is string => Boolean(id))),
+  };
 }
 
 // ─── «Da fare per te»: il costo sopra la stima ───────────────────────

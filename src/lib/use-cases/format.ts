@@ -279,10 +279,12 @@ export function hasValueText(value: Pick<ValueParts, "word" | "perYear" | "benef
  * «Alto», «Medio», «Basso»; con un modello senza beneficio contato «qualitativo» o «da
  * misurare»; senza punteggio «da stimare». La parola sola, per il MCP del team e l'export
  * (etichette); la pagina usa `valueScreenText` e `valueScreenLongText`, che con una cifra in euro
- * non scrivono la parola.
+ * non scrivono la parola. (B6b) Senza parola ma con il valore misurato in esercizio «misurato»: accanto alla cifra
+ * misurata mai «da misurare» né «qualitativo».
  */
-export function valueWordText(value: Pick<ValueParts, "word" | "benefits"> | null | undefined): string {
+export function valueWordText(value: Pick<ValueParts, "word" | "benefits" | "perYear"> | null | undefined): string {
   if (value?.word) return VALUE_WORD_LABEL[value.word];
+  if (measuredPerYear(value)) return VALUE_EUR_SOURCE_LABEL.misurato.short;
   if (value?.benefits && value.benefits.state !== "contato") return VALUE_MODEL_STATE_LABEL[value.benefits.state];
   return NOT_ESTIMATED_LABEL;
 }

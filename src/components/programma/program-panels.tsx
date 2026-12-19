@@ -176,12 +176,13 @@ const joinFact = (...parts: Array<string | null | undefined | false>) => parts.f
 
 /**
  * (8.3b) Da dove viene il valore di uno use case e il suo mantenimento: «Misurato in esercizio · media di gennaio–marzo × 12
- * · confermato il 03/04», o per uno use case in uso «Stimato · nessuna misura confermata»; poi, con l'esercizio,
- * «Mantenimento: il più alto tra la stima (…) e il costo misurato delle esecuzioni (…).».
+ * · confermato il 03/04», o (B6b) per uno use case con l'agente al lavoro, dove una misura può arrivare, «Stimato · nessuna
+ * misura confermata»; poi, con l'esercizio, «Mantenimento: il più alto tra la stima (…) e il costo misurato delle
+ * esecuzioni (…).».
  */
 function CardProvenance({ card }: { card: ViewCard }) {
-  const source = card.measured || card.stage === "in_uso" ? measuredSourceText(card.measured) : null;
-  const maintenance = card.maintenance ? maintenanceText(card.maintenance) : null;
+  const source = card.measured || card.atWork ? measuredSourceText(card.measured) : null;
+  const maintenance = card.maintenance ? maintenanceText(card.maintenance, { runningNow: card.runningNow }) : null;
   if (!source && !maintenance) return null;
   return (
     <div data-slot="card-provenance" className="space-y-0.5 text-xs text-muted-foreground">

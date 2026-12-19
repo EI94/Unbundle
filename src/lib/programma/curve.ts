@@ -93,6 +93,11 @@ export interface ProgramExercise {
   runCostsUsd: ReadonlyMap<string, ReadonlyArray<{ month: MonthCode; usd: number }>>;
   /** id dello use case (minuscolo) → la stima al mese del progetto approvato, in euro. */
   projectMonthlyEur: ReadonlyMap<string, number>;
+  /**
+   * (B6b) Gli use case (id minuscolo) con almeno un'esecuzione nel mese di oggi, che non è ancora intero: il loro costo conta
+   * dal mese prossimo, e il pannello non dice «nessuna esecuzione». Assente: nessuno.
+   */
+  runningNow?: ReadonlySet<string>;
 }
 
 /** Uno use case nei conti del programma. */
@@ -126,6 +131,13 @@ export interface ProgramCard {
   measured?: { months: readonly MonthCode[]; confirmedOn: IsoDate } | null;
   /** (8.3b) Il mantenimento di uno use case in uso con l'esercizio: la stima, il costo misurato, il cambio; null senza. */
   maintenance?: MaintenanceFigure | null;
+  /**
+   * (B6b) L'agente dello use case è al lavoro (`AGENT_AT_WORK`: il dossier da «In rodaggio» in poi, mai sospeso o chiuso):
+   * una misura del mese può arrivare. Solo allora, senza misura, il pannello dice «Stimato · nessuna misura confermata».
+   */
+  atWork?: boolean;
+  /** (B6b) L'agente ha lavorato nel mese di oggi (`ProgramExercise.runningNow`). */
+  runningNow?: boolean;
   /** Indici dei mesi da `ProgramCurve.months[0]`. */
   start: number;
   goLive: number;
@@ -166,6 +178,12 @@ export interface ProgramCurve {
 }
 
 // ─── Le schede ───────────────────────────────────────────────────────
+
+/**
+ * (B6b) I dossier con l'agente al lavoro, da «In rodaggio» in poi, mai sospesi o chiusi: gli stessi per cui la misura del mese
+ * si prepara (`MEASURED_CASE_STATUSES` di B2) e della stazione «Esercizio» dell'Agent Factory.
+ */
+export const AGENT_AT_WORK: ReadonlySet<string> = new Set(["stabilizzazione", "in_esercizio", "misura_roi"]);
 
 const STAGE_OF: Partial<Record<HubItem["phase"], ProgramStage>> = {
   approvato: "da_avviare",
@@ -260,6 +278,8 @@ function draftOf(item: HubItem, stage: ProgramStage, params: ValueParams, costs:
     valueSource,
     measured: valueSource === "misurato" && item.value.measured ? { months: item.value.measured.months, confirmedOn: item.value.measured.confirmedOn } : null,
     maintenance,
+    atWork: AGENT_AT_WORK.has(item.dossier?.status ?? ""),
+    runningNow: exercise?.runningNow?.has(item.id.toLowerCase()) ?? false,
     plan: model?.plan ?? null,
     realizedOn: item.realizedOn,
   };
@@ -331,6 +351,8 @@ export function programCards(items: readonly HubItem[], params: ValueParams, cos
       valueSource: draft.valueSource,
       measured: draft.measured,
       maintenance: draft.maintenance,
+      atWork: draft.atWork,
+      runningNow: draft.runningNow,
       startMonth: m.startMonth,
       goLiveMonth: m.goLiveMonth,
       start: monthIndex(origin, m.startMonth),

@@ -124,6 +124,12 @@ test("«Benefici e costi»: Valore e costo con la forma corta della pagina e i r
   const words: ValueFigure = { score: null, word: null, source: null, perYear: null, benefits: { state: "qualitativo", benefitEur: 0, pendingEur: 0, hours: 0 } };
   assert.equal(valueOutput(words).wordLabel, "qualitativo");
   assert.equal(valueOutput(words).text, "qualitativo");
+  // (B6b) Accanto a una cifra misurata in esercizio mai «da misurare» né «qualitativo»: la parola dice che è misurata.
+  const measured = { months: ["2027-01", "2027-02", "2027-03"], confirmedOn: "2027-04-03" } as const;
+  const pendingMeasured: ValueFigure = { ...pending, perYear: { amount: 739_200, source: "misurato" }, measured: { ...measured, months: [...measured.months] } };
+  assert.deepEqual(valueOutput(pendingMeasured), { word: null, wordLabel: "misurato", score: null, source: null, sourceLabel: null, text: "739.200 €/anno" });
+  assert.equal(valueOutput({ ...words, perYear: { amount: 0, source: "misurato" } }).wordLabel, "misurato");
+  assert.equal(valueOutput({ ...FIX_A_VALUE, perYear: { amount: 739_200, source: "misurato" } }).wordLabel, "Basso", "con un punteggio resta la parola del team");
   assert.deepEqual(costOutput(FIX_A_COST, COST_BANDS), {
     symbols: "€",
     amount: 560,

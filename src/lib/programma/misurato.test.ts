@@ -261,6 +261,13 @@ test("il mantenimento di uno use case in uso: il più alto tra la stima e il cos
   assert.equal(maintenanceText(card(lowerMeasured).maintenance!), "Mantenimento: il più alto tra la stima (1.200 € all'anno) e il costo misurato delle esecuzioni (840 € all'anno).");
   assert.equal(maintenanceText(card(estimateOnly).maintenance!), "Mantenimento: la stima (1.200 € all'anno); nessuna esecuzione misurata negli ultimi 3 mesi.");
   assert.equal(maintenanceText({ ...card(higherMeasured).maintenance!, estimateEurYear: null }), "Mantenimento: il costo misurato delle esecuzioni (840 € all'anno).");
+  // (B6b) Un agente al lavoro da questo mese: le sue esecuzioni contano a mese finito, non «nessuna esecuzione».
+  assert.equal(card(estimateOnly).runningNow, false);
+  const running = buildProgramView(input([estimateOnly], { exercise: { ...ex, runningNow: new Set([key(estimateOnly)]) } }));
+  const fresh = running.initiatives.flatMap((r) => r.cards)[0];
+  assert.equal(fresh.runningNow, true);
+  assert.equal(maintenanceText(fresh.maintenance!, { runningNow: fresh.runningNow }), "Mantenimento: la stima (1.200 € all'anno); le esecuzioni di questo mese contano dal mese prossimo.");
+  assert.equal(maintenanceText({ estimateEurYear: null, measuredEurYear: null }, { runningNow: true }), "Mantenimento: nessuna stima; le esecuzioni di questo mese contano dal mese prossimo.");
   assert.equal(rateNoteText(ex.rate), "Le esecuzioni costano in dollari: in euro al cambio di 0,92 € per dollaro, scritto da Lateral Space.");
   assert.equal(rateNoteText({ rate: 0.92, fromSettings: false }), "Le esecuzioni costano in dollari: in euro al cambio predefinito di 0,92 € per dollaro.");
   assert.deepEqual(view.exercise, { rate: ex.rate });
