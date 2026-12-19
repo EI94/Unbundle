@@ -121,3 +121,10 @@ test("(8.3b) il pannello: con il valore misurato in esercizio, sotto la cifra da
   assert.match(team, /data-source="team"/);
   assert.doesNotMatch(team, /value-measured/);
 });
+
+test("(B6b) il pannello: una misura di 0 € è una cifra, anche con «Benefici e costi» da misurare; mai «fino a …» sopra la misura", () => {
+  const html = renderValue({ score: null, word: null, source: "team", perYear: { amount: 0, source: "misurato" }, benefits: { state: "da_misurare", benefitEur: 0, pendingEur: 5_840, hours: 0 }, measured: MEASURED });
+  assert.equal(textOf(html), "Valore 0 € l'anno Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04");
+  assert.ok(!textOf(html).includes("fino a"), textOf(html));
+  assert.match(html, /<span class="font-medium tabular-nums">0/, "in evidenza come ogni cifra");
+});

@@ -129,6 +129,14 @@ test("«In uso»: di cui misurato, da dove viene il valore di ogni use case, il 
   assert.ok(!before.includes("Mantenimento:") && !before.includes("cambio"), before);
 });
 
+test("(B6b) «In uso»: una misura di 0 € dice da dove viene, come ogni misura", () => {
+  const zero = hub({ value: { score: null, word: null, source: null, perYear: { amount: 0, source: "misurato" }, measured: { ...MEASURED, estimate: { amount: 40_000, source: "team" } } } });
+  const text = textOf(panel(view([zero], null), "in_uso"));
+  assert.ok(text.includes("Valore all'anno: 0 €"), text);
+  assert.ok(text.includes("Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04"), text);
+  assert.ok(!text.includes("Stimato"), text);
+});
+
 test("«Valore all'anno»: «Valore misurato sul totale» con la parte in esercizio e quella della realizzazione", () => {
   const text = textOf(panel(view([measuredItem, estimatedItem]), "valore"));
   const pct = ((739_200 / 749_200) * 100).toLocaleString("it-IT", { maximumFractionDigits: 0 });

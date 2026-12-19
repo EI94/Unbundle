@@ -34,10 +34,12 @@ export interface OverviewNumber {
 /**
  * Il numero grande, dagli use case della pagina (già filtrati, come le corsie): gli euro contati all'anno degli
  * approvati, in realizzazione e in uso, ognuno arrotondato all'euro come lo scrive la sua card. Sugli stessi use case
- * la Home dà la stessa cifra (`programResults`). null senza cifre: lo zero non si mostra.
+ * la Home dà la stessa cifra (`programResults`). null senza cifre: lo zero non si mostra, nemmeno (B6b) quando le sole
+ * cifre sono misure di 0 €, che la card scrive e il conto degli use case comprende.
  */
 export function overviewNumber(items: readonly HubItem[]): OverviewNumber | null {
-  return roadmapTotals(items).expectedValue;
+  const total = roadmapTotals(items).expectedValue;
+  return total && total.amountEur > 0 ? total : null;
 }
 
 // ─── Prossimo passo del workspace (D3) ───────────────────────────────

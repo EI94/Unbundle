@@ -396,10 +396,15 @@ export function measuredSourceText(measured: MeasuredParts | null | undefined): 
 
 // ─── Valore a schermo (rilascio «Pulizia») ───────────────────────────
 
-/** Gli euro all'anno da scrivere a schermo: una cifra finita e maggiore di zero, altrimenti null (0 € non è una cifra: resta la parola). */
+/**
+ * Gli euro all'anno da scrivere a schermo: una cifra finita e maggiore di zero, altrimenti null (0 € non è una cifra: resta
+ * la parola). (B6b) Il valore misurato in esercizio è una misura anche a 0 €: la card lo scrive, «0 €/anno · misurato», e
+ * Panoramica e «Programma» lo contano.
+ */
 export function shownPerYear(value: Pick<ValueParts, "perYear"> | null | undefined): ValueParts["perYear"] {
   const perYear = value?.perYear;
-  return perYear && Number.isFinite(perYear.amount) && perYear.amount > 0 ? perYear : null;
+  if (!perYear || !Number.isFinite(perYear.amount)) return null;
+  return perYear.amount > 0 || (perYear.source === "misurato" && perYear.amount === 0) ? perYear : null;
 }
 
 /**

@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findHubForbiddenIn } from "../use-cases/copy-guard.ts";
-import { measuredSourceText, shownPerYearEur, valueScreenText } from "../use-cases/format.ts";
+import { measuredSourceText, panelValueText, shownPerYear, shownPerYearEur, valueScreenLongText, valueScreenText } from "../use-cases/format.ts";
 import { buildLanes, countedEurOf } from "../use-cases/lanes.ts";
 import { overviewNumber } from "../use-cases/panoramica.ts";
 import type { IsoDate } from "../use-cases/types.ts";
@@ -151,6 +151,32 @@ test("le cifre uguali tra card, Panoramica e «Programma»: il misurato prende i
   for (const it of items.filter((i) => i.phase !== "da_valutare")) assert.equal(cards.find((c) => c.id === it.id)?.value, shownPerYearEur(it.value), it.code ?? "");
   // La Home dice lo stesso numero grande.
   assert.equal(programResults(programCards(items, PARAMS, NO_PROGRAM_COSTS, TODAY).cards, { employees: null, revenueEur: null }).estimated, expected);
+});
+
+test("(B6b) un valore misurato a 0 € è una misura ovunque: la card, il pannello, la Panoramica e il «Programma» dicono 0 €, misurato", () => {
+  // Una card stimata a 40.000 € e misurata a 0.
+  const zero = item({ valueEurYear: 40_000, measured: { ...MEASURED, eurYear: 0 } });
+  const other = item({ valueEurYear: 10_000 });
+  assert.deepEqual(zero.value.perYear, { amount: 0, source: "misurato" });
+  assert.deepEqual(shownPerYear(zero.value), { amount: 0, source: "misurato" }, "una cifra a schermo, con la sua fonte");
+  assert.equal(shownPerYearEur(zero.value), 0);
+  assert.equal(valueScreenText(zero.value), "0 €/anno");
+  assert.equal(valueScreenLongText(zero.value), "0 € all'anno");
+  assert.equal(panelValueText(zero.value), "Valore 0 € l'anno");
+  // Lo 0 del team resta «nessuna cifra».
+  assert.equal(shownPerYear(item({ valueEurYear: 0 }).value), null);
+  // La Panoramica e il «Programma» contano la misura: le stesse cifre e gli stessi use case.
+  assert.deepEqual(overviewNumber([zero, other]), { amountEur: 10_000, count: 2 });
+  const view = buildProgramView(input([zero, other]));
+  assert.deepEqual([view.results.estimated, view.results.estimatedCount, view.results.inUse, view.results.inUseCount], [10_000, 2, 10_000, 2]);
+  const card = view.initiatives.flatMap((r) => r.cards).find((c) => c.id === zero.id)!;
+  assert.equal(card.value, 0);
+  assert.deepEqual(card.measured, { months: MEASURED.months, confirmedOn: MEASURED.confirmedOn });
+  assert.equal(measuredSourceText(card.measured), "Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04");
+  assert.equal(view.costs.coverage.counted, 2, "uno use case con una misura ha un valore");
+  // Lo zero da solo non fa un numero grande: né nella Panoramica né nella Home.
+  assert.equal(overviewNumber([zero]), null);
+  assert.equal(buildProgramView(input([zero])).results.estimated, 0);
 });
 
 // ─── «Di cui misurato», il KPI, le fotografie ────────────────────────

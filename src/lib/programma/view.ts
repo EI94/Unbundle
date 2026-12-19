@@ -478,7 +478,7 @@ export function buildProgramView(input: ProgramInput): ProgramView {
       buildPlanned: cards.filter((c) => c.stage !== "in_uso").reduce((s, c) => s + c.oneoff, 0),
       support,
       lsDev: cards.reduce((s, c) => s + c.lsDev, 0),
-      coverage: { counted: cards.filter((c) => c.value > 0 || c.oneoff > 0 || c.run > 0).length, total: programItems.length },
+      coverage: { counted: cards.filter((c) => c.value > 0 || c.valueSource === "misurato" || c.oneoff > 0 || c.run > 0).length, total: programItems.length },
     },
     initiatives: programInitiatives(cards).map((row) => ({ ...row, cards: row.cards.map(viewCard) })),
     review: review.map((r) => ({

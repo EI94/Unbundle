@@ -59,17 +59,19 @@ export function programResults(cards: readonly ProgramCard[], company: { employe
   let firstGoLive: ProgramCard["goLiveMonth"] | null = null;
   for (const card of cards) {
     const value = roundAmount(card.value);
-    if (value > 0) {
+    // Una cifra della card: più di zero, o (B6b) una misura, anche di 0 € (la card la scrive e la Panoramica la conta).
+    const shown = value > 0 || card.valueSource === "misurato";
+    if (shown) {
       estimated += value;
       estimatedCount += 1;
     }
     if (card.stage === "in_uso") {
-      if (value > 0) {
+      if (shown) {
         inUse += value;
         inUseCount += 1;
         if (card.valueSource === "misurato") measuredInUse += value;
       }
-    } else if (value > 0 && (firstGoLive === null || card.goLiveMonth < firstGoLive)) {
+    } else if (shown && (firstGoLive === null || card.goLiveMonth < firstGoLive)) {
       firstGoLive = card.goLiveMonth;
     }
   }
