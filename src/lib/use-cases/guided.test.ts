@@ -37,7 +37,8 @@ import { infoProgressView, type InfoProgress } from "./info-progress.ts";
 import { NEED_REQUIREMENT_STATUSES, type NeedStatus } from "./needs.ts";
 import type { ReferentGate } from "./referent/contract.ts";
 import type { CostFigure, ValueFigure } from "./valuation.ts";
-import type { ValueModel } from "./value-model.ts";
+import type { IsoDate } from "./types.ts";
+import type { MonthCode, ValueModel } from "./value-model.ts";
 
 // La scheda guidata (rilascio 3): percorso, «Prossimo passo», «Impatto», pieghe e ancore. Il nome
 // del team viene dalla costante, mai scritto a mano.
@@ -639,6 +640,36 @@ test("impactView B-G: solo euro, da misurare, qualitativo, euro senza modello (a
   assert.ok(unofficial.variant === "G" && unofficial.unofficial === "C'è una stima non ufficiale in «Valutazione del team».");
   // Un solo riquadro di stime: «Impatto» non ne porta nessuno.
   assert.ok(!JSON.stringify(unofficial).includes("Stime non ufficiali"));
+});
+
+test("(B6b) impactView M: il valore misurato vince su ogni stima, anche «da misurare», «qualitativo» e 0 €; la stima del team resta da leggere", () => {
+  const measured = { months: ["2027-01", "2027-02", "2027-03"] as MonthCode[], confirmedOn: "2027-04-03" as IsoDate };
+  const at = (value: ValueFigure, valueModel: typeof SAMPLE_MODEL | null = SAMPLE_MODEL) => impactView({ value, cost: SAMPLE_COST, valueModel, params: PARAMS, unofficial: false });
+  const source = "Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04";
+  // Ore contate: la cifra misurata, niente pareggio; la stima (euro, ore all'ora) e le voci per «Come si calcola».
+  const counted = at({ ...SAMPLE_VALUE, perYear: { amount: 739_200, source: "misurato" }, measured: { ...measured, estimate: { amount: 10_500, source: "team" } } });
+  assert.equal(counted.variant, "M");
+  if (counted.variant !== "M") return;
+  assert.deepEqual([counted.perYear, counted.source, counted.estimate], [{ amount: 739_200, source: "misurato" }, source, ["10.500 € all'anno", "300 ore all'anno a 35 € l'ora"]]);
+  assert.equal(counted.items.lines.length, 1, "le voci di «Benefici e costi» restano");
+  assert.ok(!JSON.stringify(counted).includes("Pareggio"));
+  // «Da misurare» e «qualitativo»: la cifra misurata, mai «fino a …» o «Qualitativo» al posto suo.
+  const pendingValue: ValueFigure = { score: null, word: null, source: "team", perYear: { amount: 739_200, source: "misurato" }, benefits: { state: "da_misurare", benefitEur: 0, pendingEur: 5_840, hours: 0 }, measured: { ...measured, estimate: null } };
+  const pending = at(pendingValue);
+  assert.ok(pending.variant === "M" && pending.perYear.amount === 739_200);
+  assert.deepEqual(pending.variant === "M" && pending.estimate, ["fino a 5.840 € all'anno, da misurare"]);
+  const words = at({ ...pendingValue, perYear: { amount: 12_000, source: "misurato" }, benefits: { state: "qualitativo", benefitEur: 0, pendingEur: 0, hours: 0 } });
+  assert.deepEqual(words.variant === "M" && [words.perYear.amount, words.estimate], [12_000, ["Nessuna cifra: il ritorno è qualitativo."]]);
+  // Senza «Benefici e costi»: la stima del team in euro, o la sua parola; senza niente, nessuna riga.
+  const team = at({ score: 4, word: "alto", source: "team", perYear: { amount: 739_200, source: "misurato" }, measured: { ...measured, estimate: { amount: 40_000, source: "team" } } }, null);
+  assert.deepEqual(team.variant === "M" && team.estimate, ["40.000 € all'anno"]);
+  const word = at({ score: 3.8, word: "alto", source: "team", perYear: { amount: 739_200, source: "misurato" }, measured: { ...measured, estimate: null } }, null);
+  assert.deepEqual(word.variant === "M" && word.estimate, ["Alto · 3,8"]);
+  const bare = at({ score: null, word: null, source: null, perYear: { amount: 739_200, source: "misurato" }, measured: { ...measured, estimate: null } }, null);
+  assert.deepEqual(bare.variant === "M" && [bare.estimate, bare.items.lines], [[], []]);
+  // Una misura di 0 € è una misura.
+  const zero = at({ ...pendingValue, perYear: { amount: 0, source: "misurato" } });
+  assert.ok(zero.variant === "M" && zero.perYear.amount === 0 && zero.source === source);
 });
 
 test("paybackText: meno di un mese, circa 2 mesi, un mese, costi non coperti, oltre due anni; null senza le condizioni", () => {

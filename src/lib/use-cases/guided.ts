@@ -37,7 +37,7 @@ import type { UseCaseRealization } from "../uc/views/realization.ts";
 import { REALIZATION_TEXT } from "../uc/views/realization.ts";
 import { titleAgent } from "./agents.ts";
 import { decisionLayout, decisionNote, dossierSituation, instantOfDay, reopenDestination, type DecisionItem } from "./decision-ui.ts";
-import { FIGURE_SEPARATOR, formatDayInYear, formatEuro, formatInteger, lowerFirst, shownPerYear, showsZone, zoneText } from "./format.ts";
+import { FIGURE_SEPARATOR, formatDayInYear, formatEuro, formatInteger, lowerFirst, measuredSourceText, shownPerYear, showsZone, valueEurSourceText, valueLongText, zoneText } from "./format.ts";
 import { INFO_PROGRESS_TEXT, type InfoProgressView } from "./info-progress.ts";
 import {
   NEED_REQUEST_GROUP_TEXT,
@@ -1278,6 +1278,11 @@ export interface ImpactItems {
 type PerYear = NonNullable<ValueFigure["perYear"]>;
 
 export type ImpactView =
+  /**
+   * (B6b) Il valore misurato in esercizio: la cifra misurata (anche 0 €) con da dove viene (`source`, «Misurato in esercizio ·
+   * …»); la stima del team (`estimate`, una riga per cifra) e le voci di «Benefici e costi» stanno in «Come si calcola».
+   */
+  | { variant: "M"; perYear: PerYear; source: string | null; estimate: string[]; items: ImpactItems }
   | { variant: "A"; hours: number; hoursText: string; unit: string; perYear: PerYear | null; hourly: string; payback: string | null; pending: string | null; items: ImpactItems }
   | { variant: "B"; perYear: PerYear; payback: string | null; items: ImpactItems }
   | { variant: "C"; big: string; unit: string; note: string; items: ImpactItems }
@@ -1328,14 +1333,51 @@ function impactItems(model: ValueModel | null, params: ImpactInput["params"]): I
 }
 
 /**
+ * (B6b) La stima del team accanto al valore misurato, una riga per cifra, per «Come si calcola»: con «Benefici e costi» gli
+ * euro contati e le ore all'ora (più «e fino a … da misurare»), «fino a … all'anno, da misurare» o «Nessuna cifra: il ritorno
+ * è qualitativo.»; senza, gli euro della stima (`measured.estimate`, «dalla realizzazione» quando vengono dal dossier) o la
+ * parola del punteggio («Alto · 3,8»). Vuota senza una stima.
+ */
+function measuredEstimateLines(value: ValueFigure, params: ImpactInput["params"]): string[] {
+  const t = GUIDED_TEXT.impact;
+  const euros = value.measured?.estimate ?? null;
+  const eurosLine = euros && Number.isFinite(euros.amount) && euros.amount > 0 ? [`${formatEuro(euros.amount)} ${t.perYear}${euros.source === "dossier" ? `${FIGURE_SEPARATOR}${valueEurSourceText("dossier", "lunga")}` : ""}`] : [];
+  const benefits = value.benefits;
+  if (benefits?.state === "contato") {
+    const hours = Math.round(benefits.hours);
+    return [
+      ...eurosLine,
+      ...(hours > 0 ? [`${formatInteger(hours)} ${hours === 1 ? t.hoursOne : t.hoursMany} ${fill(t.hourly, { euro: formatEuro(params.hourlyCostEur) })}`] : []),
+      ...(benefits.pendingEur > 0 ? [fill(t.pending, { euro: formatEuro(benefits.pendingEur) })] : []),
+    ];
+  }
+  if (benefits?.state === "da_misurare") return benefits.pendingEur > 0 ? [`${fill(t.upTo, { euro: formatEuro(benefits.pendingEur) })} ${t.toMeasure}`] : [];
+  if (benefits?.state === "qualitativo") return [t.qualitativeNote];
+  if (eurosLine.length) return eurosLine;
+  return value.word ? [valueLongText(value)] : [];
+}
+
+/**
  * La cifra grande di «Impatto» e quello che le sta intorno, per variante:
  * A ore contate; B solo euro contati; C da misurare; D qualitativo; E euro senza modello; F solo
  * la parola del punteggio; G niente («Da stimare», con il link alla valutazione). Gli euro
  * all'anno sono sempre quelli a schermo (`shownPerYear`, quelli del dossier quando c'è); il costo
- * lo scrive sempre `CostFigure`.
+ * lo scrive sempre `CostFigure`. (B6b) M, il valore misurato in esercizio, viene prima di tutte: come in `annualValue` la
+ * misura vince sulla realizzazione e sulla stima del team, anche quando il modello è «da misurare» o «qualitativo» e
+ * anche a 0 €; la stima del team resta in «Come si calcola».
  */
 export function impactView({ value, cost, valueModel, params, unofficial }: ImpactInput): ImpactView {
   const t = GUIDED_TEXT.impact;
+  const measured = value?.perYear?.source === "misurato" && Number.isFinite(value.perYear.amount) && value.perYear.amount >= 0 ? value.perYear : null;
+  if (value && measured) {
+    return {
+      variant: "M",
+      perYear: measured,
+      source: value.measured && value.measured.months.length > 0 ? measuredSourceText(value.measured) : null,
+      estimate: measuredEstimateLines(value, params),
+      items: impactItems(valueModel, params),
+    };
+  }
   const benefits = value?.benefits ?? null;
   const perYear = shownPerYear(value);
   if (benefits) {

@@ -95,21 +95,62 @@ test("«Valore»: il numero grande, una riga con il costo, la sua fonte e il par
   assert.doesNotMatch(valore(teamValue, estimateCost, { canEdit: false }), /valore-modifica/);
 });
 
-test("(8.3b) «Valore» con il valore misurato in esercizio: la cifra misurata e da dove viene; niente pareggio né ore della stima sotto", () => {
-  const measured: ValueFigure = {
-    ...teamValue,
-    perYear: { amount: 739_200, source: "misurato" },
-    benefits: { state: "contato", benefitEur: 46_000, pendingEur: 0, hours: 1_250 },
-    measured: { months: ["2027-01", "2027-02", "2027-03"], confirmedOn: "2027-04-03" },
-  };
-  const html = valore(measured, estimateCost);
+const MEASURED_SOURCE = "Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04";
+const measuredValue = (over: Partial<ValueFigure> = {}): ValueFigure => ({
+  ...teamValue,
+  perYear: { amount: 739_200, source: "misurato" },
+  benefits: { state: "contato", benefitEur: 46_000, pendingEur: 0, hours: 1_250 },
+  measured: { months: ["2027-01", "2027-02", "2027-03"], confirmedOn: "2027-04-03", estimate: { amount: 46_000, source: "team" } },
+  ...over,
+});
+/** «Come si calcola» e il resto della sezione, fuori dalla piega. */
+const howOf = (html: string) => /<details data-slot="impatto-come"[\s\S]*?<\/details>/.exec(html)?.[0] ?? "";
+const outsideHow = (html: string) => html.replace(/<details data-slot="impatto-come"[\s\S]*?<\/details>/, "");
+
+test("(8.3b, B6b) «Valore» con il valore misurato in esercizio: la cifra misurata e da dove viene; la stima del team in «Come si calcola»", () => {
+  const html = valore(measuredValue(), estimateCost);
+  assert.match(html, /data-variant="M"/);
   assert.match(html, /data-figure="valore" data-source="misurato"/);
   assert.match(html, /data-slot="big-number-value"[^>]*>739\.200 €<\/p>/);
-  const note = text(/<p data-slot="big-number-note"[\s\S]*?<\/p>/.exec(html)?.[0] ?? "");
-  assert.equal(note, "Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04");
-  const all = text(html);
-  assert.ok(!all.includes("1.250 ore") && !all.includes("pareggio"), all);
-  assert.ok(all.includes("Costo 30.000 €"), "il costo resta");
+  assert.equal(text(/<p data-slot="big-number-note"[\s\S]*?<\/p>/.exec(html)?.[0] ?? ""), MEASURED_SOURCE);
+  // Sotto la cifra niente della stima: né le ore né il pareggio, che vengono dalla stima.
+  const outside = text(outsideHow(html));
+  assert.ok(!outside.includes("1.250 ore") && !outside.includes("pareggio") && !outside.includes("46.000"), outside);
+  assert.equal(text(/<p data-slot="valore-riga"[\s\S]*?<\/p>/.exec(html)?.[0] ?? ""), "Costo 30.000 € · stima del team", "il costo resta");
+  // In «Come si calcola», la stima del team: gli euro e le ore all'ora.
+  const how = text(howOf(html));
+  for (const kept of [GUIDED_TEXT.impact.howCounted, GUIDED_TEXT.impact.teamEstimate, "46.000 € all'anno", "1.250 ore all'anno a 35 € l'ora"]) assert.ok(how.includes(kept), `${kept}: ${how}`);
+  // Senza «Benefici e costi»: la cifra del team, sempre in «Come si calcola».
+  const team = valore(measuredValue({ benefits: null, measured: { months: ["2027-03"], confirmedOn: "2027-04-02", estimate: { amount: 40_000, source: "team" } } }), teamCost);
+  assert.ok(text(howOf(team)).includes("40.000 € all'anno") && !text(outsideHow(team)).includes("40.000"), team);
+  assert.equal(text(/<p data-slot="big-number-note"[\s\S]*?<\/p>/.exec(team)?.[0] ?? ""), "Misurato in esercizio · marzo × 12 · confermato il 02/04");
+});
+
+test("(B6b) «Valore» misurato con «Benefici e costi» da misurare o qualitativo: la cifra misurata, mai «fino a …» o «Qualitativo» al suo posto", () => {
+  const pending = valore(measuredValue({ score: null, word: null, benefits: { state: "da_misurare", benefitEur: 0, pendingEur: 5_840, hours: 0 }, measured: { months: ["2027-01", "2027-02", "2027-03"], confirmedOn: "2027-04-03", estimate: null } }), estimateCost);
+  assert.match(pending, /data-variant="M"/);
+  assert.match(pending, /data-slot="big-number-value"[^>]*>739\.200 €<\/p>/);
+  assert.equal(text(/<p data-slot="big-number-note"[\s\S]*?<\/p>/.exec(pending)?.[0] ?? ""), MEASURED_SOURCE);
+  assert.ok(!text(outsideHow(pending)).includes("fino a"), text(outsideHow(pending)));
+  assert.ok(text(howOf(pending)).includes("fino a 5.840 € all'anno, da misurare"), text(howOf(pending)));
+  const words = valore(measuredValue({ perYear: { amount: 12_000, source: "misurato" }, score: null, word: null, benefits: { state: "qualitativo", benefitEur: 0, pendingEur: 0, hours: 0 }, measured: { months: ["2027-01", "2027-02", "2027-03"], confirmedOn: "2027-04-03", estimate: null } }), null);
+  assert.match(words, /data-variant="M"/);
+  assert.match(words, /data-slot="big-number-value"[^>]*>12\.000 €<\/p>/);
+  assert.ok(!text(outsideHow(words)).includes(GUIDED_TEXT.impact.qualitative), text(outsideHow(words)));
+  assert.ok(text(howOf(words)).includes(GUIDED_TEXT.impact.qualitativeNote), text(howOf(words)));
+});
+
+test("(B6b) «Valore» misurato con la realizzazione avviata: vince la misura; il costo è quello della realizzazione, senza pareggio", () => {
+  const account: RealizationAccount = { benefit: "52.000 €", cost: "34.000 €", breakEven: "9 mesi", href: `/dashboard/${WS}/casi-duso/caso-1/valore` };
+  const view = impactView({ value: measuredValue(), cost: estimateCost, valueModel: null, params: PARAMS, unofficial: false });
+  const html = render(h(impactBlock.ImpactBlock, { view, value: measuredValue(), cost: estimateCost, costBands: COST_BANDS, risks: [], account, canEdit: true }));
+  assert.match(html, /data-variant="M"/);
+  assert.match(html, /data-slot="big-number-value"[^>]*>739\.200 €<\/p>/);
+  assert.ok(!html.includes("52.000"), "una cifra sola: la misura");
+  assert.equal(text(/<p data-slot="valore-riga"[\s\S]*?<\/p>/.exec(html)?.[0] ?? ""), "Costo di realizzazione 34.000 € · dalla realizzazione");
+  assert.ok(text(howOf(html)).includes("46.000 € all'anno"), "la stima del team in «Come si calcola»");
+  // La stima del team sta già in «Come si calcola»: «Valutazione del team» non la ripete.
+  assert.equal(render(h(impactBlock.TeamEstimate, { view })), "");
 });
 
 test("«Valore» con una fascia: «Costo di realizzazione: da 25.000 a 65.000 € · fascia del team», «fascia» una volta sola", () => {

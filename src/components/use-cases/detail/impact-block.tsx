@@ -5,7 +5,7 @@ import { BigNumber } from "@/components/ui-10/big-number";
 import { Button } from "@/components/ui/button";
 import { REALIZATION_TEXT } from "@/lib/uc/views/realization";
 import type { CostBandInfo } from "@/lib/use-cases/cost-bands";
-import { FIGURE_SEPARATOR, costTextParts, formatEuro, lowerFirst, measuredSourceText, panelCostParts } from "@/lib/use-cases/format";
+import { FIGURE_SEPARATOR, costTextParts, formatEuro, lowerFirst, panelCostParts } from "@/lib/use-cases/format";
 import { GUIDED_TEXT, type ImpactItems, type ImpactView, type RealizationAccount } from "@/lib/use-cases/guided";
 import type { RiskChip } from "@/lib/use-cases/labels";
 import { keepTogether } from "@/lib/use-cases/line-breaks";
@@ -94,6 +94,33 @@ function Items({ items }: { items: ImpactItems }) {
   );
 }
 
+/**
+ * (B6b) «Come si calcola» accanto al valore misurato: la stima del team, una riga per cifra («46.000 € all'anno», «1.250
+ * ore all'anno a 35 € l'ora», «fino a 5.840 € all'anno, da misurare»), poi le voci di «Benefici e costi». Senza niente
+ * da dire non c'è.
+ */
+function MeasuredHow({ estimate, items }: { estimate: readonly string[]; items: ImpactItems }) {
+  const t = GUIDED_TEXT.impact;
+  if (!estimate.length && !hasItems(items)) return null;
+  return (
+    <Disclosure summary={t.howCounted} slot="impatto-come">
+      <div className="space-y-3">
+        {estimate.length ? (
+          <div data-slot="stima-del-team" className="min-w-0 space-y-1">
+            <h3 className="text-sm font-medium">{t.teamEstimate}</h3>
+            {estimate.map((line) => (
+              <p key={line} className={NOTE}>
+                {keepTogether(line)}
+              </p>
+            ))}
+          </div>
+        ) : null}
+        {hasItems(items) ? <ItemsBody items={items} /> : null}
+      </div>
+    </Disclosure>
+  );
+}
+
 /** Le righe grigie sotto il numero grande della stima del team: le ore all'ora, «e fino a … da misurare», le note. */
 function estimateNotes(view: ImpactView): string[] {
   switch (view.variant) {
@@ -111,10 +138,12 @@ function estimateNotes(view: ImpactView): string[] {
 /**
  * (Rilascio 10, D10) Con il conto della realizzazione in «Valore», la stima del team resta da leggere qui, in «Valutazione
  * del team», per ogni revisore (anche per chi non apre la realizzazione): le ore all'ora, «fino a … da misurare» e le
- * voci di «Benefici e costi» con da dove vengono i numeri, in sola lettura. Senza niente da dire non c'è.
+ * voci di «Benefici e costi» con da dove vengono i numeri, in sola lettura. Senza niente da dire non c'è. (B6b) Con il
+ * valore misurato la stima del team sta già in «Come si calcola» di «Valore»: qui non si ripete.
  */
 export function TeamEstimate({ view }: { view: ImpactView }) {
   const t = GUIDED_TEXT.impact;
+  if (view.variant === "M") return null;
   const lines = view.variant === "C" ? [`${view.big} ${view.unit}`, ...estimateNotes(view)] : view.variant === "D" ? [view.big, ...estimateNotes(view)] : estimateNotes(view);
   const items = "items" in view && hasItems(view.items) ? view.items : null;
   if (!lines.length && !items) return null;
@@ -155,7 +184,9 @@ export interface ImpactBlockProps {
  * voci di «Benefici e costi» e da dove vengono i numeri, e i chip di rischio. «Modifica» accanto al titolo apre
  * «Valutazione del team». Con la realizzazione avviata (D10) la cifra, il costo e il pareggio sono quelli del suo
  * conto, e «Come si calcola» porta alla realizzazione: lo stesso use case non ha due valori. Le stime non ufficiali
- * restano in «Valutazione del team». Reso sul server, solo per i revisori.
+ * restano in «Valutazione del team». (B6b) Il valore misurato in esercizio (variante M) vince su tutto, come in
+ * `annualValue`: la cifra misurata con da dove viene, il costo (della realizzazione, se c'è) senza pareggio e la stima del
+ * team in «Come si calcola». Reso sul server, solo per i revisori.
  */
 export function ImpactBlock({ view, value, cost, costBands, risks, account = null, canEdit = false, className }: ImpactBlockProps) {
   const t = GUIDED_TEXT.impact;
@@ -164,19 +195,57 @@ export function ImpactBlock({ view, value, cost, costBands, risks, account = nul
   let pieces: Array<ReactNode | null> = [];
   let how: ReactNode = null;
 
-  if (account) {
+  // Il costo del conto della realizzazione (D10): la cifra e la fonte; il pareggio lo aggiunge chi mostra il suo valore.
+  const accountCost = (a: RealizationAccount): ReactNode[] => [
+    <span key="costo" data-figure="costo" data-cost-source="dossier">
+      {keepTogether(fill(t.costLine, { costo: a.cost ?? REALIZATION_TEXT.toCompute }))}
+    </span>,
+    t.fromRealization,
+  ];
+  // Il costo della card: l'importo, la fascia o le cifre di «Benefici e costi», con la fonte.
+  const cardCost = (): Array<ReactNode | null> => {
+    const parts = costTextParts(cost, "lunga", costBands);
+    const source = cost && !parts.estimated ? cost.source : null;
+    // Senza valore e senza costo basta «Da stimare»: niente riga «Costo di realizzazione da stimare».
+    if (view.variant === "G" && parts.estimated) return [];
+    return [
+      // Con «Benefici e costi» la cifra dice già «Costo 560 € · costo all'anno 600 €»: niente «Costo di realizzazione» davanti.
+      // Il simbolo della fascia («€€») resta per la matrice: qui l'importo, o la fascia a parole dopo i due punti.
+      <span key="costo" data-figure="costo" data-estimated={parts.estimated ? "true" : undefined} data-cost-source={source ?? undefined}>
+        {cost?.source === "stima" && !parts.estimated
+          ? parts.figureParts.map((part, index) => (
+              <span key={part}>
+                {index > 0 ? FIGURE_SEPARATOR : null}
+                <span className="whitespace-nowrap">{part}</span>
+              </span>
+            ))
+          : keepTogether(
+              cost?.fromBand && !parts.estimated ? fill(t.costBandLine, { fascia: panelCostParts(cost, costBands).figure }) : fill(t.costLine, { costo: panelCostParts(cost, costBands).figure }),
+            )}
+      </span>,
+      source ? parts.source : null,
+    ];
+  };
+  const perYearFigure = (perYear: NonNullable<UseCaseDetail["value"]["perYear"]>, note?: string | null) => (
+    <div data-figure="valore" data-source={perYear.source} className="min-w-0">
+      <BigNumber value={formatEuro(perYear.amount)} label={REALIZATION_TEXT.benefit} note={note ? keepTogether(note) : undefined} />
+    </div>
+  );
+
+  if (view.variant === "M") {
+    // (B6b) Il valore misurato in esercizio vince, come in `annualValue`: sulla realizzazione e sulla stima del team. Sotto la
+    // cifra da dove viene; il costo resta (quello della realizzazione, se c'è), senza pareggio, che viene da una stima; la
+    // stima del team in «Come si calcola».
+    figure = perYearFigure(view.perYear, view.source);
+    pieces = account ? accountCost(account) : cardCost();
+    how = <MeasuredHow estimate={view.estimate} items={view.items} />;
+  } else if (account) {
     figure = (
       <div data-figure="valore" data-source="dossier" className="min-w-0">
         <BigNumber value={account.benefit} label={REALIZATION_TEXT.benefit} />
       </div>
     );
-    pieces = [
-      <span key="costo" data-figure="costo" data-cost-source="dossier">
-        {keepTogether(fill(t.costLine, { costo: account.cost ?? REALIZATION_TEXT.toCompute }))}
-      </span>,
-      t.fromRealization,
-      account.breakEven ? keepTogether(fill(t.breakEven, { mesi: account.breakEven })) : null,
-    ];
+    pieces = [...accountCost(account), account.breakEven ? keepTogether(fill(t.breakEven, { mesi: account.breakEven })) : null];
     how = (
       <Disclosure summary={t.howCounted} slot="impatto-come">
         <p className="text-sm">
@@ -190,37 +259,7 @@ export function ImpactBlock({ view, value, cost, costBands, risks, account = nul
       </Disclosure>
     );
   } else {
-    const parts = costTextParts(cost, "lunga", costBands);
-    const source = cost && !parts.estimated ? cost.source : null;
-    // Senza valore e senza costo basta «Da stimare»: niente riga «Costo di realizzazione da stimare».
-    pieces =
-      view.variant === "G" && parts.estimated
-        ? []
-        : [
-            // Con «Benefici e costi» la cifra dice già «Costo 560 € · costo all'anno 600 €»: niente «Costo di realizzazione» davanti.
-            // Il simbolo della fascia («€€») resta per la matrice: qui l'importo, o la fascia a parole dopo i due punti.
-            <span key="costo" data-figure="costo" data-estimated={parts.estimated ? "true" : undefined} data-cost-source={source ?? undefined}>
-              {cost?.source === "stima" && !parts.estimated
-                ? parts.figureParts.map((part, index) => (
-                    <span key={part}>
-                      {index > 0 ? FIGURE_SEPARATOR : null}
-                      <span className="whitespace-nowrap">{part}</span>
-                    </span>
-                  ))
-                : keepTogether(
-                    cost?.fromBand && !parts.estimated ? fill(t.costBandLine, { fascia: panelCostParts(cost, costBands).figure }) : fill(t.costLine, { costo: panelCostParts(cost, costBands).figure }),
-                  )}
-            </span>,
-            source ? parts.source : null,
-          ];
-    // (8.3b) Il valore misurato in esercizio: sotto la cifra da dove viene; le righe della stima (ore, «fino a …») stanno
-    // in «Come si calcola», non sotto una cifra che non è la loro.
-    const measured = value?.perYear?.source === "misurato" && value.measured ? measuredSourceText(value.measured) : null;
-    const perYearFigure = (perYear: NonNullable<UseCaseDetail["value"]["perYear"]>) => (
-      <div data-figure="valore" data-source={perYear.source} className="min-w-0">
-        <BigNumber value={formatEuro(perYear.amount)} label={REALIZATION_TEXT.benefit} note={perYear.source === "misurato" && measured ? keepTogether(measured) : undefined} />
-      </div>
-    );
+    pieces = cardCost();
     switch (view.variant) {
       case "A":
         figure = view.perYear ? (
@@ -230,7 +269,7 @@ export function ImpactBlock({ view, value, cost, costBands, risks, account = nul
             <BigNumber value={view.hoursText} label={view.unit} />
           </div>
         );
-        notes = (measured ? [] : estimateNotes(view)).map((line) => (
+        notes = estimateNotes(view).map((line) => (
           <p key={line} className={NOTE}>
             {keepTogether(line)}
           </p>
@@ -284,7 +323,7 @@ export function ImpactBlock({ view, value, cost, costBands, risks, account = nul
   // «Modifica» quando la cifra è la stima del team e c'è qualcosa da modificare; «Da stimare» ha già il suo link.
   const edit = canEdit && !account && view.variant !== "G";
   return (
-    <section id="valore" aria-labelledby="valore-titolo" data-slot="valore" data-variant={account ? "conto" : view.variant} className={cn("scroll-mt-20 space-y-3", className)}>
+    <section id="valore" aria-labelledby="valore-titolo" data-slot="valore" data-variant={view.variant === "M" || !account ? view.variant : "conto"} className={cn("scroll-mt-20 space-y-3", className)}>
       <div className="flex min-w-0 items-center justify-between gap-3">
         <h2 id="valore-titolo" tabIndex={-1} className="text-base font-semibold outline-none">
           {t.title}
