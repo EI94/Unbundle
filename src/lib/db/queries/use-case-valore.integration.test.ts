@@ -224,18 +224,16 @@ test("la card dei revisori prende il valore misurato (lista, scheda, export); a 
 
 // ─── Il costo delle esecuzioni ───────────────────────────────────────
 
-test("il costo delle esecuzioni per mese: i mesi interi prima di oggi, solo quelli con un costo; mai il mese di oggi", opts, async () => {
+test("il costo delle esecuzioni per mese: i 3 mesi interi prima di oggi, solo quelli con un costo; mai il mese di oggi", opts, async () => {
   const shift = fxSql.fixtureMonthShift(NOW);
   const months = (...list: string[]) => list.map((m) => fxSql.shiftMonth(m, shift));
-  const runs = await valore.readRunCostsUsd(exec, ids.ws, [...useCaseIds, ids.costly], 3, today());
+  const runs = (await valore.readProgramExercise(exec, ids.ws, [...useCaseIds, ids.costly], today()))!.runCostsUsd;
   const usd = (code: string) => (runs.get(ucId(code)) ?? []).map((r) => [r.month, Math.round(r.usd * 100) / 100]);
   assert.deepEqual(usd("XX-0049"), months("2027-01", "2027-02", "2027-03").map((m) => [m, 76.09]));
   assert.deepEqual(usd("XX-0012"), months("2027-02", "2027-03").map((m) => [m, 76.09]));
   assert.deepEqual(usd("XX-0014"), [[months("2027-02")[0], 1.5], [months("2027-03")[0], 2]]);
   assert.equal(runs.has(ids.costly), false, "le esecuzioni di questo mese non contano: il mese non è intero");
-  const lastOnly = await valore.readRunCostsUsd(exec, ids.ws, useCaseIds, 1, today());
-  assert.deepEqual((lastOnly.get(ucId("XX-0049")) ?? []).map((r) => r.month), months("2027-03"));
-  assert.equal((await valore.readRunCostsUsd(exec, ids.wsB, useCaseIds, 3, today())).size, 0);
+  assert.equal((await valore.readProgramExercise(exec, ids.wsB, useCaseIds, today()))!.runCostsUsd.size, 0, "mai le esecuzioni di un altro workspace");
 });
 
 // ─── Il cambio ───────────────────────────────────────────────────────

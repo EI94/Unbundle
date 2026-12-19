@@ -64,15 +64,10 @@ ORDER BY m.use_case_id, m.month, m.benefit_key`),
 
 // ─── Il costo delle esecuzioni ───────────────────────────────────────
 
-/** Il costo delle esecuzioni per mese (USD, dalle sintesi della 8.3a), degli use case dati, negli ultimi `months` mesi interi. */
-export async function readRunCostsUsd(executor: UcExecutor, workspaceId: string, useCaseIds: readonly string[], months: number, today: IsoDate): Promise<Map<string, Array<{ month: MonthCode; usd: number }>>> {
-  const ids = uuids(useCaseIds);
-  const window = wholeMonthsBefore(today, Math.max(0, Math.min(24, Math.floor(months))));
-  if (!UUID.test(workspaceId) || ids.length === 0 || window.length === 0 || !(await esercizioStoreReady(executor))) return new Map();
-  const [rows] = await executor.batch([runCostsSql(workspaceId, ids, window, today)]);
-  return runCostsFrom(rows);
-}
-
+/**
+ * Il costo delle esecuzioni per mese (USD, dalle sintesi della 8.3a) degli use case dati, nei mesi interi di `window`: lo
+ * leggono il «Programma» (`readProgramExercise`) e «Da fare per te» (`costTodos`).
+ */
 function runCostsSql(workspaceId: string, ids: readonly string[], window: readonly MonthCode[], today: IsoDate) {
   const first = window[window.length - 1];
   const current = today.slice(0, 7) as MonthCode;

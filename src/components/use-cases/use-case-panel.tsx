@@ -386,9 +386,10 @@ function ReviewerBody({
 
 /**
  * «Valore 9.600 € l'anno»: una riga (B.1.6), mai insieme al costo. (8.3b) Con il valore misurato in esercizio, sotto, da
- * dove viene: «Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04».
+ * dove viene: «Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04». Esportata per le prove: il
+ * pannello vive in un portale, che la resa sul server non disegna.
  */
-function PanelValueLine({ value }: { value: HubItem["value"] }) {
+export function PanelValueLine({ value }: { value: HubItem["value"] }) {
   const text = panelValueText(value);
   const counted = Boolean(value?.perYear && value.perYear.amount > 0);
   const measured = value?.perYear?.source === "misurato" && value.measured ? measuredSourceText(value.measured) : null;
