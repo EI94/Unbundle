@@ -1214,6 +1214,18 @@ Le regole che non cambiano: si misura lo use case, mai le persone (nessuna colon
 2. Il restore point su Neon (passo 5 qui sopra).
 3. Su GitHub, nel webhook dell'organizzazione Voltaen, «Pull requests» ancora spuntato, con «Issues» e «Issue comments» della 8.1b: nessuna impostazione nuova. Le etichette «miglioramento» e «ricetta» le porta il modello con le skill.
 4. Niente da scrivere nel database, nessuna variabile nuova: senza il cambio scritto vale 0,92.
+5. In sola lettura, quanti use case in uso tocca il mantenimento nuovo (B3: la stima del progetto conta anche senza esecuzioni, quindi il mantenimento di uno use case in uso con un progetto approvato può crescere). Il 20/12/2026 la produzione aveva 0 use case «In uso» e 0 esecuzioni: al deploy nessun mantenimento cambia. Con numeri diversi da zero, dirlo al titolare prima del deploy:
+
+```sql
+SELECT count(*) AS in_uso,
+  count(*) FILTER (WHERE pr.monthly_cost_eur IS NOT NULL) AS con_stima_del_progetto,
+  count(*) FILTER (WHERE EXISTS (SELECT 1 FROM use_case_agent_runs r WHERE r.workspace_id = u.workspace_id AND r.use_case_id = u.id)) AS con_esecuzioni
+FROM use_cases u
+LEFT JOIN LATERAL (SELECT p.monthly_cost_eur FROM use_case_projects p
+  WHERE p.workspace_id = u.workspace_id AND p.use_case_id = u.id AND p.status = 'approvato'
+  ORDER BY p.version DESC LIMIT 1) pr ON true
+WHERE u.status = 'implemented';
+```
 
 **Ritorno indietro:**
 
@@ -1278,7 +1290,7 @@ DELETE FROM use_case_notifications WHERE kind IN ('misura', 'miglioramento');
 **Rischi residui:**
 
 - **La misura (B2).** Una richiesta con domande e misura può completarsi (`completeHandledRequestsStatements` in `referent/sql.ts`) mentre la misura è ancora aperta: resta rispondibile finché vale il link, senza promemoria. Una richiesta nuova della 5.1 alla stessa persona revoca la sua richiesta viva con la sola misura: le misure diventano `senza_risposta` («Chiedi di nuovo»). Il cron chiede al più 200 use case per giro, senza ordine e senza pagine: quelli che restano da chiedere (senza referente, la funzione spenta, nessun ok ai sub-responsabili) possono riempire il giro prima degli altri, quando i casi in esercizio saranno tanti.
-- **Il valore misurato (B3).** Letture in più: una lettura per ogni pagina dei revisori (la board della mappatura, il pacchetto e `cardState` del MCP non la fanno); nel «Programma» la sonda della 0045 e un batch; in «Costa più del previsto» una lettura. La sonda della 0046, vera, si ricorda nel processo. Con un valore misurato, il capitolo «Valore» della scheda tiene la stima del team sotto «Come si calcola».
+- **Il valore misurato (B3).** Letture in più: una lettura per ogni pagina dei revisori (la board della mappatura, il pacchetto e `cardState` del MCP non la fanno); nel «Programma» la sonda della 0045 e un batch; in «Costa più del previsto» una lettura. La sonda della 0046, vera, si ricorda nel processo. Un mese con l'agente al lavoro solo per una parte (l'avvio a metà mese, una pausa) conta come un mese intero, nella media del valore misurato e in quella del costo delle esecuzioni: quel mese abbassa le due medie (scelta della B6b: resta così). Con un valore misurato, il capitolo «Valore» della scheda tiene la stima del team sotto «Come si calcola».
 - **Le ricette (B4).** I giorni all'esercizio si contano sugli istanti in UTC, non sui giorni di Roma: al più un giorno di differenza.
 - **Le proposte (B5).** Provate solo con eventi sintetici; due eventi nello stesso secondo valgono nell'ordine di consegna; il lock per PR è provato solo in sequenza; la risposta 500 del webhook non ha una prova. `repo-unregister` non toglie le righe di `factory_improvements`, e un repository rinominato fa righe nuove. Chi è «Solo questo use case» riceve righe `miglioramento` che la sua campanella non mostra. Le proposte al modello sono di tutto il database: Lateral Space le vede in ogni workspace (scelta 8 del contratto).
 - **Il ritorno indietro.** Una novità in coda per una misura parte con il codice di prima come una domanda nuova (passo 4 qui sopra).

@@ -299,6 +299,23 @@ test("RUNBOOK §10.32: la 0046 dal self-heal, la sonda, a mano solo di riserva, 
   assert.doesNotMatch(section, /### 10\.31 /, "la 8.3b è la §10.32: la §10.31 è il rilascio Slack");
 });
 
+test("(B6b) RUNBOOK §10.32, il valore misurato: quanti use case in uso il mantenimento nuovo tocca, prima del deploy; i mesi a metà", () => {
+  const start = runbook.indexOf("### 10.32 ");
+  const next = runbook.indexOf("\n### ", start + 1);
+  const section = runbook.slice(start, next === -1 ? undefined : next);
+  // B3-4: il fatto del 20/12 e la lettura per contarli, in sola lettura, solo conteggi.
+  assert.match(section, /20\/12\/2026[^\n]*0 use case «In uso»/);
+  const before = section.slice(section.indexOf("**Prima del deploy:**"), section.indexOf("**Ritorno indietro:**"));
+  const sizing = /```sql\n(SELECT count\(\*\) AS in_uso[\s\S]*?)\n```/.exec(before)?.[1] ?? "";
+  assert.ok(sizing, "la lettura che conta gli use case in uso sta in «Prima del deploy»");
+  assert.match(sizing, /^SELECT /);
+  assert.doesNotMatch(sizing, /\b(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE|TRUNCATE|GRANT)\b/i, "solo lettura");
+  assert.doesNotMatch(sizing, /\b(title|name|email|code)\b/i, "solo conteggi: mai un nome o un codice di un cliente");
+  for (const column of ["u.status = 'implemented'", "p.status = 'approvato'", "p.monthly_cost_eur", "use_case_agent_runs"]) assert.ok(sizing.includes(column), column);
+  // B3-9: un mese con l'agente al lavoro solo per una parte conta come un mese intero.
+  assert.match(section, /conta come un mese intero/);
+});
+
 test("vercel.json: il ramo della 8.3b e i rami dei pacchetti non si pubblicano (le anteprime usano il database di produzione)", () => {
   const off = vercel.git?.deploymentEnabled ?? {};
   for (const branch of ["feat/rilascio-8-3b", "feat/8-3b-misura", "feat/8-3b-valore", "feat/8-3b-ricette", "feat/8-3b-miglioramenti"]) {
