@@ -184,7 +184,8 @@ $E env UC_TEST_PG_PORT=55479 UC_TEST_PG_DB=hub_<id> node --no-warnings scripts/u
 - **`unbundle misura [<ID>] [--mese 2027-03]`**: `GET /api/cli/misura`; con un Unbundle di prima (404) la CLI dice che la
   funzione non c'è ancora.
 - `agent.yaml`: `misure.benefici` c'è già dalla 8.3a (le impostazioni di main, `use_case_agent_settings.benefits`).
-- `AGENT_FACTORY_TEMPLATE_VERSION` sale nello stesso rilascio del modello che porta questi comandi, mai prima.
+- `AGENT_FACTORY_TEMPLATE_VERSION` sale nello stesso rilascio del modello che porta questi comandi, mai prima. (B6) La 8.3b serve
+  già la 1.13.0, i profili (sul main del modello dal 13/12/2026): non porta questi comandi, che arrivano con una versione dopo.
 
 ## 6. Le scelte prese qui (dove la specifica lasciava aperto)
 

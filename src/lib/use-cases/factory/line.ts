@@ -46,8 +46,15 @@ import type { Step } from "../esercizio/vocab.ts";
  * dal commit di base. Sul main del modello dal 12/12/2026 (PR #16, con la 1.11.1). Nessun campo nuovo verso Unbundle: la
  * ricetta del progetto è quella della 8.3a. «unbundle aggiorna» elenca le righe nuove di CODEOWNERS (ricette, catalogo,
  * STANDARD, componenti) che una persona di Lateral Space aggiunge a mano.
+ * (Profili) La 1.13.0: i profili LangGraph (TypeScript), Claude Agent SDK e Claude Cowork, con lo scheletro, i componenti
+ * e i controlli di `doctor`; le loro dipendenze solo nelle famiglie che li usano (`npm run profili`). Sul main del modello
+ * dal 13/12/2026 (PR #18, con la 1.12.1 di `setup <ID> approva`, che Unbundle serve già). Nessun campo nuovo verso
+ * Unbundle: i cinque profili c'erano già (`PROFILES`, `FACTORY_FRAMEWORKS`), e Cowork lavora al più al gradino 2 con l'MCP
+ * dell'agente della 8.3a (`/api/agente/mcp`). «unbundle aggiorna» elenca la riga nuova di CODEOWNERS (il
+ * `plugin/.mcp.json` di ogni caso, il connettore di un caso Cowork) che una persona di Lateral Space aggiunge a mano.
+ * Le skill `migliora` e `ricetta` e `unbundle misura` (8.3b) arrivano con una versione dopo questa.
  */
-export const AGENT_FACTORY_TEMPLATE_VERSION = "1.12.0";
+export const AGENT_FACTORY_TEMPLATE_VERSION = "1.13.0";
 
 /** (8.0c) Il repository modello dell'Agent Factory: non è mai il repository di un cliente, per nessuno. */
 export const AGENT_FACTORY_TEMPLATE_REPO = "Voltaen/agent-factory-modello";
