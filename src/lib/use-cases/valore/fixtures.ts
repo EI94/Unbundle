@@ -374,7 +374,7 @@ export const FIXTURE_VALUE_TODOS: readonly ValueTodo[] = Object.freeze([
     useCaseId: caseOf("XX-0012").useCaseId,
     text: "Il costo vero è il 40 % sopra la stima da 2 mesi: aggiorna «Benefici e costi».",
     button: "Aggiorna la stima",
-    href: `/dashboard/${FIXTURE_WORKSPACE_ID}/use-cases/${caseOf("XX-0012").useCaseId}?capitolo=valore`,
+    href: `/dashboard/${FIXTURE_WORKSPACE_ID}/use-cases/${caseOf("XX-0012").useCaseId}?capitolo=valutazione`,
   },
   {
     kind: "valore_migliora",

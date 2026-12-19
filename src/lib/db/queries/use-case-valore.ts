@@ -19,15 +19,14 @@
  */
 import type { UcExecutor } from "../uc-executor.ts";
 import type { Result } from "../../uc/types.ts";
-import { cast, raw, toStatement, ucSql } from "../../uc/sql/statement.ts";
+import { cast, raw, toStatement, ucSql, type SqlFragment } from "../../uc/sql/statement.ts";
 import { rowNumber, rowString } from "../../uc/sql/readiness.ts";
 import { romeToday } from "../../use-cases/quarter.ts";
 import type { IsoDate } from "../../use-cases/types.ts";
 import type { MeasuredValue, MonthCode, ValueTodo, ValueTodoInput } from "../../use-cases/valore/contract.ts";
-import { costOverEstimate, costTodoText, effectiveUsdEurRate, maintenanceEstimateEurYear, measuredYear, usdToEur, wholeMonthsBefore } from "../../use-cases/valore/misurato.ts";
+import { costOverEstimate, costTodoText, effectiveUsdEurRate, measuredYear, usdToEur, wholeMonthsBefore } from "../../use-cases/valore/misurato.ts";
 import { valueMeasureColumns, valueMeasureFromRow } from "../../use-cases/valore/rows.ts";
 import { CONFIRMED_MEASURE_STATUSES, MEASURED_MONTHS_WINDOW, USD_EUR_RATE_LIMITS } from "../../use-cases/valore/vocab.ts";
-import { parseValueModel } from "../../use-cases/value-model.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
 import { valoreStoreReady } from "./use-case-valore-ready.ts";
 
@@ -150,12 +149,20 @@ export interface ProgramExerciseRead {
   projectMonthlyEur: Map<string, number>;
 }
 
-/** La stima al mese dell'ultimo progetto approvato di ogni use case dato (la 0030). */
+/**
+ * (B6b) La stima al mese dello use case `useCase` del workspace `workspace` (due colonne della query che la usa):
+ * `monthly_cost_eur` dell'ultimo progetto approvato (la 0030), null senza. È la stima di «Costa più del previsto»
+ * (`loadExerciseFacts`, la 8.3a), della voce `valore_costo` e del mantenimento del «Programma»: «sopra la stima» vuol dire
+ * la stessa cosa ovunque.
+ */
+export function projectMonthlyEstimateSql(workspace: SqlFragment, useCase: SqlFragment): SqlFragment {
+  return ucSql`(SELECT p.monthly_cost_eur::float8 FROM use_case_projects p WHERE p.workspace_id = ${workspace} AND p.use_case_id = ${useCase} AND p.status = 'approvato' ORDER BY p.version DESC LIMIT 1)`;
+}
+
+/** La stima al mese di ogni use case dato (`projectMonthlyEstimateSql`). */
 function projectEstimatesSql(workspaceId: string, ids: readonly string[]) {
-  return toStatement(ucSql`SELECT DISTINCT ON (p.use_case_id) p.use_case_id, p.monthly_cost_eur::float8 AS monthly
-FROM use_case_projects p
-WHERE p.workspace_id = ${cast(workspaceId, "uuid")} AND p.use_case_id = ANY(${cast([...ids], "uuid[]")}) AND p.status = 'approvato'
-ORDER BY p.use_case_id, p.version DESC`);
+  return toStatement(ucSql`SELECT u.id AS use_case_id, ${projectMonthlyEstimateSql(raw("u.workspace_id"), raw("u.id"))} AS monthly
+FROM use_cases u WHERE u.workspace_id = ${cast(workspaceId, "uuid")} AND u.id = ANY(${cast([...ids], "uuid[]")})`);
 }
 
 function projectEstimatesFrom(rows: readonly Record<string, unknown>[]): Map<string, number> {
@@ -193,9 +200,9 @@ export const COST_TODO_BUTTON = "Aggiorna la stima";
 /**
  * Cucitura con B4: la voce `valore_costo` di «Da fare per te», al responsabile del caso (`ls_lead` nel dossier dello use
  * case): «Il costo vero è il 40 % sopra la stima da 2 mesi: aggiorna «Benefici e costi».» quando gli ultimi mesi interi, due
- * o più di fila, costano oltre la soglia di «Costa più del previsto» (`costOverEstimate`). La stima è quella del
- * mantenimento: il costo all'anno di «Benefici e costi», altrimenti la stima al mese del progetto approvato. Solo i casi di
- * `input.cases`. Risponde `[]` con la 0046 o la 0045 non pronte.
+ * o più di fila, costano oltre la soglia di «Costa più del previsto» (`costOverEstimate`). (B6b) La stima è quella di
+ * «Costa più del previsto»: la stima al mese del progetto approvato (`projectMonthlyEstimateSql`), mai un'altra cifra; il
+ * link porta a «Valutazione del team». Solo i casi di `input.cases`. Risponde `[]` con la 0046 o la 0045 non pronte.
  */
 export async function costTodos(executor: UcExecutor, input: ValueTodoInput): Promise<ValueTodo[]> {
   const ids = uuids(input.cases.map((c) => c.useCaseId));
@@ -210,21 +217,14 @@ WHERE c.workspace_id = ${ws} AND c.portfolio_use_case_id = ANY(${cast(ids, "uuid
   if (led.length === 0) return [];
   const today = romeToday(input.now);
   const window = wholeMonthsBefore(today, MEASURED_MONTHS_WINDOW);
-  const [rate, runs, projects, models] = await executor.batch([
-    rateSql(input.workspaceId),
-    runCostsSql(input.workspaceId, led, window, today),
-    projectEstimatesSql(input.workspaceId, led),
-    toStatement(ucSql`SELECT u.id AS use_case_id, u.value_model FROM use_cases u WHERE u.workspace_id = ${ws} AND u.id = ANY(${cast(led, "uuid[]")})`),
-  ]);
+  const [rate, runs, projects] = await executor.batch([rateSql(input.workspaceId), runCostsSql(input.workspaceId, led, window, today), projectEstimatesSql(input.workspaceId, led)]);
   const usdEur = effectiveUsdEurRate(rateFrom(rate[0])).rate;
   const runCosts = runCostsFrom(runs);
   const project = projectEstimatesFrom(projects);
-  const modelRun = new Map<string, number | null>(models.map((r) => [String(r.use_case_id).toLowerCase(), parseValueModel(r.value_model)?.costs?.runCostEurYear ?? null]));
   const out: ValueTodo[] = [];
   for (const useCaseId of led) {
-    const estimateEurYear = maintenanceEstimateEurYear({ modelRunEurYear: modelRun.get(useCaseId) ?? null, projectMonthlyEur: project.get(useCaseId) ?? null });
     const over = costOverEstimate({
-      estimateMonthlyEur: estimateEurYear === null ? null : estimateEurYear / 12,
+      estimateMonthlyEur: project.get(useCaseId) ?? null,
       runCostEurByMonth: (runCosts.get(useCaseId) ?? []).map((c) => ({ month: c.month, eur: usdToEur(c.usd, usdEur) })),
       today,
     });
@@ -235,7 +235,7 @@ WHERE c.workspace_id = ${ws} AND c.portfolio_use_case_id = ANY(${cast(ids, "uuid
       useCaseId: original,
       text: costTodoText(over),
       button: COST_TODO_BUTTON,
-      href: `/dashboard/${input.workspaceId}/use-cases/${original}?capitolo=valore`,
+      href: `/dashboard/${input.workspaceId}/use-cases/${original}?capitolo=valutazione`,
     });
   }
   return out;

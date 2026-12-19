@@ -50,6 +50,7 @@ import { loadBuilderScope, NO_EXTERNAL_BUILDERS, type BuilderScope } from "./use
 import { EXERCISE_AUDIENCE, exerciseEmailSql, exerciseNoticeSql, type ExerciseTarget } from "./use-case-esercizio-notify.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
 import { g3Statements } from "./use-case-esercizio-gates.ts";
+import { projectMonthlyEstimateSql } from "./use-case-valore.ts";
 
 export { esercizioStoreReady };
 
@@ -152,7 +153,7 @@ export async function loadExerciseFacts(executor: UcExecutor, target: ExerciseTa
   s.ready_notified_step, s.trial_notified,
   st.commit_sha, st.template_version AS settings_template, st.recipe, st.profile, st.fallback_step, st.target_step, st.limits, st.step_thresholds, st.alert_thresholds, st.judges AS judge_settings, st.trace_base,
   EXISTS (SELECT 1 FROM uc_case_members m WHERE m.case_id = c.id AND m.role = 'ai_board') AS board_in_team,
-  (SELECT p.monthly_cost_eur::float8 FROM use_case_projects p WHERE p.workspace_id = u.workspace_id AND p.use_case_id = u.id AND p.status = 'approvato' ORDER BY p.version DESC LIMIT 1) AS estimate_eur,
+  ${projectMonthlyEstimateSql(raw("u.workspace_id"), raw("u.id"))} AS estimate_eur,
   (SELECT max(r.occurred_at) FROM use_case_agent_runs r WHERE ${runsOf}) AS last_run_at,
   (SELECT coalesce(sum(j.cost_usd), 0)::float8 FROM use_case_judgments j WHERE j.workspace_id = ${ws} AND j.use_case_id = ${uc}
      AND j.created_at >= (date_trunc('month', ${at} AT TIME ZONE 'Europe/Rome') AT TIME ZONE 'Europe/Rome')) AS month_judges

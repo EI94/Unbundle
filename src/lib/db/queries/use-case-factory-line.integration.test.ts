@@ -220,7 +220,7 @@ test("le voci `valore_*`: chieste sui casi della pagina; solo quelle dei suoi ca
       caseId: dossier.get("XX-0012"),
       button: "Aggiorna la stima",
       text: fixtureTodo("valore_costo").text,
-      path: scheda("XX-0012", "valore"),
+      path: scheda("XX-0012", "valutazione"),
       count: null,
     },
   ]);
