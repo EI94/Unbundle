@@ -92,7 +92,10 @@ function centsOrNull(value: number | null | undefined): number | null {
 
 export interface ValueOutput {
   word: ValueFigure["word"];
-  /** «Alto», «Medio», «Basso»; con «Benefici e costi» senza beneficio contato «da misurare» o «qualitativo»; altrimenti «da stimare». */
+  /**
+   * «Alto», «Medio», «Basso»; con «Benefici e costi» senza beneficio contato «da misurare» o «qualitativo»; (B6b) senza
+   * parola ma con il valore misurato in esercizio «misurato», mai «da misurare» accanto alla cifra; altrimenti «da stimare».
+   */
   wordLabel: string;
   score: number | null;
   source: ValueFigure["source"];
