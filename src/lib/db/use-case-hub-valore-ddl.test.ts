@@ -303,6 +303,9 @@ test("RUNBOOK §10.32: la 0046 dal self-heal, la sonda, a mano solo di riserva, 
   assert.match(rollback, /un giro del cron dei referenti o un «Chiedi di nuovo»/);
   assert.match(rollback, /Le richieste con la sola misura già completate restano/);
   assert.match(rollback, /^3\. Promote del deploy di prima, un passo su Vercel\. Subito dopo, di nuovo il passo 1 e il passo 2\./m);
+  // (B6b) «Nessuna risposta» solo con qualcosa di aperto oltre alla misura; la prima misura conta dal primo «In rodaggio».
+  assert.match(section, /né «Nessuna risposta» all'ultimo promemoria \(nemmeno una richiesta con domande, quando resta aperta solo la misura\)/);
+  assert.match(section, /dossier «In rodaggio» prima delle sintesi di prova di dicembre: contano dal primo «In rodaggio»/);
   // (B6) La sezione intera: che cosa cambia per pacchetto, prima e dopo il deploy, i rischi che restano.
   for (const part of ["**Che cosa cambia:**", "**Prima del deploy:**", "**Ritorno indietro:**", "**Dopo il deploy, a mano**", "**Rischi residui:**"]) assert.ok(section.includes(part), part);
   for (const pkg of ["(B2)", "(B3)", "(B4)", "(B5)"]) assert.ok(section.includes(pkg), pkg);
