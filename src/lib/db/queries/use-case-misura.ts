@@ -728,6 +728,11 @@ LIMIT ${cast(pageSize, "int")}`),
           continue;
         }
         try {
+          // (B6b) La richiesta viva del referente qui non ha ancora mandato la sua prima e-mail (parte con l'invio, poco dopo): la
+          // misura aspetta il giro dopo ed entra con la sua novità. La prima e-mail non la conterebbe tra le domande, ma quella
+          // della richiesta al referente, al limite delle parole del modello, non ha posto per dirla.
+          const live = await readLiveRequest(executor, workspaceId, useCaseId, contactId);
+          if (live && live.sentAt === null) continue;
           const asked = await askMonth(executor, { workspaceId, useCaseId }, month, contactId, { kind: "sistema" }, now);
           if (asked.ok) {
             if (asked.value.joined) counts.joined++;

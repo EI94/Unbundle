@@ -76,6 +76,8 @@ export const MEASURE_TEXT = Object.freeze({
     leadEuro: "Ti chiediamo quanto ha portato a {mese} l'agente del caso d'uso «{caso}»: bastano due tocchi.",
     /** (B2) La misura entra in una richiesta già aperta: l'e-mail della novità, con lo stesso link. */
     news: "C'è la misura di {mese} da confermare per il caso d'uso «{caso}»: la trovi con lo stesso link.",
+    /** (B6b) La misura entrata in una richiesta di domande prima della sua prima e-mail: la riga dopo le domande. */
+    also: "C'è anche la misura di {mese} da confermare.",
   }),
   /** «Esercizio» › «Misura del mese», nel progetto dell'agente. */
   panel: Object.freeze({

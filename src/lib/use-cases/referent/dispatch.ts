@@ -291,6 +291,12 @@ export function planReferentDelivery(
     if (req.selfRequest) return cancel("referente_sei_tu");
     const replyTo = replyToOf(req);
     const replyToKnown = replyTo !== null;
+    // (Rilascio 8.3b) La misura del mese entrata prima della prima e-mail conta in `openItems`, ma non è «una domanda»: le
+    // domande sono le altre. Senza altre domande (e senza la conferma) l'e-mail è quella della misura; con le domande la dice
+    // a parte. Nella richiesta al referente, al limite delle parole del modello, la misura sta solo nella pagina.
+    const measure = req.measure && !req.referentRequest ? req.measure : null;
+    const questions = Math.max(0, openQuestionsOf(req) - Math.max(0, req.measure?.open ?? 0));
+    const measureOnly = measure !== null && (measure.only || questions === 0);
     return {
       action: "send",
       to,
@@ -302,7 +308,7 @@ export function planReferentDelivery(
         company: f.company,
         useCase: req.useCase,
         requesterName: req.requesterName,
-        questions: openQuestionsOf(req),
+        questions,
         message: req.message,
         expiresAt: req.expiresAt,
         link: linkOf(links, req.id),
@@ -310,9 +316,9 @@ export function planReferentDelivery(
         cardLink: cardLinkOf(e, f, req, o.origin),
         accountNotice: accountNoticeOf(f),
         // (Rilascio 8.3b) Una richiesta che porta solo la misura del mese: il modello `richiesta` con il testo della misura.
-        kind: req.referentRequest ? "referente" : req.measure?.only ? "misura" : "domande",
+        kind: req.referentRequest ? "referente" : measureOnly ? "misura" : "domande",
         fillInQuestions: Math.max(0, req.fillInQuestions ?? 0),
-        ...(req.measure?.only && !req.referentRequest ? { measure: { month: req.measure.month, work: req.measure.work, unit: req.measure.unit } } : {}),
+        ...(measure ? { measure: { month: measure.month, work: measure.work, unit: measure.unit } } : {}),
       }),
       after: [{ requestId: req.id, reminder: null, first: true, manual: false }],
     };

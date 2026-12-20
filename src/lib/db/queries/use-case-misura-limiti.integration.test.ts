@@ -250,6 +250,15 @@ before(async () => {
   await addCase("ultimo", { live: true });
   // (B2-8) La novità dice il mese entrato, non il più recente ancora aperto.
   await addCase("mesi", { live: true });
+  // (B2-8) La richiesta viva del referente non è ancora partita: la misura aspetta la sua prima e-mail.
+  const first = await addCase("primo-invio", { live: true });
+  await q(`UPDATE use_case_referent_requests SET sent_at = NULL, last_email_at = NULL WHERE id = $1`, [first.live]);
+  await q(`INSERT INTO use_case_referent_emails (workspace_id, contact_id, request_id, template, dedupe_key) VALUES ($1, $2, $3, 'richiesta', $4)`, [
+    ids.ws,
+    first.contact,
+    first.live,
+    `ric:${first.live}:1`,
+  ]);
 
   // Il cron di dicembre: prepara e chiede (le misure entrano nelle richieste vive, le novità sono in coda).
   await misura.runMeasureCron(exec, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"] });
@@ -523,4 +532,15 @@ test("(B2-8) la novità dice il mese della misura appena entrata nella richiesta
   assert.match(m.subject, /la misura di novembre per/);
   assert.match(m.text, /C'è la misura di novembre da confermare per il caso d'uso «Fatture mesi»/);
   assert.doesNotMatch(m.text, /dicembre/);
+});
+
+test("(B2-8) la misura non entra in una richiesta viva prima della sua prima e-mail: aspetta il giro dopo, ed entra con la sua novità", opts, async () => {
+  const c = cases["primo-invio"];
+  const rows = async () => q(`SELECT request_id, asked_at IS NOT NULL AS asked FROM use_case_value_measures WHERE use_case_id = $1`, [c.useCase]);
+  assert.deepEqual(await rows(), [{ request_id: null, asked: false }], "preparata, non ancora chiesta: la richiesta non è partita");
+  // La prima e-mail parte (il passo dell'invio dello stesso cron); il giro dopo la misura entra, con la novità che la dice.
+  await q(`UPDATE use_case_referent_requests SET sent_at = now() - interval '1 day', last_email_at = now() - interval '1 day' WHERE id = $1`, [c.live]);
+  await misura.runMeasureCron(exec, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"] });
+  assert.deepEqual(await rows(), [{ request_id: c.live, asked: true }]);
+  assert.deepEqual((await newsItem(c.live!))?.new_questions, 1, "la novità della misura in coda");
 });
