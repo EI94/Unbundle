@@ -24,10 +24,13 @@
  *
  * (B2) Le scelte di questo modulo:
  * - **Quali use case:** il dossier da «In rodaggio» in poi (`stabilizzazione`, `in_esercizio`, `misura_roi`; mai sospeso o
- *   chiuso) e lavoro nel mese (`monthWork`: da solo più controllato più di zero). Senza lavoro nessuna riga.
+ *   chiuso) e lavoro nel mese (`monthWork`: da solo più controllato più di zero). Senza lavoro nessuna riga. (B6b) Il lavoro
+ *   conta dal primo «In rodaggio» del dossier (la Storia del dossier, `uc_events`): quello di prima è collaudo.
  * - **I minuti di prima:** la conferma inviata più recente della 5.1 per quella voce («Sì»: i minuti del team che il
  *   referente ha visto; «È di meno»/«È di più»: i suoi minuti, se li ha scritti), con il suo giorno; senza, i minuti della
- *   stima del team. **I minuti di adesso:** quelli dell'ultimo mese che conta della stessa voce; la prima volta nessuno.
+ *   stima del team. (B6b) Il giorno («lo avevi confermato il …») resta solo quando la misura si chiede a chi ha confermato
+ *   quella voce quel giorno (`attachSql`): a un referente nuovo i minuti arrivano senza. **I minuti di adesso:** quelli
+ *   dell'ultimo mese che conta della stessa voce; la prima volta nessuno.
  * - **Il referente:** la persona della richiesta al referente più recente (R*, come la scheda), se non è revocata e il
  *   contatto è attivo, con l'email e non cancellato. Senza referente la misura resta `proposta` senza richiesta («Da fare per
  *   te»: `valore_referente`); il giro dopo la chiede appena c'è.
@@ -92,6 +95,7 @@ import {
 import { valueMeasureColumns, valueMeasureFromRow } from "../../use-cases/valore/rows.ts";
 import { MEASURE_LINK_DAYS, MEASURE_LIMITS, NO_ANSWER_TODO_MONTHS } from "../../use-cases/valore/vocab.ts";
 import type { CliMisuraResponse, MonthCode, RispondiMisuraBody, RispondiMisuraValue, ValueMeasureRow, ValueTodo, ValueTodoInput } from "../../use-cases/valore/contract.ts";
+import { logSafeError } from "../../log/safe-error.ts";
 import { loadSubprocessorAck } from "./uc-subprocessors.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
 import { valoreStoreReady } from "./use-case-valore-ready.ts";
@@ -114,18 +118,29 @@ export interface MeasureCronCounts {
   noReferent: number;
   /** Le misure passate a `senza_risposta` (richiesta scaduta o revocata). */
   unanswered: number;
+  /** (B6b) Gli use case che il passo non è riuscito a preparare o a chiedere (il giro dopo riprova): vanno in `errors` del cron. */
+  errors: number;
 }
 
 /** (B2) Un rifiuto con il campo (`dati_non_validi`): si usa anche come `Result` (il campo è in più). */
 export type MeasureResult<T> = { ok: true; value: T } | { ok: false; code: string; message: string; field?: string };
 
-const ZERO_COUNTS: MeasureCronCounts = Object.freeze({ prepared: 0, requests: 0, joined: 0, noReferent: 0, unanswered: 0 });
+const ZERO_COUNTS: MeasureCronCounts = Object.freeze({ prepared: 0, requests: 0, joined: 0, noReferent: 0, unanswered: 0, errors: 0 });
 
 /** I dossier con l'agente al lavoro: da «In rodaggio» in poi, mai sospesi o chiusi. */
 export const MEASURED_CASE_STATUSES = Object.freeze(["stabilizzazione", "in_esercizio", "misura_roi"] as const);
 
-/** Use case letti per giro del cron, al massimo (i restanti al giro dopo: la preparazione è idempotente). */
+/** Use case letti per pagina del cron: le pagine vanno in ordine di use case, fino in fondo. */
 const CRON_BATCH = 200;
+/** Le pagine di un passo del cron, al massimo: gli use case oltre aspettano il giro dopo (preparare e chiedere si ripetono). */
+const CRON_PAGES = 50;
+/** L'inizio delle pagine: prima di ogni use case. */
+const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+
+/** (B6b) Un caso che il passo del cron non riesce a preparare o a chiedere: nel log solo il codice, mai id o testi. */
+function logMeasureFailure(event: "misura_non_preparata" | "misura_non_chiesta", error: unknown): void {
+  logSafeError("use-case.misura", event, error);
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
@@ -170,12 +185,41 @@ export function openMeasuresJsonSql(request: string): SqlFragment {
   FROM use_case_value_measures jm WHERE jm.request_id = ${request}.id AND jm.status = 'proposta')`);
 }
 
-/** (B2) La richiesta `r` porta solo la misura: misure sue, nessuna domanda, nessuna conferma (la regola del ritorno indietro). */
+/**
+ * (B2) La richiesta `r` è della misura del mese: nessuna domanda, nessuna conferma della 5.1. Solo la misura fa richieste
+ * così («Chiedi al referente» ne fa sempre con una domanda o con la conferma), e lo restano anche quando «Chiedi di nuovo»
+ * ha ripreso le loro misure (le righe tornano senza richiesta): né «Cosa serve» né «Nessuna risposta» le contano. Solo la
+ * SQL del ritorno indietro (`VALORE_ROLLBACK_REVOKE_SQL`) vuole anche le misure (`EXISTS`): revoca le richieste vive che ne
+ * portano.
+ */
 export function measureOnlySql(request: string): SqlFragment {
   if (!ALIAS.test(request)) throw new Error("Alias non valido");
-  return raw(`(EXISTS (SELECT 1 FROM use_case_value_measures xm WHERE xm.request_id = ${request}.id)
-    AND NOT EXISTS (SELECT 1 FROM use_case_referent_request_items xi WHERE xi.request_id = ${request}.id)
+  return raw(`(NOT EXISTS (SELECT 1 FROM use_case_referent_request_items xi WHERE xi.request_id = ${request}.id)
     AND NOT EXISTS (SELECT 1 FROM use_case_referent_checks xk WHERE xk.request_id = ${request}.id))`);
+}
+
+const COLUMN = /^[a-z][a-z0-9_]{0,19}\.[a-z][a-z0-9_]{0,40}$/;
+
+/**
+ * (B2) Per la voce «nuove» di un promemoria: le misure entrate nella richiesta `r` dalla nascita della sua e-mail (`since`,
+ * una colonna) e dopo il primo invio della richiesta (quelle di prima le ha dette la prima e-mail). Tutte, qualunque sia il
+ * loro stato (`open` false: una misura già risposta non è più una novità), o solo quelle ancora da rispondere. Solo con la
+ * 0046 pronta.
+ */
+export function measureNewsCountSql(request: string, since: string, o: { open: boolean }): SqlFragment {
+  if (!ALIAS.test(request) || !COLUMN.test(since)) throw new Error("Alias non valido");
+  const open = o.open ? " AND nm.status = 'proposta'" : "";
+  return raw(`(SELECT count(*)::int FROM use_case_value_measures nm WHERE nm.request_id = ${request}.id${open} AND nm.asked_at >= ${since} AND nm.asked_at > ${request}.sent_at)`);
+}
+
+/**
+ * (B6b) Il mese della novità di {@link measureNewsCountSql}: il più recente tra le misure ancora aperte entrate dalla nascita
+ * dell'e-mail, non tra tutte quelle aperte («Chiedi di nuovo» porta un mese vecchio in una richiesta che ne ha uno più
+ * nuovo). Null senza novità aperte.
+ */
+export function measureNewsMonthSql(request: string, since: string): SqlFragment {
+  if (!ALIAS.test(request) || !COLUMN.test(since)) throw new Error("Alias non valido");
+  return raw(`(SELECT max(nm.month) FROM use_case_value_measures nm WHERE nm.request_id = ${request}.id AND nm.status = 'proposta' AND nm.asked_at >= ${since} AND nm.asked_at > ${request}.sent_at)`);
 }
 
 /** Una misura aperta nell'e-mail: il mese, la voce, il tipo, il lavoro, quando è entrata nella richiesta. */
@@ -267,6 +311,8 @@ interface Candidate {
   valueModel: unknown;
   benefits: string[] | null;
   config: unknown;
+  /** Da quando conta il lavoro del mese: l'inizio del mese, o il primo «In rodaggio» se è dopo. */
+  since: Date;
 }
 
 const HUMAN = new Set<string>(HUMAN_OUTCOMES);
@@ -378,37 +424,66 @@ export function preparedRows(i: {
   });
 }
 
-/** Prepara le misure del mese per gli use case con l'agente al lavoro; le righe che ci sono già restano come sono. */
-async function prepareMonth(executor: UcExecutor, month: MonthCode, now: Date): Promise<number> {
+/**
+ * Prepara le misure del mese per gli use case con l'agente al lavoro; le righe che ci sono già restano come sono. Va per
+ * pagine, in ordine di use case (`after`), fino in fondo: uno use case che non dà righe (lavoro che non conta, nessun
+ * beneficio da misurare) resta da preparare, ma non tiene fermi quelli dopo. Uno che non si scrive (un vincolo, una corsa) si
+ * conta in `errors`, con il codice nel log, e non ferma gli altri: il giro dopo riprova.
+ *
+ * (B6b) Il lavoro del mese conta solo dal primo «In rodaggio» del dossier (`since`: il primo passaggio a una fase misurata
+ * in `uc_events`, `caso.stato_cambiato`): le esecuzioni di prima sono collaudo, non esercizio. Uno use case arrivato «In
+ * rodaggio» dopo il mese non ha la misura di quel mese. Senza il passaggio nella Storia (un dossier messo nella fase a mano,
+ * fuori dalle transizioni) conta tutto il mese.
+ */
+async function prepareMonth(executor: UcExecutor, month: MonthCode, now: Date, counts: MeasureCronCounts, pageSize: number): Promise<void> {
   const start = cast(monthStart(month).toISOString(), "timestamptz");
   const end = cast(monthStart(nextMonth(month)).toISOString(), "timestamptz");
-  const [candidateRows] = await executor.batch([
-    toStatement(ucSql`SELECT u.id AS use_case_id, u.workspace_id, u.value_model, s.benefits, sm.config
+  const measured = cast([...MEASURED_CASE_STATUSES], "text[]");
+  let after = NIL_UUID;
+  for (let page = 0; page < CRON_PAGES; page++) {
+    const [candidateRows] = await executor.batch([
+      toStatement(ucSql`SELECT DISTINCT ON (u.id) u.id AS use_case_id, u.workspace_id, u.value_model, s.benefits, sm.config, x.since
 FROM uc_cases c
 JOIN use_cases u ON u.id = c.portfolio_use_case_id AND u.workspace_id = c.workspace_id
+CROSS JOIN LATERAL (SELECT greatest(${start}, (SELECT min(e.created_at) FROM uc_events e
+  WHERE e.case_id = c.id AND e.workspace_id = c.workspace_id AND e.event_type = 'caso.stato_cambiato' AND e.to_state = ANY(${measured}))) AS since) x
 LEFT JOIN use_case_agent_settings s ON s.use_case_id = u.id AND s.workspace_id = u.workspace_id
 LEFT JOIN workspace_scoring_models sm ON sm.workspace_id = u.workspace_id
-WHERE c.status = ANY(${cast([...MEASURED_CASE_STATUSES], "text[]")})
-  AND EXISTS (SELECT 1 FROM use_case_agent_runs ar WHERE ar.use_case_id = u.id AND ar.occurred_at >= ${start} AND ar.occurred_at < ${end})
+WHERE c.status = ANY(${measured}) AND u.id > ${cast(after, "uuid")}
+  AND EXISTS (SELECT 1 FROM use_case_agent_runs ar WHERE ar.use_case_id = u.id AND ar.occurred_at >= x.since AND ar.occurred_at < ${end})
   AND NOT EXISTS (SELECT 1 FROM use_case_value_measures vm WHERE vm.use_case_id = u.id AND vm.month = ${cast(month, "text")})
-ORDER BY u.id
-LIMIT ${cast(CRON_BATCH, "int")}`),
-  ]);
-  const candidates: Candidate[] = candidateRows.map((r) => ({
-    workspaceId: String(r.workspace_id).toLowerCase(),
-    useCaseId: String(r.use_case_id).toLowerCase(),
-    valueModel: rowJson(r.value_model),
-    benefits: Array.isArray(rowJson(r.benefits)) ? (rowJson<unknown[]>(r.benefits) ?? []).filter((x): x is string => typeof x === "string") : null,
-    config: rowJson(r.config),
-  }));
-  if (candidates.length === 0) return 0;
+ORDER BY u.id, x.since
+LIMIT ${cast(pageSize, "int")}`),
+    ]);
+    if (candidateRows.length === 0) return;
+    after = String(candidateRows[candidateRows.length - 1].use_case_id).toLowerCase();
+    const candidates: Candidate[] = [];
+    for (const r of candidateRows) {
+      const since = rowDate(r.since);
+      if (!since) continue;
+      candidates.push({
+        workspaceId: String(r.workspace_id).toLowerCase(),
+        useCaseId: String(r.use_case_id).toLowerCase(),
+        valueModel: rowJson(r.value_model),
+        benefits: Array.isArray(rowJson(r.benefits)) ? (rowJson<unknown[]>(r.benefits) ?? []).filter((x): x is string => typeof x === "string") : null,
+        config: rowJson(r.config),
+        since,
+      });
+    }
+    if (candidates.length > 0) await preparePage(executor, month, now, end, candidates, counts);
+    if (candidateRows.length < pageSize) return;
+  }
+}
+
+/** Una pagina di {@link prepareMonth}: il lavoro del mese (dal primo «In rodaggio»), i minuti, le righe di ogni use case. */
+async function preparePage(executor: UcExecutor, month: MonthCode, now: Date, end: SqlFragment, candidates: readonly Candidate[], counts: MeasureCronCounts): Promise<void> {
   const ids = candidates.map((c) => c.useCaseId);
   const [[runRows], confirmed, minutesNow] = await Promise.all([
     executor.batch([
-      toStatement(ucSql`SELECT ar.use_case_id, ar.outcome, ar.human_outcome, ar.step, sum(coalesce(ar.units, 1))::bigint AS units
-FROM use_case_agent_runs ar
-WHERE ar.use_case_id = ANY(${cast(ids, "uuid[]")}) AND ar.occurred_at >= ${start} AND ar.occurred_at < ${end}
-GROUP BY ar.use_case_id, ar.outcome, ar.human_outcome, ar.step`),
+      toStatement(ucSql`SELECT x.use_case_id, ar.outcome, ar.human_outcome, ar.step, sum(coalesce(ar.units, 1))::bigint AS units
+FROM unnest(${cast(ids, "uuid[]")}, ${cast(candidates.map((c) => c.since.toISOString()), "text[]")}::timestamptz[]) AS x(use_case_id, since)
+JOIN use_case_agent_runs ar ON ar.use_case_id = x.use_case_id AND ar.occurred_at >= x.since AND ar.occurred_at < ${end}
+GROUP BY x.use_case_id, ar.outcome, ar.human_outcome, ar.step`),
     ]),
     readConfirmedMinutes(executor, ids),
     readMinutesNow(executor, ids, month),
@@ -420,7 +495,6 @@ GROUP BY ar.use_case_id, ar.outcome, ar.human_outcome, ar.step`),
     const id = String(r.use_case_id).toLowerCase();
     runsByCase.set(id, [...(runsByCase.get(id) ?? []), fact]);
   }
-  let prepared = 0;
   for (const c of candidates) {
     const work = monthWork(runsByCase.get(c.useCaseId) ?? []);
     if (work.alone + work.checked <= 0) continue;
@@ -444,12 +518,13 @@ RETURNING id`),
     );
     try {
       const done = await executor.batch(statements);
-      prepared += done.reduce((n, list) => n + list.length, 0);
-    } catch {
+      counts.prepared += done.reduce((n, list) => n + list.length, 0);
+    } catch (error) {
       // Un caso che non si scrive (un vincolo, una corsa) non ferma gli altri: il giro dopo riprova.
+      counts.errors++;
+      logMeasureFailure("misura_non_preparata", error);
     }
   }
-  return prepared;
 }
 
 /** I giorni (Roma) in cui la persona ha già un promemoria partito o in coda: un'e-mail al giorno. */
@@ -485,10 +560,23 @@ WHERE r.workspace_id = ${cast(workspaceId, "uuid")} AND r.use_case_id = ${cast(u
   return { id: String(r.id).toLowerCase(), expiresAt, sentAt: rowDate(r.sent_at), lastEmailAt: rowDate(r.last_email_at), validLink: rowBool(r.valid_link) };
 }
 
-/** Le misure del mese ancora da chiedere entrano nella richiesta `request` (che deve essere ancora viva). */
-function attachSql(target: MeasureTarget, month: MonthCode, requestId: string): UcStatement {
+/**
+ * Le misure del mese ancora da chiedere entrano nella richiesta `request` (che deve essere ancora viva) della persona
+ * `contactId`. (B6b) Il giorno della conferma dei minuti di prima (`minutes_before_on`, «lo avevi confermato il …») resta
+ * solo se quella persona ha confermato questa voce quel giorno (le stesse conferme della 5.1 di `readConfirmedMinutes`): a un
+ * referente nuovo, o a un'altra persona di «Chiedi di nuovo», i minuti arrivano senza il giorno.
+ */
+function attachSql(target: MeasureTarget, month: MonthCode, requestId: string, contactId: string): UcStatement {
   return toStatement(ucSql`WITH upd AS (
-  UPDATE use_case_value_measures m SET request_id = ${cast(requestId, "uuid")}, asked_at = now(), updated_at = now()
+  UPDATE use_case_value_measures m SET request_id = ${cast(requestId, "uuid")}, asked_at = now(), updated_at = now(),
+    minutes_before_on = CASE WHEN m.minutes_before_on IS NOT NULL AND EXISTS (
+      SELECT 1 FROM use_case_referent_checks k JOIN use_case_referent_requests kr ON kr.id = k.request_id AND kr.workspace_id = k.workspace_id
+      WHERE k.use_case_id = m.use_case_id AND kr.contact_id = ${cast(contactId, "uuid")} AND k.submitted_at IS NOT NULL AND k.purged_at IS NULL
+        AND (k.submitted_at AT TIME ZONE 'Europe/Rome')::date = m.minutes_before_on
+        AND (EXISTS (SELECT 1 FROM use_case_referent_check_benefits b WHERE b.request_id = k.request_id AND b.component_key = m.benefit_key
+               AND b.kind = 'ore' AND b.answer IN ('si', 'meno', 'piu'))
+          OR (NOT k.benefits AND k.team_component_key = m.benefit_key AND k.estimate IN ('si', 'meno', 'piu')))
+    ) THEN m.minutes_before_on END
   WHERE m.workspace_id = ${cast(target.workspaceId, "uuid")} AND m.use_case_id = ${cast(target.useCaseId, "uuid")} AND m.month = ${cast(month, "text")}
     AND m.status = 'proposta' AND m.request_id IS NULL AND m.asked_at IS NULL
     AND EXISTS (SELECT 1 FROM use_case_referent_requests r WHERE r.id = ${cast(requestId, "uuid")} AND r.status = 'inviata' AND r.expires_at > now())
@@ -530,9 +618,13 @@ async function askMonth(
     const statements: UcStatement[] = [
       lockRequestSql(target.workspaceId, live.id),
       ...before,
-      attachSql(target, month, live.id),
+      attachSql(target, month, live.id, contactId),
+      // (B6b) Una richiesta che ha già avuto i suoi due promemoria li fa ripartire da adesso, come una riapertura
+      // (`reopened_at`): la misura che entra ha i suoi promemoria.
       toStatement(ucSql`UPDATE use_case_referent_requests r SET expires_at = greatest(r.expires_at, now() + make_interval(days => ${cast(MEASURE_LINK_DAYS, "int")})),
-  version = r.version + 1
+  version = r.version + 1,
+  reopened_at = CASE WHEN r.reminder_count >= 2 THEN now() ELSE r.reopened_at END,
+  reminder_count = CASE WHEN r.reminder_count >= 2 THEN 0 ELSE r.reminder_count END
 WHERE r.id = ${req} AND r.workspace_id = ${ws} AND r.status = 'inviata'`),
       toStatement(ucSql`UPDATE use_case_referent_tokens t SET expires_at = r.expires_at
 FROM use_case_referent_requests r
@@ -573,7 +665,7 @@ WHERE t.request_id = r.id AND r.id = ${req} AND r.workspace_id = ${ws} AND t.rev
   RETURNING id
 )
 SELECT uc_require((SELECT count(*) FROM ins) = 1, 'richiesta_aperta') AS ok`),
-    attachSql(target, month, requestId),
+    attachSql(target, month, requestId, contactId),
     toStatement(ucSql`INSERT INTO use_case_referent_emails (workspace_id, contact_id, request_id, template, dedupe_key, due_at, scheduled_at)
 VALUES (${ws}, ${cast(contactId, "uuid")}, ${cast(requestId, "uuid")}, 'richiesta', ${cast(`ric:${requestId}:1`, "text")}, now(), now())`),
     referentEventSql({ workspaceId: target.workspaceId, useCaseId: target.useCaseId, code: "inviata", actor }),
@@ -606,37 +698,61 @@ function deliveryGate(env: Readonly<Record<string, string | undefined>>): "ok" |
   return "ok";
 }
 
-/** Le misure del mese preparato ancora da chiedere: ai referenti, nella finestra d'invio. */
-async function askPrepared(executor: UcExecutor, month: MonthCode, env: Readonly<Record<string, string | undefined>>, now: Date, counts: MeasureCronCounts): Promise<void> {
-  const [rows] = await executor.batch([
-    toStatement(ucSql`SELECT DISTINCT m.workspace_id, m.use_case_id FROM use_case_value_measures m
-WHERE m.month = ${cast(month, "text")} AND m.status = 'proposta' AND m.request_id IS NULL AND m.asked_at IS NULL
-LIMIT ${cast(CRON_BATCH, "int")}`),
-  ]);
-  const byWorkspace = new Map<string, string[]>();
-  for (const r of rows) {
-    const ws = String(r.workspace_id).toLowerCase();
-    byWorkspace.set(ws, [...(byWorkspace.get(ws) ?? []), String(r.use_case_id).toLowerCase()]);
-  }
-  for (const [workspaceId, useCaseIds] of byWorkspace) {
-    if ((await workspaceGate(executor, workspaceId, env)) !== "ok") continue;
-    const referents = await readReferents(executor, workspaceId, useCaseIds);
-    for (const useCaseId of useCaseIds) {
-      const contactId = referents.get(useCaseId);
-      if (!contactId) {
-        counts.noReferent++;
-        continue;
-      }
-      try {
-        const asked = await askMonth(executor, { workspaceId, useCaseId }, month, contactId, { kind: "sistema" }, now);
-        if (asked.ok) {
-          if (asked.value.joined) counts.joined++;
-          else counts.requests++;
+/**
+ * Le misure del mese preparato ancora da chiedere: ai referenti, nella finestra d'invio. Va per pagine, in ordine di use case
+ * (`after`), fino in fondo: quelli che non si possono chiedere (senza referente, la funzione spenta, nessun ok ai
+ * sub-responsabili) restano da chiedere, ma non tengono fermi quelli dopo. Una richiesta che non riesce si conta in `errors`,
+ * con il codice nel log, e non ferma le altre: il giro dopo riprova.
+ */
+async function askPrepared(executor: UcExecutor, month: MonthCode, env: Readonly<Record<string, string | undefined>>, now: Date, counts: MeasureCronCounts, pageSize: number): Promise<void> {
+  const gates = new Map<string, Awaited<ReturnType<typeof workspaceGate>>>();
+  let after = NIL_UUID;
+  for (let page = 0; page < CRON_PAGES; page++) {
+    const [rows] = await executor.batch([
+      toStatement(ucSql`SELECT DISTINCT m.use_case_id, m.workspace_id FROM use_case_value_measures m
+WHERE m.month = ${cast(month, "text")} AND m.status = 'proposta' AND m.request_id IS NULL AND m.asked_at IS NULL AND m.use_case_id > ${cast(after, "uuid")}
+ORDER BY m.use_case_id
+LIMIT ${cast(pageSize, "int")}`),
+    ]);
+    if (rows.length === 0) return;
+    after = String(rows[rows.length - 1].use_case_id).toLowerCase();
+    const byWorkspace = new Map<string, string[]>();
+    for (const r of rows) {
+      const ws = String(r.workspace_id).toLowerCase();
+      byWorkspace.set(ws, [...(byWorkspace.get(ws) ?? []), String(r.use_case_id).toLowerCase()]);
+    }
+    for (const [workspaceId, useCaseIds] of byWorkspace) {
+      if (!gates.has(workspaceId)) gates.set(workspaceId, await workspaceGate(executor, workspaceId, env));
+      if (gates.get(workspaceId) !== "ok") continue;
+      const referents = await readReferents(executor, workspaceId, useCaseIds);
+      for (const useCaseId of useCaseIds) {
+        const contactId = referents.get(useCaseId);
+        if (!contactId) {
+          counts.noReferent++;
+          continue;
         }
-      } catch {
-        // Una corsa con un'altra richiesta (l'indice della 0024) o un guasto: il giro dopo riprova.
+        try {
+          // (B6b) La richiesta viva del referente qui non ha ancora mandato la sua prima e-mail (parte con l'invio, poco dopo): la
+          // misura aspetta il giro dopo ed entra con la sua novità. La prima e-mail non la conterebbe tra le domande, ma quella
+          // della richiesta al referente, al limite delle parole del modello, non ha posto per dirla.
+          const live = await readLiveRequest(executor, workspaceId, useCaseId, contactId);
+          if (live && live.sentAt === null) continue;
+          const asked = await askMonth(executor, { workspaceId, useCaseId }, month, contactId, { kind: "sistema" }, now);
+          if (asked.ok) {
+            if (asked.value.joined) counts.joined++;
+            else counts.requests++;
+          } else {
+            // Una corsa con un'altra richiesta (l'indice della 0024) o con un'altra scrittura: il giro dopo riprova.
+            counts.errors++;
+            logMeasureFailure("misura_non_chiesta", { name: asked.code });
+          }
+        } catch (error) {
+          counts.errors++;
+          logMeasureFailure("misura_non_chiesta", error);
+        }
       }
     }
+    if (rows.length < pageSize) return;
   }
 }
 
@@ -645,16 +761,20 @@ LIMIT ${cast(CRON_BATCH, "int")}`),
  * d'invio di Roma, prepara le misure del mese prima per ogni use case con l'agente al lavoro (dossier da «In rodaggio» in
  * poi, e almeno un'esecuzione nel mese) e le richieste; segna `senza_risposta` le misure delle richieste chiuse senza risposta.
  */
-export async function runMeasureCron(executor: UcExecutor, o: { now: Date; env: Readonly<Record<string, string | undefined>>; lsDomains: readonly string[] }): Promise<MeasureCronCounts> {
+export async function runMeasureCron(
+  executor: UcExecutor,
+  o: { now: Date; env: Readonly<Record<string, string | undefined>>; lsDomains: readonly string[]; /** Solo per le prove: gli use case per pagina. */ pageSize?: number },
+): Promise<MeasureCronCounts> {
   void o.lsDomains;
   const counts: MeasureCronCounts = { ...ZERO_COUNTS };
   if (!(await measureStoreReady(executor)) || !(await esercizioStoreReady(executor))) return counts;
+  const pageSize = Math.max(1, Math.min(CRON_BATCH, Math.trunc(o.pageSize ?? CRON_BATCH) || CRON_BATCH));
   const [swept] = await executor.batch([unansweredSweepSql(o.now)]);
   counts.unanswered += swept.length;
   const month = monthToPrepare(o.now);
   if (!month) return counts;
-  counts.prepared += await prepareMonth(executor, month, o.now);
-  if (inRomeSendWindow(o.now) && deliveryGate(o.env) === "ok") await askPrepared(executor, month, o.env, o.now, counts);
+  await prepareMonth(executor, month, o.now, counts, pageSize);
+  if (inRomeSendWindow(o.now) && deliveryGate(o.env) === "ok") await askPrepared(executor, month, o.env, o.now, counts, pageSize);
   return counts;
 }
 
@@ -920,12 +1040,16 @@ LIMIT 2000`),
   return todos;
 }
 
-/** (B2) Le ore di un mese della richiesta per l'e-mail: il primo beneficio «ore» (nell'ordine delle voci) e la sua unità. */
+/**
+ * (B2) Le ore di un mese della richiesta per l'e-mail: il primo beneficio «ore» (nell'ordine delle voci) e la sua unità.
+ * `news`: le misure ancora aperte entrate dopo la nascita dell'e-mail della voce («nuove»), contate nel database
+ * ({@link measureNewsCountSql}); `newsMonth`: il loro mese ({@link measureNewsMonthSql}), quello che l'e-mail «nuove» dice.
+ */
 export function emailMeasureOf(
   open: readonly OpenMeasureFact[],
   valueModel: unknown,
-  o: { onlyMeasures: boolean; emailCreatedAt: Date | null },
-): { month: MonthCode; work: number | null; unit: string | null; open: number; only: boolean; news: number } | null {
+  o: { onlyMeasures: boolean; news: number; newsMonth?: MonthCode | null },
+): { month: MonthCode; work: number | null; unit: string | null; open: number; only: boolean; news: number; newsMonth: MonthCode | null } | null {
   if (open.length === 0) return null;
   const model = parseValueModel(valueModel);
   const order = new Map((model?.components ?? []).map((c, i) => [c.key, i]));
@@ -934,7 +1058,7 @@ export function emailMeasureOf(
   const first = ofMonth.find((m) => m.kind === "ore") ?? null;
   const component = first ? model?.components.find((c) => c.key === first.benefit) : undefined;
   const unit = component && component.kind === "ore" ? shownUnit(component.unit ?? null) : null;
-  const created = o.emailCreatedAt;
-  const news = created ? open.filter((m) => m.askedAt !== null && m.askedAt.getTime() >= created.getTime()).length : 0;
-  return { month, work: first ? first.work : null, unit, open: open.length, only: o.onlyMeasures, news };
+  const news = Number.isFinite(o.news) ? Math.max(0, Math.min(open.length, Math.trunc(o.news))) : 0;
+  const newsMonth = news > 0 && o.newsMonth && open.some((m) => m.month === o.newsMonth) ? o.newsMonth : null;
+  return { month, work: first ? first.work : null, unit, open: open.length, only: o.onlyMeasures, news, newsMonth };
 }

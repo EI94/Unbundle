@@ -113,7 +113,28 @@ export interface ReferentRequestFacts {
    * richiesta porta solo la misura (l'e-mail `richiesta` dice la misura) e quante sono entrate dopo che è nata l'e-mail di
    * questa voce (l'e-mail «nuove» dice la misura). Assente: nessuna misura, o la 0046 non c'è.
    */
-  measure?: { month: MonthCode; work: number | null; unit: string | null; open: number; only: boolean; news: number } | null;
+  measure?: { month: MonthCode; work: number | null; unit: string | null; open: number; only: boolean; news: number; newsMonth?: MonthCode | null } | null;
+  /**
+   * (Rilascio 8.3b) Solo in una voce «nuove»: le novità della richiesta dalla nascita della sua e-mail, dopo il primo invio.
+   * `measures`: le misure del mese entrate nella richiesta, qualunque sia il loro stato; `questions`: le domande aggiunte.
+   * Assente: nessuna misura, o la 0046 non c'è.
+   */
+  news?: { measures: number; questions: number };
+}
+
+/**
+ * (Rilascio 8.3b) Le misure del mese tra le novità di una voce «nuove», che `newQuestions` conta come domande: quante il
+ * referente ha già risposto (o sono chiuse) prima che l'e-mail parta, e quante aspettano ancora. Mai più di quelle che le
+ * domande aggiunte e il filo non spiegano: una misura risposta non toglie la novità di una domanda vera.
+ */
+export function measureNewsOf(r: Pick<ReferentRequestFacts, "item" | "newQuestions" | "news" | "measure">): { answered: number; open: number } {
+  if (r.item?.kind !== "nuove") return { answered: 0, open: 0 };
+  const open = Math.max(0, r.measure?.news ?? 0);
+  if (!r.news) return { answered: 0, open };
+  const thread = Math.max(0, r.item.clarifications ?? 0) + Math.max(0, r.item.replies ?? 0);
+  const fromMeasures = Math.max(0, r.newQuestions - thread - Math.max(0, r.news.questions));
+  const answered = Math.min(fromMeasures, Math.max(0, r.news.measures - open));
+  return { answered, open: Math.min(open, fromMeasures - answered) };
 }
 
 /** (Rilascio 5) Le domande aperte di una richiesta, senza la conferma ancora da inviare e (rilascio 6) senza i chiarimenti. */
@@ -210,6 +231,9 @@ function dropReason(r: ReferentRequestFacts, now: Date): string | null {
   if (!r.live && !reply) return "richiesta_non_viva";
   if (r.openItems <= 0 && !reply) return "nessuna_domanda_aperta";
   if (!item) return "richiesta_non_viva";
+  // (Rilascio 8.3b) Le novità della voce erano solo misure del mese, già risposte: niente da dire.
+  const answeredMeasures = item.kind === "nuove" ? measureNewsOf(r).answered : 0;
+  if (answeredMeasures > 0 && r.newQuestions - answeredMeasures <= 0) return "misura_gia_risposta";
   if (item.kind === "primo" && (r.reminderCount !== 0 || item.alreadySent)) return "promemoria_gia_fatto";
   if (item.kind === "ultimo" && (r.reminderCount !== 1 || item.alreadySent)) return "promemoria_gia_fatto";
   if (r.selfRequest) return "referente_sei_tu";
@@ -267,6 +291,12 @@ export function planReferentDelivery(
     if (req.selfRequest) return cancel("referente_sei_tu");
     const replyTo = replyToOf(req);
     const replyToKnown = replyTo !== null;
+    // (Rilascio 8.3b) La misura del mese entrata prima della prima e-mail conta in `openItems`, ma non è «una domanda»: le
+    // domande sono le altre. Senza altre domande (e senza la conferma) l'e-mail è quella della misura; con le domande la dice
+    // a parte. Nella richiesta al referente, al limite delle parole del modello, la misura sta solo nella pagina.
+    const measure = req.measure && !req.referentRequest ? req.measure : null;
+    const questions = Math.max(0, openQuestionsOf(req) - Math.max(0, req.measure?.open ?? 0));
+    const measureOnly = measure !== null && (measure.only || questions === 0);
     return {
       action: "send",
       to,
@@ -278,7 +308,7 @@ export function planReferentDelivery(
         company: f.company,
         useCase: req.useCase,
         requesterName: req.requesterName,
-        questions: openQuestionsOf(req),
+        questions,
         message: req.message,
         expiresAt: req.expiresAt,
         link: linkOf(links, req.id),
@@ -286,9 +316,9 @@ export function planReferentDelivery(
         cardLink: cardLinkOf(e, f, req, o.origin),
         accountNotice: accountNoticeOf(f),
         // (Rilascio 8.3b) Una richiesta che porta solo la misura del mese: il modello `richiesta` con il testo della misura.
-        kind: req.referentRequest ? "referente" : req.measure?.only ? "misura" : "domande",
+        kind: req.referentRequest ? "referente" : measureOnly ? "misura" : "domande",
         fillInQuestions: Math.max(0, req.fillInQuestions ?? 0),
-        ...(req.measure?.only && !req.referentRequest ? { measure: { month: req.measure.month, work: req.measure.work, unit: req.measure.unit } } : {}),
+        ...(measure ? { measure: { month: measure.month, work: measure.work, unit: measure.unit } } : {}),
       }),
       after: [{ requestId: req.id, reminder: null, first: true, manual: false }],
     };
@@ -351,13 +381,15 @@ export function planReferentDelivery(
       // Solo le voci con il loro link: una richiesta non più viva all'emissione esce dall'email.
       entries: kept
         .filter((x) => Boolean(links[x.id]))
-        .map(
-          (x): ReminderEntry => ({
+        .map((x): ReminderEntry => {
+          // (Rilascio 8.3b) Le misure del mese già risposte non sono più una novità; quelle aperte la e-mail le dice.
+          const measureNews = measureNewsOf(x);
+          return {
             useCase: x.useCase,
             requesterName: x.requesterName,
             kind: x.item!.kind,
             openQuestions: openQuestionsOf(x),
-            newQuestions: x.newQuestions,
+            newQuestions: x.newQuestions - measureNews.answered,
             expiresAt: x.expiresAt,
             link: linkOf(links, x.id),
             cardLink: cardLinkOf(e, f, x, o.origin),
@@ -368,9 +400,10 @@ export function planReferentDelivery(
             // («File da compilare») Solo l'email «nuove» ha la riga: i promemoria no.
             fillInQuestions: x.item?.kind === "nuove" ? Math.max(0, x.fillInQuestions ?? 0) : 0,
             // (Rilascio 8.3b) La misura del mese entrata nella richiesta: l'email «nuove» la dice.
-            ...(x.item?.kind === "nuove" && x.measure && x.measure.news > 0 ? { measureNews: x.measure.news, measureMonth: x.measure.month } : {}),
-          }),
-        ),
+            // (B6b) Il mese della misura entrata (`newsMonth`), non il più recente tra quelle aperte.
+            ...(x.item?.kind === "nuove" && x.measure && measureNews.open > 0 ? { measureNews: measureNews.open, measureMonth: x.measure.newsMonth ?? x.measure.month } : {}),
+          };
+        }),
     }),
     after: kept.map((x) => ({
       requestId: x.id,

@@ -337,11 +337,11 @@ const state = { requestA: "", tokenA: "", requestAJan: "", tokenAJan: "" };
 
 test("la preparazione: prima del primo giorno lavorativo niente; poi una riga per beneficio, con il volume, i minuti e il costo orario", opts, async () => {
   const early = await misura.runMeasureCron(exec, { now: new Date("2027-01-03T10:00:00+01:00"), env: ENV, lsDomains: ["ls.test"] });
-  assert.deepEqual(early, { prepared: 0, requests: 0, joined: 0, noReferent: 0, unanswered: 0 });
+  assert.deepEqual(early, { prepared: 0, requests: 0, joined: 0, noReferent: 0, unanswered: 0, errors: 0 });
   assert.equal((await q(`SELECT count(*)::int AS n FROM use_case_value_measures WHERE workspace_id = $1`, [ids.ws]))[0].n, 0);
   // Di sera, fuori dalla finestra d'invio: si prepara, non si chiede.
   const night = await misura.runMeasureCron(exec, { now: new Date("2027-01-04T21:00:00+01:00"), env: ENV, lsDomains: ["ls.test"] });
-  assert.deepEqual(night, { prepared: 4, requests: 0, joined: 0, noReferent: 0, unanswered: 0 });
+  assert.deepEqual(night, { prepared: 4, requests: 0, joined: 0, noReferent: 0, unanswered: 0, errors: 0 });
   // A: «preparare_risposta» e «margine» (misure.benefici), mai «archiviare» né il qualitativo.
   assert.deepEqual(await measuresOf(ids.ucA), [
     {
@@ -400,7 +400,7 @@ test("la preparazione: prima del primo giorno lavorativo niente; poi una riga pe
 
 test("la richiesta: con la sola misura (la riconosce il ritorno indietro), dentro la richiesta viva dello stesso referente, mai senza referente", opts, async () => {
   const counts = await misura.runMeasureCron(exec, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"] });
-  assert.deepEqual(counts, { prepared: 0, requests: 1, joined: 1, noReferent: 1, unanswered: 0 });
+  assert.deepEqual(counts, { prepared: 0, requests: 1, joined: 1, noReferent: 1, unanswered: 0, errors: 0 });
   // A: una richiesta nuova a Carla, con le due misure di dicembre, il link di 14 giorni, la richiesta in coda, nessuna domanda né conferma.
   const [request] = await q(
     `SELECT r.id, r.contact_id, r.status, r.requested_by_user_id, r.requester_name, round(extract(epoch FROM r.expires_at - r.created_at) / 86400)::int AS days,

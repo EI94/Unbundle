@@ -2200,7 +2200,8 @@ RETURNING id`,
         : needTransitionSql({ workspaceId: ctx.workspaceId, needIds: [needId], from: ["da_chiedere", "chiesta", "mancante", "parziale"], to: "in_verifica", actor }),
       referentEventSql({ workspaceId: ctx.workspaceId, useCaseId, code: "risposta_team", actor }),
       // (Parte 3) La domanda del referente su questa esigenza è fatta: se non resta altro, la richiesta si completa.
-      ...completeHandledRequestsStatements({ workspaceId: ctx.workspaceId, needId }),
+      // (Rilascio 8.3b) Una misura del mese ancora da rispondere la tiene aperta.
+      ...completeHandledRequestsStatements({ workspaceId: ctx.workspaceId, needId, openMeasures: (await measureStoreReady(executor)) ? openMeasuresCountSql("r") : null }),
       ...cardSyncStatements({ workspaceId: ctx.workspaceId, useCaseIds: [useCaseId], needId, actorUserId: writer.userId, readiness: await readinessSyncFor(ctx.workspaceId, env) }),
     ]);
     if (!run.ok) return run;
@@ -2451,6 +2452,8 @@ WHERE t.request_id = r.id AND c.id = r.contact_id AND c.workspace_id = r.workspa
     counts.measuresJoined += measured.joined;
     counts.measuresNoReferent += measured.noReferent;
     counts.measuresUnanswered += measured.unanswered;
+    // (B6b) Gli use case che il passo non ha preparato o chiesto (il giro dopo riprova), con il codice nel log.
+    counts.errors += measured.errors;
   });
 
   // 4. Richieste senza più domande aperte: completate (nessuna email). (Rilascio 8.3b) Né misure da rispondere.

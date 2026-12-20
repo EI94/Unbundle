@@ -83,7 +83,10 @@ export type ReferentEmailInput =
       kind?: "referente" | "domande" | "misura";
       /** («File da compilare») Quante domande hanno un file da compilare: con almeno una, la riga `FILL_IN_LINE`. */
       fillInQuestions?: number;
-      /** (Rilascio 8.3b) La misura del mese: il mese, il lavoro del primo beneficio «ore» (null: in euro), la sua unità. */
+      /**
+       * (Rilascio 8.3b) La misura del mese: il mese, il lavoro del primo beneficio «ore» (null: in euro), la sua unità. Con
+       * `kind` «misura» è l'e-mail della misura; con le domande (B6b) una riga dopo le domande la dice.
+       */
       measure?: { month: MonthCode; work: number | null; unit: string | null };
     }
   /** Da 1 a n voci, nell'ordine di creazione delle richieste. replyName c'è solo se tutte le voci hanno chi chiede uguale e la risposta all'email arriva a quella persona. */
@@ -400,6 +403,8 @@ export function referentRequestParts(input: Extract<ReferentEmailInput, { templa
   blocks.push(
     // (Rilascio 10, §3.12) Il modello: quanto ci vuole e «Non lo so»; «Allega» sta sotto ogni domanda della pagina.
     { p: `Bastano pochi minuti. ${DONT_KNOW_LINE}` },
+    // (B6b) La misura del mese entrata nella richiesta prima di questa e-mail: mai tra le domande, la dice questa riga.
+    ...(input.measure ? [{ p: fillMeasureText(MEASURE_TEXT.email.also, { mese: monthName(input.measure.month) }) }] : []),
     ...fillInBlocks(input.fillInQuestions),
     { link: { href: link, label: "Apri le domande" } },
     ...tail,

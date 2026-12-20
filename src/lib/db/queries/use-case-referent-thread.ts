@@ -17,6 +17,7 @@ import { loadSubprocessorAck } from "@/lib/db/queries/uc-subprocessors";
 import { readinessSyncFor } from "@/lib/db/queries/use-case-alerts";
 import { latestSuggestionSql, suggestionQueueSql } from "@/lib/db/queries/use-case-referent-ai";
 import { referentSourceStatements } from "@/lib/db/queries/context-referent";
+import { measureOnlySql, measureStoreReady, openMeasuresCountSql } from "@/lib/db/queries/use-case-misura";
 import { referentAiSuggestionsOn } from "@/lib/use-cases/referent/ai-followup";
 import type { Issue } from "@/lib/uc/answers/issues";
 import { romeDate } from "@/lib/uc/calendar";
@@ -623,13 +624,25 @@ function threadWritable(link: ReferentLink, now: Date): boolean {
   return (link.status === "inviata" || link.status === "completata") && link.expiresAt.getTime() > now.getTime() && link.privacyAccepted;
 }
 
-/** La richiesta del link, riletta adesso: attiva, con l'informativa letta di questa versione e (per un messaggio nuovo) non piena. */
+/**
+ * La richiesta del link, riletta adesso: attiva, con l'informativa letta di questa versione e (per un messaggio nuovo) non piena.
+ * (Rilascio 8.3b) Mai una richiesta della misura del mese (nessuna domanda, nessuna conferma, `measureOnlySql`, anche svuotata
+ * da «Chiedi di nuovo»): la pagina non apre il filo, il team la segue in «Misura del mese» e un dubbio lì non lo legge nessuno.
+ */
 async function linkRequestOk(executor: UcExecutor, link: ReferentLink, o: { newMessage: boolean } = { newMessage: true }): Promise<boolean> {
+  const measureOnly = (await measureStoreReady(executor)) ? measureOnlySql("r") : raw("false");
   const [[r]] = await executor.batch([
-    toStatement(ucSql`SELECT r.privacy_accepted_at, r.privacy_notice_version, ${activeRequestSql("r")} AS active, (SELECT count(*)::int FROM use_case_referent_messages m WHERE m.request_id = r.id) AS messages
+    toStatement(ucSql`SELECT r.privacy_accepted_at, r.privacy_notice_version, ${activeRequestSql("r")} AS active, (SELECT count(*)::int FROM use_case_referent_messages m WHERE m.request_id = r.id) AS messages,
+  ${measureOnly} AS measure_only
 FROM use_case_referent_requests r WHERE r.id = ${cast(link.requestId, "uuid")} AND r.workspace_id = ${cast(link.workspaceId, "uuid")}`),
   ]);
-  return Boolean(r) && rowBool(r.active) && privacyAccepted({ privacyAcceptedAt: rowDate(r.privacy_accepted_at), privacyNoticeVersion: rowString(r.privacy_notice_version) }) && (!o.newMessage || (rowNumber(r.messages) ?? 0) < RULES.messagesPerRequest);
+  return (
+    Boolean(r) &&
+    rowBool(r.active) &&
+    !rowBool(r.measure_only) &&
+    privacyAccepted({ privacyAcceptedAt: rowDate(r.privacy_accepted_at), privacyNoticeVersion: rowString(r.privacy_notice_version) }) &&
+    (!o.newMessage || (rowNumber(r.messages) ?? 0) < RULES.messagesPerRequest)
+  );
 }
 
 /** L'ancora appartiene alla richiesta del link: una sua domanda, una sua voce, «Generale». */
@@ -687,14 +700,16 @@ SELECT (SELECT id FROM ins) AS id, uc_require((SELECT count(*) FROM ins) = 1, 'd
 /**
  * Dopo una risposta del referente a un chiarimento: se non resta niente di aperto per lui (domande,
  * conferma, chiarimenti), la richiesta torna «completata», con la coda annullata e la riga nella Storia.
+ * (Rilascio 8.3b) Con la 0046 pronta anche una misura del mese ancora da rispondere la tiene aperta.
  */
-function completeIfDoneStatements(link: ReferentLink): UcStatement[] {
+async function completeIfDoneStatements(executor: UcExecutor, link: ReferentLink): Promise<UcStatement[]> {
   const ws = cast(link.workspaceId, "uuid");
   const req = cast(link.requestId, "uuid");
   const filter = ucSql`r.id = ${req} AND r.workspace_id = ${ws} AND r.status = 'completata' AND r.completed_at = now()`;
+  const openMeasures = (await measureStoreReady(executor)) ? ucSql` + ${openMeasuresCountSql("r")}` : raw("");
   return [
     toStatement(ucSql`UPDATE use_case_referent_requests r SET status = 'completata', completed_at = now(), version = version + 1
-WHERE r.id = ${req} AND r.workspace_id = ${ws} AND r.status = 'inviata' AND ${openItemsCountSql("r")} = 0`),
+WHERE r.id = ${req} AND r.workspace_id = ${ws} AND r.status = 'inviata' AND (${openItemsCountSql("r")}${openMeasures}) = 0`),
     ...cancelQueuedForRequestsStatements({ workspaceId: link.workspaceId, filter, reason: "completata" }),
     referentEventsForRequestsSql({ filter, code: "completata", actor: REFERENT_ACTOR }),
   ];
@@ -764,7 +779,7 @@ ${casTail("upd", 1, "domanda_non_disponibile")}`),
   // (Rilascio 9b) Una risposta su una domanda di «Cosa serve» rimette da leggere la fonte di «Contesto».
   if (anchor.anchor === "domanda") statements.push(...(await referentSourceStatements({ workspaceId: link.workspaceId, requestId: link.requestId })));
   statements.push(
-    ...completeIfDoneStatements(link),
+    ...(await completeIfDoneStatements(executor, link)),
     ...referentNewsStatements(link, actorUserId, { answers: 1, questions: 0, code: "chiarimento_risposto", now }),
     ...cardSyncStatements({ workspaceId: link.workspaceId, useCaseIds: [link.useCaseId], actorUserId, readiness: null }),
   );

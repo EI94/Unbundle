@@ -359,3 +359,79 @@ test("il ritorno indietro: si revocano solo le richieste vive con la sola misura
   await q(ddl.VALORE_ROLLBACK_SWEEP_SQL);
   assert.deepEqual((await q(`SELECT kind FROM use_case_notifications WHERE use_case_id = $1`, [ids.useCase])).map((r) => r.kind), ["risposte"]);
 });
+
+test("(B6b, B2-2) il ritorno indietro: nelle richieste che restano vive le novità in coda non contano più la misura come una domanda", opts, async () => {
+  // Il codice di prima manderebbe la voce «nuove» come «… ha aggiunto N domande»: restano le domande aggiunte e il filo.
+  const contacts = { mixed: randomUUID(), only: randomUUID(), thread: randomUUID() };
+  const REQUEST = `INSERT INTO use_case_referent_requests (workspace_id, use_case_id, contact_id, requester_name, expires_at, sent_at, last_email_at)
+    VALUES ($1, $2, $3, 'Il team di prova', now() + interval '14 days', now() - interval '5 days', now() - interval '5 days') RETURNING id`;
+  const [mixed] = await q(REQUEST, [ids.ws, ids.useCase2, contacts.mixed]);
+  const [only] = await q(REQUEST, [ids.ws, ids.useCase2, contacts.only]);
+  const [thread] = await q(REQUEST, [ids.ws, ids.useCase2, contacts.thread]);
+  // Ogni richiesta ha una domanda della prima e-mail (prima dell'invio): non è una novità.
+  const needs = { old: randomUUID(), fresh: randomUUID() };
+  await q(`INSERT INTO use_case_needs (id, workspace_id, type, title, status) VALUES ($1, $3, 'requisito', 'Come arrivano gli ordini', 'chiesta'), ($2, $3, 'requisito', 'Quanti ordini al giorno', 'chiesta')`, [
+    needs.old,
+    needs.fresh,
+    ids.ws,
+  ]);
+  for (const r of [mixed, only, thread]) {
+    await q(`INSERT INTO use_case_referent_request_items (request_id, need_id, workspace_id, position, question, added_at) VALUES ($1, $2, $3, 1, 'Come arrivano gli ordini', now() - interval '6 days')`, [
+      r.id,
+      needs.old,
+      ids.ws,
+    ]);
+  }
+  // Le novità in coda, un promemoria per persona (nato adesso); poi la domanda nuova e la misura entrate nella richiesta.
+  const email = async (contact: string, request: string, item: { newQuestions: number; clarifications: number }) => {
+    const [e] = await q(`INSERT INTO use_case_referent_emails (workspace_id, contact_id, request_id, template, dedupe_key) VALUES ($1, $2, NULL, 'promemoria', $3) RETURNING id`, [
+      ids.ws,
+      contact,
+      `pm:${request}:${suffix}`,
+    ]);
+    await q(`INSERT INTO use_case_referent_email_items (email_id, request_id, workspace_id, kind, new_questions, clarifications) VALUES ($1, $2, $3, 'nuove', $4, $5)`, [
+      e.id,
+      request,
+      ids.ws,
+      item.newQuestions,
+      item.clarifications,
+    ]);
+    return String(e.id);
+  };
+  const emails = {
+    mixed: await email(contacts.mixed, String(mixed.id), { newQuestions: 2, clarifications: 0 }),
+    only: await email(contacts.only, String(only.id), { newQuestions: 1, clarifications: 0 }),
+    thread: await email(contacts.thread, String(thread.id), { newQuestions: 2, clarifications: 1 }),
+  };
+  await q(`INSERT INTO use_case_referent_request_items (request_id, need_id, workspace_id, position, question) VALUES ($1, $2, $3, 2, 'Quanti ordini al giorno')`, [mixed.id, needs.fresh, ids.ws]);
+  const MEASURE = `INSERT INTO use_case_value_measures (workspace_id, use_case_id, month, benefit_key, kind, request_id, asked_at) VALUES ($1, $2, '2027-04', $3, 'ore', $4, now())`;
+  await q(MEASURE, [ids.ws, ids.useCase2, "ordini_misti", mixed.id]);
+  await q(MEASURE, [ids.ws, ids.useCase2, "ordini_soli", only.id]);
+  await q(MEASURE, [ids.ws, ids.useCase2, "ordini_filo", thread.id]);
+  const items = async () =>
+    (await q(`SELECT it.request_id, it.state, it.drop_reason, it.new_questions, e.status, e.cancel_reason FROM use_case_referent_email_items it JOIN use_case_referent_emails e ON e.id = it.email_id
+      WHERE it.email_id = ANY($1::uuid[]) ORDER BY it.new_questions DESC, it.request_id`, [Object.values(emails)])).map((r) => ({
+      request: r.request_id === mixed.id ? "mixed" : r.request_id === only.id ? "only" : "thread",
+      item: `${r.state}:${r.drop_reason}:${r.new_questions}`,
+      email: `${r.status}:${r.cancel_reason}`,
+    }));
+  await q(ddl.VALORE_ROLLBACK_REVOKE_SQL);
+  const done = await items();
+  assert.deepEqual(
+    Object.fromEntries(done.map((r) => [r.request, [r.item, r.email]])),
+    {
+      // La domanda nuova resta, la misura no.
+      mixed: ["in_coda:null:1", "in_coda:null"],
+      // Solo la misura: la voce si toglie, e il promemoria rimasto senza voci si annulla.
+      only: ["tolta:solo_misura:1", "annullata:nessuna_voce"],
+      // Il chiarimento resta, la misura no.
+      thread: ["in_coda:null:1", "in_coda:null"],
+    },
+  );
+  // Le richieste restano vive, le misure restano da rispondere (dopo il ritorno in avanti).
+  assert.deepEqual((await q(`SELECT DISTINCT status FROM use_case_referent_requests WHERE id = ANY($1::uuid[])`, [[mixed.id, only.id, thread.id]])).map((r) => r.status), ["inviata"]);
+  assert.deepEqual((await q(`SELECT DISTINCT status FROM use_case_value_measures WHERE request_id = ANY($1::uuid[])`, [[mixed.id, only.id, thread.id]])).map((r) => r.status), ["proposta"]);
+  // Si può rilanciare: la seconda volta non cambia niente.
+  await q(ddl.VALORE_ROLLBACK_REVOKE_SQL);
+  assert.deepEqual(await items(), done);
+});

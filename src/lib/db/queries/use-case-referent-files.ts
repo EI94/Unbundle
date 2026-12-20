@@ -46,6 +46,7 @@ import {
 } from "@/lib/use-cases/referent/sql";
 import type { ServiceResult, WriteContext } from "@/lib/use-cases/service";
 import { readinessSyncFor } from "@/lib/db/queries/use-case-alerts";
+import { measureStoreReady, openMeasuresCountSql } from "@/lib/db/queries/use-case-misura";
 import { cardSyncStatements, type ReadinessSync } from "@/lib/use-cases/case-alerts/sql";
 
 /**
@@ -226,7 +227,7 @@ function resultOf(f: FileRow, status: ReferentUploadResult["status"], extra: { s
  * team non lo accetta (`acceptedTeamFileEffects`); un rifiuto, o il controllo scaduto, non lascia
  * niente da disfare.
  */
-function reviewerEffects(f: FileRow, outcome: "pulito" | "in_revisione", validate: boolean, readiness: ReadinessSync | null): UcStatement[] {
+function reviewerEffects(f: FileRow, outcome: "pulito" | "in_revisione", validate: boolean, readiness: ReadinessSync | null, openMeasures: SqlFragment | null): UcStatement[] {
   const userId = f.uploadedByUserId;
   if (!userId) return [];
   const actor: ReferentActor = { kind: "persona", userId };
@@ -239,7 +240,8 @@ function reviewerEffects(f: FileRow, outcome: "pulito" | "in_revisione", validat
       : needTransitionSql({ workspaceId: f.workspaceId, needIds: [f.needId], from: ["da_chiedere", "chiesta", "mancante", "parziale"], to: "in_verifica", actor }),
     referentEventSql({ workspaceId: f.workspaceId, useCaseId: f.useCaseId, code: "file_team", actor }),
     // (Parte 3) La domanda del referente su questa esigenza è fatta: se non resta altro, la richiesta si completa.
-    ...completeHandledRequestsStatements({ workspaceId: f.workspaceId, needId: f.needId }),
+    // (Rilascio 8.3b) Una misura del mese ancora da rispondere la tiene aperta.
+    ...completeHandledRequestsStatements({ workspaceId: f.workspaceId, needId: f.needId, openMeasures }),
   ];
   const now = new Date();
   out.push(
@@ -266,13 +268,19 @@ function reviewerEffects(f: FileRow, outcome: "pulito" | "in_revisione", validat
  * (l'esigenza «in_verifica», la domanda del referente fatta, «Informazioni complete»). Le richieste
  * vive dell'esigenza si bloccano prima, nello stesso ordine di revoca e scadenza.
  */
-function acceptedTeamFileEffects(f: FileRow, accepterUserId: string): UcStatement[] {
+function acceptedTeamFileEffects(f: FileRow, accepterUserId: string, openMeasures: SqlFragment | null): UcStatement[] {
   const actor: ReferentActor = { kind: "persona", userId: accepterUserId };
   return [
     lockRequestsOfNeedSql(f.workspaceId, f.needId),
     needTransitionSql({ workspaceId: f.workspaceId, needIds: [f.needId], from: ["da_chiedere", "chiesta", "mancante", "parziale"], to: "in_verifica", actor }),
-    ...completeHandledRequestsStatements({ workspaceId: f.workspaceId, needId: f.needId }),
+    // (Rilascio 8.3b) Una misura del mese ancora da rispondere tiene aperta la richiesta.
+    ...completeHandledRequestsStatements({ workspaceId: f.workspaceId, needId: f.needId, openMeasures }),
   ];
+}
+
+/** (Rilascio 8.3b) Le misure del mese ancora da rispondere della richiesta `r`, con la 0046 pronta; altrimenti null. */
+async function openMeasuresOfRequest(executor: UcExecutor): Promise<SqlFragment | null> {
+  return (await measureStoreReady(executor)) ? openMeasuresCountSql("r") : null;
 }
 
 /** C'è nel workspace un'altra persona che può controllare un PDF caricato da `userId` (revisore, non lui). */
@@ -337,7 +345,7 @@ WHERE id = ${id} AND scan_status = 'in_quarantena' AND deleted_at IS NULL`),
   const mime = report.mime ?? "application/octet-stream";
   const finalPath = referentBlobPath("standard", f.workspaceId, f.useCaseId, f.id);
   await store.put(finalPath, bytes, { contentType: mime });
-  const effects = f.source === "revisore" ? reviewerEffects(f, outcome.status, i.validate === true, await readinessSyncFor(f.workspaceId, env)) : [];
+  const effects = f.source === "revisore" ? reviewerEffects(f, outcome.status, i.validate === true, await readinessSyncFor(f.workspaceId, env), await openMeasuresOfRequest(executor)) : [];
   const update = toStatement(
     requireRows(
       ucSql`UPDATE use_case_need_files SET scan_status = ${cast(outcome.status, "text")}, mime = ${cast(mime, "text")}, size_bytes = ${cast(report.sizeBytes > 0 ? report.sizeBytes : null, "int")},
@@ -566,6 +574,7 @@ export const reviewNeedFile = guardedReferent(
       // Un file del referente l'hanno già annunciato le sue risposte (i revisori lo vedono «Da controllare»
       // dall'arrivo): accettarlo non manda una seconda notifica. Un file del team si annuncia qui.
       const announce = f.source === "revisore";
+      const openMeasures = f.source === "revisore" ? await openMeasuresOfRequest(executor) : null;
       const run = await referentBatch(executor, [
         // (Rilascio «piccole 13/12») Un rifiuto segnato e non finito (l'oggetto non si è cancellato): lo si dice, e «Rifiuta
         // il file» lo finisce; prima la risposta era quella di un errore generico.
@@ -582,7 +591,7 @@ WHERE id = ${id} AND scan_status = 'in_revisione' AND deleted_at IS NULL AND rev
         ),
         referentEventSql({ workspaceId: f.workspaceId, useCaseId: f.useCaseId, code: "file_accettato", actor }),
         // Un PDF del team conta da adesso (`reviewerEffects` non l'ha contato al caricamento).
-        ...(f.source === "revisore" ? acceptedTeamFileEffects(f, writer.userId) : []),
+        ...(f.source === "revisore" ? acceptedTeamFileEffects(f, writer.userId, openMeasures) : []),
         ...(announce
           ? [
               notifyReviewersSql({ workspaceId: f.workspaceId, useCaseId: f.useCaseId, kind: "documenti", documents: 1, actorUserId: writer.userId, alsoExceptUserId }),

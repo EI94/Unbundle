@@ -188,17 +188,22 @@ END $$;`,
 export const VALORE_ROLLBACK_SWEEP_SQL = `DELETE FROM use_case_notifications WHERE kind IN (${quoted(VALORE_NOTICE_KINDS)});`;
 
 /**
- * Prima del Promote del deploy di prima: le richieste vive che portano **solo** la misura del mese (nessuna domanda, nessuna
- * conferma del referente) si revocano, perché il codice di prima mostrerebbe al referente una pagina vuota. Un solo
- * statement (un blocco `DO`, quindi una transazione): la richiesta revocata (`revisore`, la versione che sale), i suoi link
- * revocati, le sue e-mail e le sue voci di promemoria in coda annullate, i promemoria rimasti senza voci annullati, e le
- * sue misure ancora da rispondere segnate `senza_risposta` (il mese resta stimato; dopo il ritorno in avanti «Chiedi di
- * nuovo»). Le richieste che portano anche domande o la conferma restano vive: il codice di prima mostra quelle, la misura
- * resta lì finché la richiesta non scade. Si può rilanciare: la seconda volta non trova niente.
+ * Prima del Promote del deploy di prima, e di nuovo subito dopo (fino al Promote il cron o «Chiedi di nuovo» possono fare una
+ * richiesta nuova con la sola misura; le richieste già completate restano): le richieste vive che portano **solo** la misura
+ * del mese (nessuna domanda, nessuna conferma del referente) si revocano, perché il codice di prima mostrerebbe al referente
+ * una pagina vuota. Un solo statement (un blocco `DO`, quindi una transazione): la richiesta revocata (`revisore`, la
+ * versione che sale), i suoi link revocati, le sue e-mail e le sue voci di promemoria in coda annullate, e le sue misure
+ * ancora da rispondere segnate `senza_risposta` (il mese resta stimato; dopo il ritorno in avanti «Chiedi di nuovo»). Le
+ * richieste che portano anche domande o la conferma restano vive: il codice di prima mostra quelle, la misura resta lì
+ * finché la richiesta non scade. (B6b) Le loro novità in coda (la voce «nuove») non contano più la misura come una domanda:
+ * il codice di prima le manderebbe come «… ha aggiunto una domanda». Restano le domande aggiunte e il filo dalla nascita
+ * dell'e-mail (`added_at`, dopo il primo invio); una voce che portava solo la misura si toglie (`solo_misura`). Poi i
+ * promemoria rimasti senza voci annullati. Si può rilanciare: la seconda volta non trova niente.
  */
 export const VALORE_ROLLBACK_REVOKE_SQL = `DO $$
 DECLARE
   ids uuid[];
+  voci int;
 BEGIN
   PERFORM set_config('lock_timeout', '3s', true);
   WITH revoked AS (
@@ -214,12 +219,25 @@ BEGIN
   UPDATE use_case_referent_emails SET status = 'annullata', cancel_reason = 'revocata', lease_until = NULL, updated_at = now()
    WHERE request_id = ANY (ids) AND status IN ('in_coda', 'errore');
   UPDATE use_case_referent_email_items SET state = 'tolta', drop_reason = 'revocata' WHERE request_id = ANY (ids) AND state = 'in_coda';
+  WITH kept AS (
+    SELECT it.email_id, it.request_id, least(it.new_questions, it.clarifications + it.replies + (SELECT count(*) FROM use_case_referent_request_items qi
+             WHERE qi.request_id = r.id AND qi.added_at >= e.created_at AND qi.added_at > r.sent_at)) AS n
+      FROM use_case_referent_email_items it
+      JOIN use_case_referent_emails e ON e.id = it.email_id
+      JOIN use_case_referent_requests r ON r.id = it.request_id
+     WHERE it.kind = 'nuove' AND it.state = 'in_coda' AND e.status IN ('in_coda', 'errore')
+       AND EXISTS (SELECT 1 FROM use_case_value_measures m WHERE m.request_id = r.id AND m.asked_at >= e.created_at AND m.asked_at > r.sent_at)
+  )
+  UPDATE use_case_referent_email_items it SET new_questions = CASE WHEN kept.n > 0 THEN kept.n ELSE it.new_questions END,
+         state = CASE WHEN kept.n > 0 THEN it.state ELSE 'tolta' END, drop_reason = CASE WHEN kept.n > 0 THEN NULL ELSE 'solo_misura' END
+    FROM kept WHERE it.email_id = kept.email_id AND it.request_id = kept.request_id AND kept.n < it.new_questions;
+  GET DIAGNOSTICS voci = ROW_COUNT;
   UPDATE use_case_referent_emails e SET status = 'annullata', cancel_reason = 'nessuna_voce', lease_until = NULL, updated_at = now()
    WHERE e.template = 'promemoria' AND e.status IN ('in_coda', 'errore')
      AND NOT EXISTS (SELECT 1 FROM use_case_referent_email_items x WHERE x.email_id = e.id AND x.state = 'in_coda')
-     AND EXISTS (SELECT 1 FROM use_case_referent_email_items y WHERE y.email_id = e.id AND y.request_id = ANY (ids));
+     AND EXISTS (SELECT 1 FROM use_case_referent_email_items y WHERE y.email_id = e.id AND (y.request_id = ANY (ids) OR y.drop_reason = 'solo_misura'));
   UPDATE use_case_value_measures SET status = 'senza_risposta', updated_at = now() WHERE request_id = ANY (ids) AND status = 'proposta';
-  RAISE NOTICE 'valore: % richieste con la sola misura revocate', cardinality(ids);
+  RAISE NOTICE 'valore: % richieste con la sola misura revocate, % novità senza la misura', cardinality(ids), voci;
 END $$;`;
 
 // ─── Sonda ───────────────────────────────────────────────────────────
