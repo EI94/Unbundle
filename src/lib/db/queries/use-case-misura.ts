@@ -24,7 +24,8 @@
  *
  * (B2) Le scelte di questo modulo:
  * - **Quali use case:** il dossier da «In rodaggio» in poi (`stabilizzazione`, `in_esercizio`, `misura_roi`; mai sospeso o
- *   chiuso) e lavoro nel mese (`monthWork`: da solo più controllato più di zero). Senza lavoro nessuna riga.
+ *   chiuso) e lavoro nel mese (`monthWork`: da solo più controllato più di zero). Senza lavoro nessuna riga. (B6b) Il lavoro
+ *   conta dal primo «In rodaggio» del dossier (la Storia del dossier, `uc_events`): quello di prima è collaudo.
  * - **I minuti di prima:** la conferma inviata più recente della 5.1 per quella voce («Sì»: i minuti del team che il
  *   referente ha visto; «È di meno»/«È di più»: i suoi minuti, se li ha scritti), con il suo giorno; senza, i minuti della
  *   stima del team. **I minuti di adesso:** quelli dell'ultimo mese che conta della stessa voce; la prima volta nessuno.
@@ -298,6 +299,8 @@ interface Candidate {
   valueModel: unknown;
   benefits: string[] | null;
   config: unknown;
+  /** Da quando conta il lavoro del mese: l'inizio del mese, o il primo «In rodaggio» se è dopo. */
+  since: Date;
 }
 
 const HUMAN = new Set<string>(HUMAN_OUTCOMES);
@@ -414,47 +417,61 @@ export function preparedRows(i: {
  * pagine, in ordine di use case (`after`), fino in fondo: uno use case che non dà righe (lavoro che non conta, nessun
  * beneficio da misurare) resta da preparare, ma non tiene fermi quelli dopo. Uno che non si scrive (un vincolo, una corsa) si
  * conta in `errors`, con il codice nel log, e non ferma gli altri: il giro dopo riprova.
+ *
+ * (B6b) Il lavoro del mese conta solo dal primo «In rodaggio» del dossier (`since`: il primo passaggio a una fase misurata
+ * in `uc_events`, `caso.stato_cambiato`): le esecuzioni di prima sono collaudo, non esercizio. Uno use case arrivato «In
+ * rodaggio» dopo il mese non ha la misura di quel mese. Senza il passaggio nella Storia (un dossier messo nella fase a mano,
+ * fuori dalle transizioni) conta tutto il mese.
  */
 async function prepareMonth(executor: UcExecutor, month: MonthCode, now: Date, counts: MeasureCronCounts, pageSize: number): Promise<void> {
   const start = cast(monthStart(month).toISOString(), "timestamptz");
   const end = cast(monthStart(nextMonth(month)).toISOString(), "timestamptz");
+  const measured = cast([...MEASURED_CASE_STATUSES], "text[]");
   let after = NIL_UUID;
   for (let page = 0; page < CRON_PAGES; page++) {
     const [candidateRows] = await executor.batch([
-      toStatement(ucSql`SELECT u.id AS use_case_id, u.workspace_id, u.value_model, s.benefits, sm.config
+      toStatement(ucSql`SELECT DISTINCT ON (u.id) u.id AS use_case_id, u.workspace_id, u.value_model, s.benefits, sm.config, x.since
 FROM uc_cases c
 JOIN use_cases u ON u.id = c.portfolio_use_case_id AND u.workspace_id = c.workspace_id
+CROSS JOIN LATERAL (SELECT greatest(${start}, (SELECT min(e.created_at) FROM uc_events e
+  WHERE e.case_id = c.id AND e.workspace_id = c.workspace_id AND e.event_type = 'caso.stato_cambiato' AND e.to_state = ANY(${measured}))) AS since) x
 LEFT JOIN use_case_agent_settings s ON s.use_case_id = u.id AND s.workspace_id = u.workspace_id
 LEFT JOIN workspace_scoring_models sm ON sm.workspace_id = u.workspace_id
-WHERE c.status = ANY(${cast([...MEASURED_CASE_STATUSES], "text[]")}) AND u.id > ${cast(after, "uuid")}
-  AND EXISTS (SELECT 1 FROM use_case_agent_runs ar WHERE ar.use_case_id = u.id AND ar.occurred_at >= ${start} AND ar.occurred_at < ${end})
+WHERE c.status = ANY(${measured}) AND u.id > ${cast(after, "uuid")}
+  AND EXISTS (SELECT 1 FROM use_case_agent_runs ar WHERE ar.use_case_id = u.id AND ar.occurred_at >= x.since AND ar.occurred_at < ${end})
   AND NOT EXISTS (SELECT 1 FROM use_case_value_measures vm WHERE vm.use_case_id = u.id AND vm.month = ${cast(month, "text")})
-ORDER BY u.id
+ORDER BY u.id, x.since
 LIMIT ${cast(pageSize, "int")}`),
     ]);
     if (candidateRows.length === 0) return;
     after = String(candidateRows[candidateRows.length - 1].use_case_id).toLowerCase();
-    const candidates: Candidate[] = candidateRows.map((r) => ({
-      workspaceId: String(r.workspace_id).toLowerCase(),
-      useCaseId: String(r.use_case_id).toLowerCase(),
-      valueModel: rowJson(r.value_model),
-      benefits: Array.isArray(rowJson(r.benefits)) ? (rowJson<unknown[]>(r.benefits) ?? []).filter((x): x is string => typeof x === "string") : null,
-      config: rowJson(r.config),
-    }));
-    await preparePage(executor, month, now, { start, end }, candidates, counts);
+    const candidates: Candidate[] = [];
+    for (const r of candidateRows) {
+      const since = rowDate(r.since);
+      if (!since) continue;
+      candidates.push({
+        workspaceId: String(r.workspace_id).toLowerCase(),
+        useCaseId: String(r.use_case_id).toLowerCase(),
+        valueModel: rowJson(r.value_model),
+        benefits: Array.isArray(rowJson(r.benefits)) ? (rowJson<unknown[]>(r.benefits) ?? []).filter((x): x is string => typeof x === "string") : null,
+        config: rowJson(r.config),
+        since,
+      });
+    }
+    if (candidates.length > 0) await preparePage(executor, month, now, end, candidates, counts);
     if (candidateRows.length < pageSize) return;
   }
 }
 
-/** Una pagina di {@link prepareMonth}: il lavoro del mese, i minuti, le righe di ogni use case. */
-async function preparePage(executor: UcExecutor, month: MonthCode, now: Date, range: { start: SqlFragment; end: SqlFragment }, candidates: readonly Candidate[], counts: MeasureCronCounts): Promise<void> {
-  const ids = [...new Set(candidates.map((c) => c.useCaseId))];
+/** Una pagina di {@link prepareMonth}: il lavoro del mese (dal primo «In rodaggio»), i minuti, le righe di ogni use case. */
+async function preparePage(executor: UcExecutor, month: MonthCode, now: Date, end: SqlFragment, candidates: readonly Candidate[], counts: MeasureCronCounts): Promise<void> {
+  const ids = candidates.map((c) => c.useCaseId);
   const [[runRows], confirmed, minutesNow] = await Promise.all([
     executor.batch([
-      toStatement(ucSql`SELECT ar.use_case_id, ar.outcome, ar.human_outcome, ar.step, sum(coalesce(ar.units, 1))::bigint AS units
-FROM use_case_agent_runs ar
-WHERE ar.use_case_id = ANY(${cast(ids, "uuid[]")}) AND ar.occurred_at >= ${range.start} AND ar.occurred_at < ${range.end}
-GROUP BY ar.use_case_id, ar.outcome, ar.human_outcome, ar.step`),
+      toStatement(ucSql`SELECT x.use_case_id, ar.outcome, ar.human_outcome, ar.step, sum(coalesce(ar.units, 1))::bigint AS units
+FROM unnest(${cast(ids, "uuid[]")}, ${cast(candidates.map((c) => c.since.toISOString()), "text[]")}::timestamptz[]) AS x(use_case_id, since)
+JOIN use_case_agent_runs ar ON ar.use_case_id = x.use_case_id AND ar.occurred_at >= x.since AND ar.occurred_at < ${end}
+GROUP BY x.use_case_id, ar.outcome, ar.human_outcome, ar.step`),
     ]),
     readConfirmedMinutes(executor, ids),
     readMinutesNow(executor, ids, month),

@@ -102,7 +102,10 @@ async function addStar(c: Case) {
   );
 }
 
-async function addCase(key: string, o: { live: boolean; checked?: number; id?: string; referent?: boolean; runs?: "contano" | "rifiutate" }): Promise<Case> {
+async function addCase(
+  key: string,
+  o: { live: boolean; checked?: number; id?: string; referent?: boolean; runs?: "contano" | "rifiutate"; runsFrom?: string; rodaggio?: string },
+): Promise<Case> {
   seq++;
   const c: Case = {
     useCase: o.id ?? randomUUID(),
@@ -121,11 +124,11 @@ async function addCase(key: string, o: { live: boolean; checked?: number; id?: s
     [c.caseId, ids.ws, ids.org, c.useCase, ids.template, `XD-${SUFFIX}-${c.caseId.slice(0, 4).toUpperCase()}`],
   );
   await q(`INSERT INTO uc_case_members (case_id, user_id, role) VALUES ($1, $2, 'ls_lead')`, [c.caseId, ids.lead]);
-  // Il primo «In rodaggio», a ottobre: le esecuzioni di dicembre contano tutte.
+  // Il primo «In rodaggio» (di solito a ottobre: le esecuzioni di dicembre contano tutte).
   await q(
     `INSERT INTO uc_events (workspace_id, case_id, actor_type, event_type, target_type, target_id, from_state, to_state, payload, created_at)
-     VALUES ($1, $2, 'sistema', 'caso.stato_cambiato', 'caso', $2, 'collaudo', 'stabilizzazione', '{}'::jsonb, '2026-10-01T10:00:00Z')`,
-    [ids.ws, c.caseId],
+     VALUES ($1, $2, 'sistema', 'caso.stato_cambiato', 'caso', $2, 'collaudo', 'stabilizzazione', '{}'::jsonb, $3::timestamptz)`,
+    [ids.ws, c.caseId, o.rodaggio ?? "2026-10-01T10:00:00Z"],
   );
   await q(`INSERT INTO uc_contacts (id, workspace_id, display_name, email) VALUES ($1, $2, $3, $4)`, [c.contact, ids.ws, `Referente ${key}`, c.email]);
   if (o.referent !== false) await addStar(c);
@@ -146,9 +149,9 @@ async function addCase(key: string, o: { live: boolean; checked?: number; id?: s
   // Le esecuzioni di dicembre: tutte controllate da una persona (o tutte rifiutate: lavoro che non conta).
   await q(
     `INSERT INTO use_case_agent_runs (workspace_id, use_case_id, outcome, duration_ms, occurred_at, step, human_outcome, human_outcome_at)
-     SELECT $1::uuid, $2::uuid, 'fatto', 1000, '2026-12-14T10:00:00+01:00'::timestamptz + (g * interval '1 hour'), '2_approva_una_persona', $4::text, '2026-12-15T10:00:00+01:00'
+     SELECT $1::uuid, $2::uuid, 'fatto', 1000, $5::timestamptz + (g * interval '1 hour'), '2_approva_una_persona', $4::text, $5::timestamptz + interval '1 day'
      FROM generate_series(1, $3::int) AS g`,
-    [ids.ws, c.useCase, o.checked ?? 20, o.runs === "rifiutate" ? "rifiutata" : "accettata"],
+    [ids.ws, c.useCase, o.checked ?? 20, o.runs === "rifiutate" ? "rifiutata" : "accettata", o.runsFrom ?? "2026-12-14T10:00:00+01:00"],
   );
   cases[key] = c;
   return c;
@@ -392,4 +395,21 @@ test("(B2-5) il cron va per pagine: i casi senza righe o senza referente non ten
   assert.equal(again.errors, 0, JSON.stringify(again));
   assert.deepEqual(await rowsOf(broken), [{ status: "proposta", asked: true }]);
   assert.deepEqual(await rowsOf(unasked), [{ status: "proposta", asked: true }]);
+});
+
+test("(B2-6) la misura conta le esecuzioni dal primo «In rodaggio», non da tutto il mese: un collaudo a dicembre non è lavoro in esercizio", opts, async () => {
+  // In rodaggio dal 15/12: dieci esecuzioni il 2/12 (in collaudo) non contano, le cinque del 20/12 sì.
+  const mid = await addCase("rodaggio-metà", { live: false, checked: 10, runsFrom: "2026-12-02T10:00:00+01:00", rodaggio: "2026-12-15T09:00:00+01:00" });
+  await q(
+    `INSERT INTO use_case_agent_runs (workspace_id, use_case_id, outcome, duration_ms, occurred_at, step, human_outcome, human_outcome_at)
+     SELECT $1::uuid, $2::uuid, 'fatto', 1000, '2026-12-20T10:00:00+01:00'::timestamptz + (g * interval '1 hour'), '2_approva_una_persona', 'accettata', '2026-12-21T10:00:00+01:00'
+     FROM generate_series(1, 5) AS g`,
+    [ids.ws, mid.useCase],
+  );
+  // In rodaggio dal 2/1: dicembre era tutto collaudo, niente misura di dicembre.
+  const late = await addCase("rodaggio-gennaio", { live: false, checked: 10, runsFrom: "2026-12-02T10:00:00+01:00", rodaggio: "2027-01-02T09:00:00+01:00" });
+  await misura.runMeasureCron(exec, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"] });
+  const rows = async (c: Case) => q(`SELECT month, work_alone, work_checked FROM use_case_value_measures WHERE use_case_id = $1`, [c.useCase]);
+  assert.deepEqual(await rows(mid), [{ month: "2026-12", work_alone: 0, work_checked: 5 }]);
+  assert.deepEqual(await rows(late), [], "nessuna esecuzione dopo il primo «In rodaggio»");
 });
