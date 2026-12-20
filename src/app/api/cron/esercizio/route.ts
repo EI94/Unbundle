@@ -27,8 +27,10 @@ function plain(status: number, body: string): Response {
  * usano il database di produzione); `CRON_SECRET` mancante o diverso → 401; poi il giro. Le e-mail d'allarme partono subito
  * dopo, senza aspettare la finestra 9-18. Risponde e scrive nei log solo conteggi.
  *
- * (8.3b, B5) Poi l'avviso delle proposte di miglioramento ferme da 5 giorni lavorativi (`runImprovementReminders`): la
- * campanella `miglioramento`, una volta per proposta, a chi costruisce i casi toccati. Un errore lì non ferma il giro.
+ * (8.3b, B5) Per ultimo l'avviso delle proposte di miglioramento ferme da 5 giorni lavorativi (`runImprovementReminders`): la
+ * campanella `miglioramento`, una volta per proposta, a chi costruisce i casi toccati. Un errore lì non ferma il giro. (B6b)
+ * Dopo le e-mail d'allarme, che hanno fretta: un giro lungo di avvisi non le lascia fuori dai 120 secondi, e un avviso che
+ * non parte oggi parte domani.
  */
 export async function GET(request: Request): Promise<Response> {
   if (process.env.VERCEL_ENV === "preview") return plain(404, "Not found");
@@ -42,10 +44,6 @@ export async function GET(request: Request): Promise<Response> {
     const executor = await getAppUcExecutor();
     const s = await runExerciseCron(executor, { lsDomains: ucLsDomains(), budgetMs: CHECK_BUDGET_MS });
     if (!s.ready) return plain(503, "Unavailable");
-    const reminders = await runImprovementReminders(executor, new Date(), { lsDomains: ucLsDomains() }).catch((error: unknown) => {
-      logSafeError(LOG_SCOPE, "avvisi_proposte", error);
-      return { reminded: 0, errors: 1 };
-    });
     let sent = 0;
     for (const caseId of s.dossiersWithEmails) {
       try {
@@ -55,6 +53,10 @@ export async function GET(request: Request): Promise<Response> {
         logSafeError(LOG_SCOPE, "email", error);
       }
     }
+    const reminders = await runImprovementReminders(executor, new Date(), { lsDomains: ucLsDomains() }).catch((error: unknown) => {
+      logSafeError(LOG_SCOPE, "avvisi_proposte", error);
+      return { reminded: 0, errors: 1 };
+    });
     const body = {
       checked: s.checked,
       opened: s.opened,

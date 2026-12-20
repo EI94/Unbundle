@@ -3,6 +3,7 @@
 // per chi guarda, «Proposte degli ultimi 90 giorni», l'avviso dei 5 giorni lavorativi. Dati inventati, nessun nome vero.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { findHubForbiddenIn } from "../copy-guard.ts";
 import type { FactoryImprovementRow } from "../valore/rows.ts";
 import { FIXTURE_FAMILY_REPO, FIXTURE_IMPROVEMENTS, FIXTURE_IMPROVEMENTS_VIEW, FIXTURE_MODEL_REPO, FIXTURE_CASES } from "../valore/fixtures.ts";
@@ -286,4 +287,15 @@ test("l'avviso: una proposta aperta, non in bozza, di un caso o di una famiglia,
 test("i testi della coda parlano come la dashboard: mai «fabbrica», nessuna persona", () => {
   const texts = [IMPROVEMENT_TEXT.recipe("cerca-e-scrivi", 43), IMPROVEMENT_TEXT.proposal(FAMILY, 41), IMPROVEMENT_TEXT.last90(6, 4), IMPROVEMENT_TEXT.external];
   assert.deepEqual(findHubForbiddenIn(texts, "area"), []);
+});
+
+test("(B6b) il cron dell'esercizio: prima le e-mail d'allarme, poi gli avvisi delle proposte", () => {
+  // Le e-mail d'allarme hanno fretta e la funzione ha 120 secondi: un giro lungo di avvisi non le deve lasciare fuori. Gli
+  // avvisi che non partono oggi partono domani (una volta sola: `reminded_at`).
+  const route = readFileSync(new URL("../../../app/api/cron/esercizio/route.ts", import.meta.url), "utf8");
+  const emails = route.indexOf("await dispatchDue({ caseId });");
+  const reminders = route.indexOf("await runImprovementReminders(executor, ");
+  assert.ok(emails > 0 && reminders > 0, "i due passi ci sono");
+  assert.ok(emails < reminders, "le e-mail prima degli avvisi");
+  assert.equal(route.indexOf("await runImprovementReminders(", reminders + 1), -1, "gli avvisi una volta sola");
 });
