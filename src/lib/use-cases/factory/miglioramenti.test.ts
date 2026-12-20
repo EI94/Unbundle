@@ -131,6 +131,12 @@ test("i rami e le etichette: «migliora/…» o «miglioramento»; sul modello a
   assert.equal(classifyImprovement(pr({ branch: "ricetta/cerca-e-scrivi", labels: [{ name: "ricetta" }] }), family()), null, "le ricette nuove solo sul modello");
   assert.equal(classifyImprovement(pr({ branch: "xx-0049/t-3-risposta" }), family()), null, "una PR di un compito non è una proposta");
   assert.equal(classifyImprovement(pr({ branch: "feature/migliora/x" }), family()), null, "il prefisso solo all'inizio");
+  // (B6b, dalle prove del revisore) Un codice vuoto è la famiglia; un'etichetta con maiuscole e spazi vale lo stesso.
+  assert.deepEqual(classifyImprovement(pr({ branch: "migliora//x" }), family()), { kind: "miglioramento", scope: "famiglia", caseCode: null, recipeKey: null });
+  assert.deepEqual(classifyImprovement(pr({ branch: "MIGLIORA/xx-0049/a" }), family()), { kind: "miglioramento", scope: "caso", caseCode: "XX-0049", recipeKey: null });
+  const spaced = pr({ branch: "xx-0049/t-1", labels: [{ name: " MIGLIORAMENTO " }] });
+  assert.deepEqual(spaced.labels, ["miglioramento"]);
+  assert.deepEqual(classifyImprovement(spaced, family()), { kind: "miglioramento", scope: "caso", caseCode: "XX-0049", recipeKey: null });
 });
 
 test("prima del database: sembra una proposta? (per dire «riprova» solo quando serve)", () => {
