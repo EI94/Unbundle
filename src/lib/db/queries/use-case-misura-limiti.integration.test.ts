@@ -227,6 +227,8 @@ before(async () => {
   // risposta del referente all'ultimo chiarimento.
   await addCase("scheda", { live: true });
   await addCase("filo", { live: true });
+  // (B2-4) Una richiesta con la sola misura che «Chiedi di nuovo» svuota.
+  await addCase("svuotata", { live: false });
 
   // Il cron di dicembre: prepara e chiede (le misure entrano nelle richieste vive, le novità sono in coda).
   await misura.runMeasureCron(exec, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"] });
@@ -304,4 +306,38 @@ test("(B2-3) la risposta del referente all'ultimo chiarimento non completa una r
   assert.equal(await statusOf(c.live!), "inviata", "la misura aspetta ancora: la richiesta resta aperta");
   assert.ok((await answer(c, c.live!)).ok);
   assert.equal(await statusOf(c.live!), "completata");
+});
+
+test("(B2-4) «Cosa serve»: una richiesta della misura svuotata da «Chiedi di nuovo» (nessuna domanda, nessuna conferma) resta fuori", opts, async () => {
+  const c = cases.svuotata;
+  const [request] = await q(`SELECT DISTINCT request_id FROM use_case_value_measures WHERE use_case_id = $1`, [c.useCase]);
+  const old = String(request.request_id);
+  assert.notEqual(old, c.star, "una richiesta nuova con la sola misura");
+  // «Non so»: la richiesta si completa; poi «Chiedi di nuovo» riprende la misura (le righe tornano «proposta», senza richiesta),
+  // come fa `askMeasureAgain` prima di chiederla con una richiesta nuova.
+  assert.ok((await misura.saveMeasureAnswer(exec, { workspaceId: ids.ws, useCaseId: c.useCase, requestId: old }, { ...ME, risposta: "non_so" }, NOW_DEC)).ok);
+  assert.equal(await statusOf(old), "completata");
+  await q(
+    `UPDATE use_case_value_measures SET status = 'proposta', answered_at = NULL, answer_work = NULL, answer_minutes_now = NULL, answer_eur = NULL, value_eur = NULL,
+       request_id = NULL, asked_at = NULL, updated_at = now() WHERE request_id = $1`,
+    [old],
+  );
+  const needsQueries = await import("./use-case-needs.ts");
+  const needsMod = await import("../../use-cases/needs.ts");
+  const viewer = { userId: ids.reviewer, role: "transformation_lead", isLateralSpace: false, emailVerified: true, email: EMAIL.reviewer };
+  const all = await needsQueries.listWorkspaceNeeds(ids.ws, viewer as never);
+  const panel = await referents.loadUseCaseReferentPanel({
+    workspaceId: ids.ws,
+    useCaseId: c.useCase,
+    viewer: viewer as never,
+    session: { id: ids.reviewer, name: "Rita Revisora", email: EMAIL.reviewer, emailVerified: true },
+    role: "transformation_lead",
+    needs: needsMod.needListsOfUseCase(all ?? [], c.useCase),
+    eligible: true,
+    env: ENV,
+  });
+  assert.ok(panel?.available, "il pannello c'è");
+  const shown = panel!.requests.map((r) => r.id.toLowerCase());
+  assert.ok(!shown.includes(old), "la richiesta svuotata non torna tra le richieste");
+  assert.deepEqual(shown, [c.star], "resta la richiesta al referente");
 });

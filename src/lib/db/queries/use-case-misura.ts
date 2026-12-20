@@ -170,11 +170,16 @@ export function openMeasuresJsonSql(request: string): SqlFragment {
   FROM use_case_value_measures jm WHERE jm.request_id = ${request}.id AND jm.status = 'proposta')`);
 }
 
-/** (B2) La richiesta `r` porta solo la misura: misure sue, nessuna domanda, nessuna conferma (la regola del ritorno indietro). */
+/**
+ * (B2) La richiesta `r` è della misura del mese: nessuna domanda, nessuna conferma della 5.1. Solo la misura fa richieste
+ * così («Chiedi al referente» ne fa sempre con una domanda o con la conferma), e lo restano anche quando «Chiedi di nuovo»
+ * ha ripreso le loro misure (le righe tornano senza richiesta): né «Cosa serve» né «Nessuna risposta» le contano. Solo la
+ * SQL del ritorno indietro (`VALORE_ROLLBACK_REVOKE_SQL`) vuole anche le misure (`EXISTS`): revoca le richieste vive che ne
+ * portano.
+ */
 export function measureOnlySql(request: string): SqlFragment {
   if (!ALIAS.test(request)) throw new Error("Alias non valido");
-  return raw(`(EXISTS (SELECT 1 FROM use_case_value_measures xm WHERE xm.request_id = ${request}.id)
-    AND NOT EXISTS (SELECT 1 FROM use_case_referent_request_items xi WHERE xi.request_id = ${request}.id)
+  return raw(`(NOT EXISTS (SELECT 1 FROM use_case_referent_request_items xi WHERE xi.request_id = ${request}.id)
     AND NOT EXISTS (SELECT 1 FROM use_case_referent_checks xk WHERE xk.request_id = ${request}.id))`);
 }
 
