@@ -259,7 +259,7 @@ after(async () => {
 
 test("dicembre: la misura entra nella richiesta viva della referente di J; P e R (dopo la realizzazione) restano senza referente", opts, async () => {
   const counts = await misura.runMeasureCron(exec, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"] });
-  assert.deepEqual(counts, { prepared: 3, requests: 0, joined: 1, noReferent: 2, unanswered: 0 });
+  assert.deepEqual(counts, { prepared: 3, requests: 0, joined: 1, noReferent: 2, unanswered: 0, errors: 0 });
   const [j] = await q(`SELECT request_id, status FROM use_case_value_measures WHERE use_case_id = $1`, [ids.ucJ]);
   assert.deepEqual([j.request_id, j.status], [ids.liveJ, "proposta"]);
   // La Storia di J: la misura è entrata nella richiesta viva (Unbundle), con il suo codice e il suo testo.
@@ -326,6 +326,14 @@ const requestOf = async (requestId: string) =>
     )
   )[0];
 const measureOf = async (useCaseId: string, month: string) => (await q(`SELECT status, request_id, asked_at IS NOT NULL AS asked FROM use_case_value_measures WHERE use_case_id = $1 AND month = $2`, [useCaseId, month]))[0];
+/**
+ * La prima e-mail della richiesta partita, come la segna l'invio (`use-case-referent-dispatch.ts`): il giro del cron non mette
+ * una misura in una richiesta viva che non ha ancora mandato la sua prima e-mail (B6b, B2-8), aspetta il giro dopo.
+ */
+async function firstEmailSent(requestId: string) {
+  await q(`UPDATE use_case_referent_emails SET status = 'inviata', sent_at = now(), lease_until = NULL, updated_at = now() WHERE request_id = $1 AND template = 'richiesta' AND status = 'in_coda'`, [requestId]);
+  await q(`UPDATE use_case_referent_requests SET sent_at = coalesce(sent_at, now()), last_email_at = now() WHERE id = $1`, [requestId]);
+}
 
 test("dopo la realizzazione la scheda non sceglie il referente; «Misura del mese» lo dice e «Da fare per te» porta lì", opts, async () => {
   // Le fasi vere: P è avviato come caso («In realizzazione»), R è «In uso». La scheda rifiuta un referente a tutti e due.
@@ -405,8 +413,9 @@ test("la prima richiesta a chi segue solo un corso: nasce il suo referente, la m
   const panel = await misura.loadMeasurePanel(exec, { workspaceId: ids.ws, useCaseId: ids.ucP }, { userId: ids.reviewer, seesEuros: true, canAsk: true }, NOW_DEC);
   assert.deepEqual([panel?.noReferent, panel?.firstAsk], [null, null]);
   assert.equal(await misura.readMeasureReferent(exec, { workspaceId: ids.ws, useCaseId: ids.ucP }), request.contact_id);
-  // Gennaio: il giro del cron chiede la misura alla stessa persona (dentro la sua richiesta viva). R non ha lavorato a gennaio:
-  // il suo dicembre, mai chiesto, passa «senza risposta».
+  // Gennaio: il giro del cron chiede la misura alla stessa persona (dentro la sua richiesta viva, partita). R non ha lavorato a
+  // gennaio: il suo dicembre, mai chiesto, passa «senza risposta».
+  await firstEmailSent(asked.value.requestId);
   await runs(ids.ucP, "2027-01", 25);
   const counts = await misura.runMeasureCron(exec, { now: NOW_JAN, env: ENV, lsDomains: ["ls.test"] });
   assert.deepEqual([counts.prepared, counts.requests, counts.joined, counts.noReferent], [1, 0, 1, 0]);
@@ -430,7 +439,8 @@ test("«Chiedi di nuovo» a una persona nuova: nasce il suo referente, la misura
   const request = await requestOf(asked.value.requestId);
   assert.deepEqual([request.contact_name, request.contact_user, request.status, request.items, request.checks], ["Nora Nuova", null, "inviata", 0, 0]);
   assert.deepEqual(await measureOf(ids.ucR, "2026-12"), { status: "proposta", request_id: asked.value.requestId, asked: true });
-  // Febbraio: il giro del cron chiede la misura alla stessa persona.
+  // Febbraio: il giro del cron chiede la misura alla stessa persona (la richiesta è partita).
+  await firstEmailSent(asked.value.requestId);
   await runs(ids.ucR, "2027-02", 12);
   const counts = await misura.runMeasureCron(exec, { now: NOW_FEB, env: ENV, lsDomains: ["ls.test"] });
   assert.equal(counts.noReferent, 0);
