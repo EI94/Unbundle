@@ -413,3 +413,30 @@ test("(B2-6) la misura conta le esecuzioni dal primo «In rodaggio», non da tut
   assert.deepEqual(await rows(mid), [{ month: "2026-12", work_alone: 0, work_checked: 5 }]);
   assert.deepEqual(await rows(late), [], "nessuna esecuzione dopo il primo «In rodaggio»");
 });
+
+test("(B2-7) «lo avevi confermato il …» solo a chi ha confermato i minuti: il referente nuovo li vede senza il giorno", opts, async () => {
+  // Ada ha confermato i 12 minuti il 15/10; poi il referente è Bruno (la sua 5.1, inviata, non dice niente di questa voce).
+  const ada = await addCase("referente-cambiato", { live: false });
+  const bruno = { contact: randomUUID(), request: randomUUID(), email: `bruno.limiti.${suffix}@cliente.test` };
+  await q(`INSERT INTO uc_contacts (id, workspace_id, display_name, email) VALUES ($1, $2, 'Bruno Referente', $3)`, [bruno.contact, ids.ws, bruno.email]);
+  await q(
+    `INSERT INTO use_case_referent_requests (id, workspace_id, use_case_id, contact_id, requester_name, status, created_at, expires_at, completed_at)
+     VALUES ($1, $2, $3, $4, 'Il team di prova', 'completata', now() - interval '30 days', now() - interval '1 day', now() - interval '20 days')`,
+    [bruno.request, ids.ws, ada.useCase, bruno.contact],
+  );
+  await q(`INSERT INTO use_case_referent_checks (request_id, workspace_id, use_case_id, confirm, benefits, submitted_at) VALUES ($1, $2, $3, 'si', true, '2026-11-20T10:00:00Z')`, [
+    bruno.request,
+    ids.ws,
+    ada.useCase,
+  ]);
+  await misura.runMeasureCron(exec, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"] });
+  const [row] = await q(
+    `SELECT m.minutes_before::float8 AS minutes, to_char(m.minutes_before_on, 'YYYY-MM-DD') AS confirmed_on, r.contact_id FROM use_case_value_measures m
+     JOIN use_case_referent_requests r ON r.id = m.request_id WHERE m.use_case_id = $1`,
+    [ada.useCase],
+  );
+  assert.deepEqual(row, { minutes: 12, confirmed_on: null, contact_id: bruno.contact }, "i minuti di Ada, chiesti a Bruno senza «lo avevi confermato»");
+  // A chi li ha confermati il giorno resta (lo stesso referente: la richiesta viva della prima prova).
+  const [own] = await q(`SELECT to_char(minutes_before_on, 'YYYY-MM-DD') AS confirmed_on FROM use_case_value_measures WHERE use_case_id = $1`, [cases.novita.useCase]);
+  assert.equal(own.confirmed_on, "2026-10-15");
+});

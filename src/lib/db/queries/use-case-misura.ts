@@ -28,7 +28,9 @@
  *   conta dal primo «In rodaggio» del dossier (la Storia del dossier, `uc_events`): quello di prima è collaudo.
  * - **I minuti di prima:** la conferma inviata più recente della 5.1 per quella voce («Sì»: i minuti del team che il
  *   referente ha visto; «È di meno»/«È di più»: i suoi minuti, se li ha scritti), con il suo giorno; senza, i minuti della
- *   stima del team. **I minuti di adesso:** quelli dell'ultimo mese che conta della stessa voce; la prima volta nessuno.
+ *   stima del team. (B6b) Il giorno («lo avevi confermato il …») resta solo quando la misura si chiede a chi ha confermato
+ *   quella voce quel giorno (`attachSql`): a un referente nuovo i minuti arrivano senza. **I minuti di adesso:** quelli
+ *   dell'ultimo mese che conta della stessa voce; la prima volta nessuno.
  * - **Il referente:** la persona della richiesta al referente più recente (R*, come la scheda), se non è revocata e il
  *   contatto è attivo, con l'email e non cancellato. Senza referente la misura resta `proposta` senza richiesta («Da fare per
  *   te»: `valore_referente`); il giro dopo la chiede appena c'è.
@@ -548,10 +550,23 @@ WHERE r.workspace_id = ${cast(workspaceId, "uuid")} AND r.use_case_id = ${cast(u
   return { id: String(r.id).toLowerCase(), expiresAt, sentAt: rowDate(r.sent_at), lastEmailAt: rowDate(r.last_email_at), validLink: rowBool(r.valid_link) };
 }
 
-/** Le misure del mese ancora da chiedere entrano nella richiesta `request` (che deve essere ancora viva). */
-function attachSql(target: MeasureTarget, month: MonthCode, requestId: string): UcStatement {
+/**
+ * Le misure del mese ancora da chiedere entrano nella richiesta `request` (che deve essere ancora viva) della persona
+ * `contactId`. (B6b) Il giorno della conferma dei minuti di prima (`minutes_before_on`, «lo avevi confermato il …») resta
+ * solo se quella persona ha confermato questa voce quel giorno (le stesse conferme della 5.1 di `readConfirmedMinutes`): a un
+ * referente nuovo, o a un'altra persona di «Chiedi di nuovo», i minuti arrivano senza il giorno.
+ */
+function attachSql(target: MeasureTarget, month: MonthCode, requestId: string, contactId: string): UcStatement {
   return toStatement(ucSql`WITH upd AS (
-  UPDATE use_case_value_measures m SET request_id = ${cast(requestId, "uuid")}, asked_at = now(), updated_at = now()
+  UPDATE use_case_value_measures m SET request_id = ${cast(requestId, "uuid")}, asked_at = now(), updated_at = now(),
+    minutes_before_on = CASE WHEN m.minutes_before_on IS NOT NULL AND EXISTS (
+      SELECT 1 FROM use_case_referent_checks k JOIN use_case_referent_requests kr ON kr.id = k.request_id AND kr.workspace_id = k.workspace_id
+      WHERE k.use_case_id = m.use_case_id AND kr.contact_id = ${cast(contactId, "uuid")} AND k.submitted_at IS NOT NULL AND k.purged_at IS NULL
+        AND (k.submitted_at AT TIME ZONE 'Europe/Rome')::date = m.minutes_before_on
+        AND (EXISTS (SELECT 1 FROM use_case_referent_check_benefits b WHERE b.request_id = k.request_id AND b.component_key = m.benefit_key
+               AND b.kind = 'ore' AND b.answer IN ('si', 'meno', 'piu'))
+          OR (NOT k.benefits AND k.team_component_key = m.benefit_key AND k.estimate IN ('si', 'meno', 'piu')))
+    ) THEN m.minutes_before_on END
   WHERE m.workspace_id = ${cast(target.workspaceId, "uuid")} AND m.use_case_id = ${cast(target.useCaseId, "uuid")} AND m.month = ${cast(month, "text")}
     AND m.status = 'proposta' AND m.request_id IS NULL AND m.asked_at IS NULL
     AND EXISTS (SELECT 1 FROM use_case_referent_requests r WHERE r.id = ${cast(requestId, "uuid")} AND r.status = 'inviata' AND r.expires_at > now())
@@ -593,7 +608,7 @@ async function askMonth(
     const statements: UcStatement[] = [
       lockRequestSql(target.workspaceId, live.id),
       ...before,
-      attachSql(target, month, live.id),
+      attachSql(target, month, live.id, contactId),
       toStatement(ucSql`UPDATE use_case_referent_requests r SET expires_at = greatest(r.expires_at, now() + make_interval(days => ${cast(MEASURE_LINK_DAYS, "int")})),
   version = r.version + 1
 WHERE r.id = ${req} AND r.workspace_id = ${ws} AND r.status = 'inviata'`),
@@ -636,7 +651,7 @@ WHERE t.request_id = r.id AND r.id = ${req} AND r.workspace_id = ${ws} AND t.rev
   RETURNING id
 )
 SELECT uc_require((SELECT count(*) FROM ins) = 1, 'richiesta_aperta') AS ok`),
-    attachSql(target, month, requestId),
+    attachSql(target, month, requestId, contactId),
     toStatement(ucSql`INSERT INTO use_case_referent_emails (workspace_id, contact_id, request_id, template, dedupe_key, due_at, scheduled_at)
 VALUES (${ws}, ${cast(contactId, "uuid")}, ${cast(requestId, "uuid")}, 'richiesta', ${cast(`ric:${requestId}:1`, "text")}, now(), now())`),
     referentEventSql({ workspaceId: target.workspaceId, useCaseId: target.useCaseId, code: "inviata", actor }),
