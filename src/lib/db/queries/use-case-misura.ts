@@ -876,11 +876,16 @@ WHERE c.workspace_id = ${ws} AND c.portfolio_use_case_id = ANY(${cast(ids, "uuid
   ]);
   const lead = [...new Set(leadRows.map((r) => String(r.use_case_id).toLowerCase()))];
   if (lead.length === 0) return [];
+  // Gli ultimi mesi di ogni use case (quelli che le voci guardano), mai un taglio globale: tanti mesi di un caso non tolgono
+  // le righe degli altri.
   const [rowList] = await executor.batch([
-    toStatement(ucSql`SELECT ${MEASURE_COLUMNS} FROM use_case_value_measures m
-WHERE m.workspace_id = ${ws} AND m.use_case_id = ANY(${cast(lead, "uuid[]")})
-ORDER BY m.use_case_id, m.month DESC
-LIMIT 2000`),
+    toStatement(ucSql`SELECT ${MEASURE_COLUMNS} FROM (
+  SELECT lm.*, dense_rank() OVER (PARTITION BY lm.use_case_id ORDER BY lm.month DESC) AS month_rank
+  FROM use_case_value_measures lm
+  WHERE lm.workspace_id = ${ws} AND lm.use_case_id = ANY(${cast(lead, "uuid[]")})
+) m
+WHERE m.month_rank <= ${cast(NO_ANSWER_TODO_MONTHS, "int")}
+ORDER BY m.use_case_id, m.month DESC, m.benefit_key`),
   ]);
   const rows = rowsOf(rowList);
   const referents = await readReferents(executor, input.workspaceId, lead);
