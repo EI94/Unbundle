@@ -498,6 +498,33 @@ test("la percentuale: «Proposte degli ultimi 90 giorni: N, approvate M» sulle 
   assert.equal(await fi.loadFactoryImprovements(exec, { workspaceId: ids.ws, userId: ids.lead, isLateralSpace: false, cases, builderOf: new Set([ids.c]), now }), null);
 });
 
+test("(B6b) con tante proposte la più vecchia aperta resta in coda per prima, e i 90 giorni le contano tutte (un conto in SQL)", opts, async () => {
+  const now = new Date();
+  const cases = await casesOf(ids.ws);
+  const view = async () => (await fi.loadFactoryImprovements(exec, { workspaceId: ids.ws, userId: ids.lead, isLateralSpace: false, cases, builderOf: new Set([ids.a, ids.b]), now }))!;
+  const before = await view();
+  try {
+    // 520 proposte della famiglia unite in questi giorni, e una aperta da 80 giorni: più delle righe di una lettura sola.
+    await q(
+      `INSERT INTO factory_improvements (kind, scope, workspace_id, repo, number, state, opened_at, merged_at, closed_at, gh_updated_at)
+       SELECT 'miglioramento', 'famiglia', $1, $2, 1000 + g, 'unita', now() - interval '2 days' + make_interval(secs => g), now() - interval '1 day', now() - interval '1 day', now() - interval '1 day'
+       FROM generate_series(1, 520) g`,
+      [ids.ws, FAM],
+    );
+    await q(
+      `INSERT INTO factory_improvements (kind, scope, workspace_id, repo, number, state, opened_at, gh_updated_at)
+       VALUES ('miglioramento', 'famiglia', $1, $2, 999, 'aperta', now() - interval '80 days', now() - interval '80 days')`,
+      [ids.ws, FAM],
+    );
+    const after = await view();
+    assert.equal(after.items[0]?.key, `proposta:${FAM}#999`, "chi aspetta da più tempo, per prima");
+    assert.deepEqual(after.items.slice(1), before.items, "poi le altre, come prima");
+    assert.deepEqual(after.last90, { proposed: before.last90!.proposed + 521, merged: before.last90!.merged + 520 });
+  } finally {
+    await q(`DELETE FROM factory_improvements WHERE workspace_id = $1 AND lower(repo) = lower($2) AND number BETWEEN 999 AND 1520`, [ids.ws, FAM]);
+  }
+});
+
 test("l'avviso dei 5 giorni lavorativi: una volta sola, a chi costruisce i casi toccati; mai il modello, mai una bozza", opts, async () => {
   // Ferme da due settimane: #13 (famiglia, in W e nel secondo cliente) e il modello; #12 appena cambiata; una bozza ferma.
   await q(`UPDATE factory_improvements SET opened_at = now() - interval '14 days', gh_updated_at = now() - interval '14 days' WHERE lower(repo) = lower($1) AND number = 13`, [FAM]);

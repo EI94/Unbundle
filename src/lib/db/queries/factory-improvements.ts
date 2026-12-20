@@ -35,7 +35,6 @@ import {
   dueForReminder,
   improvementPullRequestOf,
   improvementQueueItems,
-  last90,
   looksLikeImprovement,
   type ImprovementViewer,
 } from "../../use-cases/factory/miglioramenti.ts";
@@ -313,11 +312,18 @@ export async function applyImprovementEvent(
 
 // ─── La coda ─────────────────────────────────────────────────────────
 
+/** Le voci della coda lette al massimo: prima le ricette nuove, poi chi aspetta da più tempo. */
+const QUEUE_MAX = 500;
+
 /**
  * Cucitura con B4: la coda delle proposte per il pannello «Ricette», per chi guarda. Null con la 0046 non pronta o senza
  * niente da rivedere (senza voci la riga dei 90 giorni da sola non si mostra). Solo le righe del workspace (e quelle del
  * modello, a Lateral Space); di un caso solo se chi guarda lo costruisce e la pagina lo mostra; di una famiglia se costruisce
  * un caso della pagina registrato su quel repository.
+ *
+ * (B6b) Chi vede che cosa sta anche in SQL (la regola di `improvementVisibleTo`): la coda legge solo le proposte aperte che
+ * chi guarda vede, dalla più vecchia, e «Proposte degli ultimi 90 giorni» è un `count()`, così nessuna si perde oltre le righe
+ * di una lettura.
  */
 export async function loadFactoryImprovements(
   executor: UcExecutor,
@@ -336,26 +342,34 @@ export async function loadFactoryImprovements(
   const builds = [...new Set([...input.builderOf].map((id) => id.toLowerCase()))].filter((id) => shown.has(id));
   if (!input.isLateralSpace && builds.length === 0) return null;
   const ws = cast(input.workspaceId, "uuid");
+  const ls = cast(input.isLateralSpace, "boolean");
+  const built = cast(builds, "uuid[]");
+  // I repository dei casi che chi guarda costruisce: quelli registrati (letti qui sotto) e quello che dice la pagina.
+  const pageRepos = [...new Set(builds.map((id) => shown.get(id)?.repo?.toLowerCase()).filter((repo): repo is string => Boolean(repo)))];
+  const visible = ucSql`(f.workspace_id = ${ws} OR (f.workspace_id IS NULL AND ${ls})) AND CASE f.scope
+    WHEN 'modello' THEN ${ls}
+    WHEN 'caso' THEN coalesce(f.use_case_id = ANY (${built}), false)
+    ELSE lower(f.repo) = ANY (${cast(pageRepos, "text[]")})
+      OR EXISTS (SELECT 1 FROM use_case_repos r WHERE r.workspace_id = ${ws} AND r.use_case_id = ANY (${built}) AND lower(r.repo) = lower(f.repo)) END`;
   const since = cast(new Date(input.now.getTime() - IMPROVEMENT_WINDOW_DAYS * DAY_MS).toISOString(), "timestamptz");
-  const [rows, repos] = await executor.batch([
+  const [open, counted, repos] = await executor.batch([
     toStatement(ucSql`SELECT ${raw(improvementColumns("f"))} FROM factory_improvements f
-WHERE (f.workspace_id = ${ws} OR (f.workspace_id IS NULL AND ${cast(input.isLateralSpace, "boolean")}))
-  AND (f.state = 'aperta' OR f.opened_at >= ${since})
-ORDER BY f.opened_at DESC, f.repo, f.number LIMIT 500`),
-    builds.length
-      ? toStatement(ucSql`SELECT DISTINCT lower(r.repo) AS repo FROM use_case_repos r WHERE r.workspace_id = ${ws} AND r.use_case_id = ANY (${cast(builds, "uuid[]")})`)
-      : NONE,
+WHERE f.state = 'aperta' AND NOT f.draft AND ${visible}
+ORDER BY (f.kind = 'ricetta') DESC, f.opened_at, lower(f.repo), f.number LIMIT ${cast(QUEUE_MAX, "int")}`),
+    // «Proposte degli ultimi 90 giorni»: le proposte di miglioramento (non le ricette, le bozze sì), approvate = unite.
+    toStatement(ucSql`SELECT count(*)::int AS proposed, count(*) FILTER (WHERE f.state = 'unita')::int AS merged FROM factory_improvements f
+WHERE f.kind = 'miglioramento' AND f.opened_at >= ${since} AND f.opened_at <= ${cast(input.now.toISOString(), "timestamptz")} AND ${visible}`),
+    builds.length ? toStatement(ucSql`SELECT DISTINCT lower(r.repo) AS repo FROM use_case_repos r WHERE r.workspace_id = ${ws} AND r.use_case_id = ANY (${built})`) : NONE,
   ]);
-  const builderRepos = new Set<string>(repos.map((r) => String(r.repo)));
-  for (const id of builds) {
-    const repo = shown.get(id)?.repo;
-    if (repo) builderRepos.add(repo.toLowerCase());
-  }
+  const builderRepos = new Set<string>([...repos.map((r) => String(r.repo)), ...pageRepos]);
   const viewer: ImprovementViewer = { isLateralSpace: input.isLateralSpace, builderOf: new Set(builds), builderRepos };
-  const parsed = rows.map(improvementFromRow).filter((r): r is FactoryImprovementRow => r !== null);
-  const items = improvementQueueItems(parsed, viewer);
+  const items = improvementQueueItems(
+    open.map(improvementFromRow).filter((r): r is FactoryImprovementRow => r !== null),
+    viewer,
+  );
+  const proposed = Number(counted[0]?.proposed ?? 0);
   // Niente da rivedere, niente da mostrare: la riga dei 90 giorni da sola non sta sotto «Da guardare» (B4).
-  return items.length > 0 ? { items, last90: last90(parsed, viewer, input.now) } : null;
+  return items.length > 0 ? { items, last90: proposed > 0 ? { proposed, merged: Number(counted[0]?.merged ?? 0) } : null } : null;
 }
 
 // ─── L'avviso dei 5 giorni lavorativi ────────────────────────────────
