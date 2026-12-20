@@ -13,3 +13,10 @@ test("«Da fare per te»: due mesi senza risposta, «chiedila di nuovo, o cambia
   assert.equal(fake("valore_misura").text, fillMeasureText(MEASURE_TEXT.todo.noAnswer, { mese: "febbraio" }));
   assert.equal(fake("valore_misura").button, MEASURE_TEXT.todo.noAnswerButton);
 });
+
+test("a se stessi la misura non si chiede: il testo dice dove si conferma (il link dell'e-mail), mai «dalla scheda»", () => {
+  const self = MEASURE_TEXT.refusals.referente_sei_tu;
+  assert.doesNotMatch(self, /scheda|Cosa serve/);
+  assert.match(self, /dal link dell'e-mail/);
+  assert.equal(self, "Non puoi chiedere la misura a te: il referente la conferma dal link dell'e-mail. Scegli un'altra persona.");
+});

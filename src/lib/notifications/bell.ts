@@ -29,7 +29,7 @@ import { hubSignalHref } from "../use-cases/digest.ts";
 import { MAPPING_COMPLETED_SIGNAL } from "../mappatura/text.ts";
 import { canReviewWorkspacePortfolio } from "../workspace-permissions.ts";
 import { isCaseOnly } from "../auth/case-only.ts";
-import { RECIPES_PANEL } from "../use-cases/valore/vocab.ts";
+import { MEASURE_ANCHOR, RECIPES_PANEL } from "../use-cases/valore/vocab.ts";
 import { isReadinessSignalType, readinessSignalHref } from "../ai-readiness/notify.ts";
 import { noticeContextOf, noticeTextOf } from "../use-cases/notices.ts";
 import { cosaServeHref, realizzazioneHref, richiesteHref, subprocessorsSettingsHref } from "../use-cases/referent/contract.ts";
@@ -313,9 +313,10 @@ export const CASE_ONLY_BELL_KINDS: readonly UseCaseNoticeKind[] = Object.freeze(
           "gradino_chiesto",
           "gradino_modifica",
           // (8.3b) La misura del mese porta gli euro dello use case, che «Solo questo use case» non vede; la proposta di
-          // miglioramento chiede una revisione che dà solo Lateral Space.
+          // miglioramento chiede una revisione che dà solo Lateral Space. (B6b) «Non so» va alle stesse persone della misura.
           "misura",
           "miglioramento",
+          "misura_non_so",
         ] as readonly string[]
       ).includes(kind),
   ),
@@ -371,6 +372,8 @@ export function noticeHref(workspaceId: string, n: Pick<BellUseCaseInput, "kind"
   // coda della fabbrica, nel pannello «Ricette» dell'Agent Factory (`RECIPES_PANEL`, il vocabolario della 8.3b).
   if (n.kind === "misura") return `/dashboard/${encodeURIComponent(workspaceId)}/use-cases/${encodeURIComponent(n.useCaseId)}?capitolo=valore`;
   if (n.kind === "miglioramento") return `/dashboard/${encodeURIComponent(workspaceId)}/agent-factory?apri=${RECIPES_PANEL}`;
+  // (B6b) «Non so»: nessun valore misurato da guardare; «Misura del mese» nel progetto dell'agente, dove si chiede di nuovo.
+  if (n.kind === "misura_non_so") return `/dashboard/${encodeURIComponent(workspaceId)}/use-cases/${encodeURIComponent(n.useCaseId)}/progetto#${MEASURE_ANCHOR}`;
   return cosaServeHref(workspaceId, n.useCaseId);
 }
 

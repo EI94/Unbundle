@@ -60,8 +60,10 @@ export const USE_CASE_NOTICE_TEXT = Object.freeze({
     gradino_modifica: "L'AI Board chiede una modifica sul gradino",
     prova_finita: "La prova al 10 % è finita",
     // (Rilascio 8.3b) È arrivata la risposta sulla misura del mese; una proposta di miglioramento di un caso o di una famiglia.
+    // (B6b) Il referente ha risposto «Non so» sulla misura: lo stesso titolo, il suo testo.
     misura: "La misura del mese",
     miglioramento: "Una proposta di miglioramento",
+    misura_non_so: "La misura del mese",
   } satisfies Record<UseCaseNoticeKind, string>),
   answers: Object.freeze({ one: "1 risposta", many: "{n} risposte" }),
   documents: Object.freeze({ one: "1 documento", many: "{n} documenti" }),
@@ -117,9 +119,11 @@ export const USE_CASE_NOTICE_TEXT = Object.freeze({
   }),
   // (Rilascio 8.3b) I testi della campanella di «Valore e ricette» (§4.3 «Campanella»). (Rilascio 10, §4.2) «fabbrica» non
   // si dice più nella dashboard: la proposta sta nelle «Ricette» dell'Agent Factory, dove porta il link.
+  // (B6b) «Non so» non porta un valore misurato: la riga dice la risposta e dove si guarda il mese (lì si chiede di nuovo).
   value: Object.freeze({
     misura: "È arrivata la risposta sulla misura: il valore misurato è nella scheda e nel «Programma».",
     miglioramento: "È una pull request da rivedere: la approva una persona di Lateral Space diversa da chi l'ha aperta. È nelle «Ricette» dell'Agent Factory.",
+    misura_non_so: "Il referente ha risposto «Non so» sulla misura. Lo stato del mese è in «Misura del mese», nel progetto.",
   }),
   contextSeparator: " · ",
 });

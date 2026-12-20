@@ -52,6 +52,8 @@ export const REFERENT_HISTORY_CODES = [
   "da_compilare_sostituito",
   "da_compilare_tolto",
   "da_compilare_scaricato",
+  // (8.3b, B6b) La misura del mese entrata in una richiesta viva della stessa persona: non sono domande.
+  "misura_aggiunta",
 ] as const;
 export type ReferentHistoryCode = (typeof REFERENT_HISTORY_CODES)[number];
 
@@ -97,6 +99,7 @@ export const REFERENT_HISTORY_TEXT: Readonly<Record<ReferentHistoryCode, string>
   da_compilare_tolto: "file da compilare tolto",
   // Una volta per richiesta e per versione (`use_case_template_downloads`).
   da_compilare_scaricato: "file da compilare scaricato dal referente",
+  misura_aggiunta: "misura del mese aggiunta alla richiesta",
 });
 
 /** (Parte 2) Chi ha agito, per le righe automatiche di «Cosa serve» e di questa funzione. */

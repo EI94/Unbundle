@@ -434,7 +434,7 @@ test("la richiesta: con la sola misura (la riconosce il ritorno indietro), dentr
   const events = await q(`SELECT use_case_id, phase_after, actor_kind, channel FROM use_case_events WHERE use_case_id = ANY($1::uuid[]) AND fields @> ARRAY['richiesta_referente'] ORDER BY phase_after`, [[ids.ucA, ids.ucE]]);
   assert.deepEqual(
     events.map((r) => `${r.use_case_id === ids.ucA ? "A" : "E"}:${r.phase_after}:${r.actor_kind}:${r.channel}`),
-    ["E:domande_aggiunte:sistema:altro", "A:inviata:sistema:altro"],
+    ["A:inviata:sistema:altro", "E:misura_aggiunta:sistema:altro"],
   );
   // La regola del ritorno indietro la riconosce: con la sola misura sì (A), con una domanda no (E). (In una transazione annullata.)
   const marker = `misura-ritorno-${suffix}`;

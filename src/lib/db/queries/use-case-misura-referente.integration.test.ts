@@ -16,6 +16,8 @@ const { registerHooks } = nodeModule as unknown as {
 // le fasi vere degli use case («In realizzazione» con il dossier avviato, «In uso»), non con una scheda che finge di poter
 // ancora scegliere il referente.
 // - «Da fare per te» legge gli ultimi mesi di ogni use case, mai un taglio globale che ne lascia fuori qualcuno (B45-8).
+// - La Storia dice che la misura è entrata in una richiesta viva con il suo codice, mai «domande aggiunte»; «Non so» ha la sua
+//   campanella, che non dice «il valore misurato è nella scheda» (B2-9).
 //
 // - Con scripts/use-case-test/run-db-tests.mjs (HUB_TEST_ISOLATED=true, database hub_<id> su 127.0.0.1). Nessuna e-mail vera.
 //   Dati sintetici, creati e cancellati qui: i casi sono `XR-…`.
@@ -244,6 +246,11 @@ test("dicembre: la misura entra nella richiesta viva della referente di J; P e R
   assert.deepEqual(counts, { prepared: 3, requests: 0, joined: 1, noReferent: 2, unanswered: 0 });
   const [j] = await q(`SELECT request_id, status FROM use_case_value_measures WHERE use_case_id = $1`, [ids.ucJ]);
   assert.deepEqual([j.request_id, j.status], [ids.liveJ, "proposta"]);
+  // La Storia di J: la misura è entrata nella richiesta viva (Unbundle), con il suo codice e il suo testo.
+  const events = await q(`SELECT phase_after, actor_kind FROM use_case_events WHERE use_case_id = $1 AND fields @> ARRAY['richiesta_referente']`, [ids.ucJ]);
+  assert.deepEqual(events.map((e) => `${e.phase_after}:${e.actor_kind}`), ["misura_aggiunta:sistema"]);
+  const { referentHistoryText } = await import("../../use-cases/referent/history.ts");
+  assert.equal(referentHistoryText({ phaseAfter: "misura_aggiunta" }), "Chiedi al referente: misura del mese aggiunta alla richiesta");
   for (const uc of [ids.ucP, ids.ucR]) {
     const [m] = await q(`SELECT request_id, asked_at, status FROM use_case_value_measures WHERE use_case_id = $1`, [uc]);
     assert.deepEqual([m.request_id, m.asked_at, m.status], [null, null, "proposta"]);
@@ -275,4 +282,15 @@ test("«Da fare per te» legge gli ultimi mesi di ogni use case: tante misure di
     "una voce per ogni use case senza referente, anche dopo le 2.100 righe di BIG",
   );
   await q(`DELETE FROM use_case_value_measures WHERE use_case_id = $1`, [ids.ucBig]);
+});
+
+test("«Non so» sulla misura: la campanella ha il suo tipo e il suo testo, al responsabile e a chi rivede; mai «il valore misurato»", opts, async () => {
+  const answered = await misura.saveMeasureAnswer(exec, { workspaceId: ids.ws, useCaseId: ids.ucJ, requestId: ids.liveJ }, { mese: "2026-12", beneficio: "rispondere_reclamo", risposta: "non_so" }, new Date());
+  assert.ok(answered.ok, JSON.stringify(answered));
+  const bell = await q(`SELECT kind, recipient_user_id AS u FROM use_case_notifications WHERE use_case_id = $1 ORDER BY kind, recipient_user_id`, [ids.ucJ]);
+  assert.deepEqual(
+    bell.map((r) => `${r.kind}:${r.u}`),
+    [ids.lead, ids.reviewer].sort().map((u) => `misura_non_so:${u}`),
+    "solo il tipo di «Non so», mai `misura`",
+  );
 });

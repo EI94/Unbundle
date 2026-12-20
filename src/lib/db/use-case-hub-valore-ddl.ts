@@ -17,9 +17,9 @@
  *      sulla persona: mai chi l'ha aperta, mai chi l'ha approvata (§2.7, D14);
  * 3. poi `program_settings.usd_eur_rate`: il cambio da USD a euro che scrive Lateral Space, con il suo vincolo cercato per
  *    nome;
- * 4. per ultimo, sotto l'advisory lock della 0025, il CHECK dei tipi della campanella allargato con `misura` e
- *    `miglioramento` (lo stesso blocco della 0025, che non restringe mai): il lock esclusivo sulla campanella di tutti dura
- *    fino al commit, quindi viene dopo le attese delle chiavi esterne.
+ * 4. per ultimo, sotto l'advisory lock della 0025, il CHECK dei tipi della campanella allargato con `misura`,
+ *    `miglioramento` e `misura_non_so` (lo stesso blocco della 0025, che non restringe mai): il lock esclusivo sulla campanella
+ *    di tutti dura fino al commit, quindi viene dopo le attese delle chiavi esterne.
  *
  * Solo aggiunte: nessuna tabella tolta, nessuna colonna cambiata, nessun dato scritto, nessun CHECK più stretto. Il codice
  * di prima ignora tabelle, colonne e tipi nuovi. Tutto si cancella con lo use case e con il workspace (ON DELETE CASCADE);
@@ -58,11 +58,12 @@ export const MISSING_FOR_VALORE_MESSAGE =
   "valore: mancano la 0045, la 0029 o la 0024. Applica prima drizzle/0045_esercizio.sql (e prima ancora drizzle/0029_program.sql e drizzle/0024_use_case_referents.sql).";
 
 /**
- * I due tipi nuovi della campanella (al massimo 16 caratteri): è arrivata la risposta sulla misura del mese (B2), una
- * proposta di miglioramento di un caso o di una famiglia da rivedere (B5). Le proposte al modello non hanno uno use case:
- * stanno solo nella coda della fabbrica.
+ * I tipi nuovi della campanella (al massimo 16 caratteri): è arrivata la risposta sulla misura del mese (B2), una proposta di
+ * miglioramento di un caso o di una famiglia da rivedere (B5). Le proposte al modello non hanno uno use case: stanno solo
+ * nella coda della fabbrica. (B6b) `misura_non_so`: il referente ha risposto «Non so», che non porta un valore misurato, e
+ * la riga lo dice con il suo testo.
  */
-export const VALORE_NOTICE_KINDS = ["misura", "miglioramento"] as const;
+export const VALORE_NOTICE_KINDS = ["misura", "miglioramento", "misura_non_so"] as const;
 export type ValoreNoticeKind = (typeof VALORE_NOTICE_KINDS)[number];
 
 /** I tipi della campanella dopo la 0046: quelli della 0045 più i due della 8.3b. */
@@ -181,7 +182,7 @@ END $$;`,
 
 /**
  * Prima del Promote del deploy di prima (e di nuovo subito dopo), dopo {@link VALORE_ROLLBACK_REVOKE_SQL}: il codice di
- * prima non conosce i due tipi nuovi della campanella e li mostrerebbe senza testo. Le tabelle restano.
+ * prima non conosce i tipi nuovi della campanella e li mostrerebbe senza testo. Le tabelle restano.
  */
 export const VALORE_ROLLBACK_SWEEP_SQL = `DELETE FROM use_case_notifications WHERE kind IN (${quoted(VALORE_NOTICE_KINDS)});`;
 

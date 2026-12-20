@@ -537,7 +537,7 @@ WHERE r.id = ${req} AND r.workspace_id = ${ws} AND r.status = 'inviata'`),
       toStatement(ucSql`UPDATE use_case_referent_tokens t SET expires_at = r.expires_at
 FROM use_case_referent_requests r
 WHERE t.request_id = r.id AND r.id = ${req} AND r.workspace_id = ${ws} AND t.revoked_at IS NULL AND t.expires_at > now() AND t.expires_at < r.expires_at`),
-      referentEventSql({ workspaceId: target.workspaceId, useCaseId: target.useCaseId, code: "domande_aggiunte", actor }),
+      referentEventSql({ workspaceId: target.workspaceId, useCaseId: target.useCaseId, code: "misura_aggiunta", actor }),
     ];
     if (emailAt) {
       // Le misure rimesse a «proposta» nello stesso batch («Chiedi di nuovo») non si contano ancora: si aggiungono.
@@ -689,10 +689,13 @@ export async function referentMeasureViews(executor: UcExecutor, link: { workspa
   );
 }
 
-/** I destinatari della campanella `misura`: il responsabile del caso e chi rivede il portafoglio, mai la persona del referente. */
-function measureNoticeSql(link: { workspaceId: string; useCaseId: string; requestId: string }): UcStatement {
+/**
+ * I destinatari della campanella `misura`: il responsabile del caso e chi rivede il portafoglio, mai la persona del referente.
+ * (B6b) «Non so» ha il suo tipo, `misura_non_so`, con il suo testo: non porta un valore misurato.
+ */
+function measureNoticeSql(link: { workspaceId: string; useCaseId: string; requestId: string }, kind: "misura" | "misura_non_so"): UcStatement {
   return toStatement(ucSql`INSERT INTO use_case_notifications (workspace_id, use_case_id, recipient_user_id, kind, rome_day)
-SELECT DISTINCT u.workspace_id, u.id, rcp.user_id, 'misura', (now() AT TIME ZONE 'Europe/Rome')::date
+SELECT DISTINCT u.workspace_id, u.id, rcp.user_id, ${cast(kind, "text")}, (now() AT TIME ZONE 'Europe/Rome')::date
 FROM use_cases u
 CROSS JOIN LATERAL (
   (${reviewerRecipientsSql(raw("u.workspace_id"), null)})
@@ -748,7 +751,7 @@ WHERE m.request_id = ${req} AND m.workspace_id = ${ws} AND m.use_case_id = ${cas
   RETURNING m.id
 )
 SELECT uc_require((SELECT count(*) FROM upd) = 1, 'misura_chiusa') AS ok`),
-    measureNoticeSql(link),
+    measureNoticeSql(link, figures.status === "non_so" ? "misura_non_so" : "misura"),
   ];
   // La Storia, solo alla prima risposta (cambiarla non aggiunge righe).
   if (row.status === "proposta") statements.push(referentEventSql({ workspaceId: link.workspaceId, useCaseId: link.useCaseId, code: "risposte", actor: { kind: "referente" } }));

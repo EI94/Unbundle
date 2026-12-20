@@ -123,7 +123,8 @@ export const MEASURE_TEXT = Object.freeze({
     niente_da_chiedere: "Questo mese non ha una misura da chiedere di nuovo.",
     nessun_referente: "Nessun referente per la misura: indicalo dalla scheda.",
     referente_non_valido: "Questo referente non si può scegliere: indicane un altro dalla scheda.",
-    referente_sei_tu: "Sei tu il referente: rispondi dalla scheda.",
+    /** (B6b) La misura si conferma solo dal link dell'e-mail, che va al referente: mai a chi la chiede. */
+    referente_sei_tu: "Non puoi chiedere la misura a te: il referente la conferma dal link dell'e-mail. Scegli un'altra persona.",
     funzione_spenta: "«Chiedi al referente» non è attivo per questo workspace.",
   }),
 });
