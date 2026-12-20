@@ -10,7 +10,7 @@ import { findHubForbidden } from "../copy-guard.ts";
 import { AGREEMENT_MIN_OUTCOMES } from "../esercizio/vocab.ts";
 import { FIXTURE_CASES, FIXTURE_RECIPES, FIXTURE_RECIPES_VIEW, FIXTURE_WORKSPACE_ID, type FixtureCode } from "../valore/fixtures.ts";
 import { RECIPES_PANEL } from "../valore/vocab.ts";
-import { RECIPE_MIN_MERGED_PRS, RECIPE_QUEUE_TEXT, RECIPE_RUNS_WINDOW_DAYS, oldRecipeQueue, recipeMeasures, recipeRows, type RecipeCaseFacts } from "./ricette.ts";
+import { RECIPE_MIN_MERGED_PRS, RECIPE_QUEUE_TEXT, RECIPE_WINDOW_DAYS, oldRecipeQueue, recipeMeasures, recipeRows, type RecipeCaseFacts } from "./ricette.ts";
 
 const DAY = 86_400_000;
 const APPROVED = "2026-11-20T10:00:00.000Z";
@@ -104,7 +104,7 @@ test(`le misure: il costo per modifica unita è la media sulle modifiche unite, 
   assert.equal(perRun([150, 0.6], [50, 0.2]), 0.004);
   assert.equal(perRun([3, 0.01]), 0.003333, "sei decimali, come le sintesi");
   assert.equal(perRun([0, 0]), null, "senza esecuzioni con un costo: niente");
-  assert.equal(RECIPE_RUNS_WINDOW_DAYS, 90, "le esecuzioni degli ultimi 90 giorni, come le proposte");
+  assert.equal(RECIPE_WINDOW_DAYS, 90, "le modifiche unite e le esecuzioni degli ultimi 90 giorni, come le proposte");
 });
 
 test(`le misure: «senza correzioni» solo da ${AGREEMENT_MIN_OUTCOMES} esiti in su, sommati sui casi della ricetta`, () => {

@@ -8,8 +8,8 @@
  * - Per ogni caso la ricetta dell'ultima versione del progetto (`use_case_projects.recipe_*`, 0045); un caso senza ricetta
  *   non c'è. Poi i fatti delle misure: la prima approvazione del progetto; l'ingresso in esercizio (la firma del G3 in
  *   `uc_gate_reviews`, o il primo passaggio del dossier a «In rodaggio» o oltre in `uc_events`); le modifiche unite e la
- *   spesa delle sessioni legate a loro (0033, 0031, come la 8.1b); gli esiti e il costo delle esecuzioni degli ultimi
- *   `RECIPE_RUNS_WINDOW_DAYS` giorni (0045). Solo conteggi e somme per caso: nessuna colonna sulla persona.
+ *   spesa delle sessioni legate a loro (0033, 0031, come la 8.1b) e gli esiti e il costo delle esecuzioni (0045), tutti degli
+ *   ultimi `RECIPE_WINDOW_DAYS` giorni. Solo conteggi e somme per caso: nessuna colonna sulla persona.
  * - Con la 0045 o la 0046 non pronte (le sonde): null, niente pannello, come dice il RUNBOOK §10.32. Una lettura che non
  *   riesce la ferma la pagina (`.catch`), non qui.
  *
@@ -22,7 +22,7 @@ import { rowDate, rowNumber } from "../../uc/sql/readiness.ts";
 import { cast, toStatement, ucSql } from "../../uc/sql/statement.ts";
 import { recipeFromRow } from "../../use-cases/esercizio/inputs.ts";
 import { CLEAN_OUTCOMES } from "../../use-cases/esercizio/vocab.ts";
-import { RECIPE_RUNS_WINDOW_DAYS, oldRecipeQueue, recipeRows, type RecipeCaseFacts } from "../../use-cases/factory/ricette.ts";
+import { RECIPE_WINDOW_DAYS, oldRecipeQueue, recipeRows, type RecipeCaseFacts } from "../../use-cases/factory/ricette.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
 import { valoreStoreReady } from "./use-case-valore-ready.ts";
 
@@ -41,7 +41,7 @@ export async function loadFactoryRecipes(
   if (!esercizio || !valore) return null;
   if (input.cases.length === 0) return { recipes: [], oldRecipeQueue: [] };
   const ws = cast(input.workspaceId, "uuid");
-  const since = cast(new Date(input.now.getTime() - RECIPE_RUNS_WINDOW_DAYS * 86_400_000).toISOString(), "timestamptz");
+  const since = cast(new Date(input.now.getTime() - RECIPE_WINDOW_DAYS * 86_400_000).toISOString(), "timestamptz");
   const [rows] = await executor.batch([
     toStatement(ucSql`WITH v AS (
   SELECT x.use_case_id, x.case_id FROM unnest(${cast(input.cases.map((c) => c.useCaseId), "uuid[]")}, ${cast(input.cases.map((c) => c.caseId), "uuid[]")}) AS x(use_case_id, case_id)
@@ -62,12 +62,12 @@ SELECT r.use_case_id, r.case_id, r.recipe_key, r.recipe_version, r.recipe_name, 
     (SELECT min(e.created_at) FROM uc_events e
       WHERE e.case_id = r.case_id AND e.workspace_id = ${ws} AND e.event_type = 'caso.stato_cambiato' AND e.to_state = ANY(${cast(EXERCISE_STATES, "text[]")}))
   ) AS exercise_since,
-  (SELECT count(*) FROM use_case_pull_requests m WHERE m.use_case_id = r.use_case_id AND m.workspace_id = ${ws} AND m.state = 'unita') AS merged_prs,
+  (SELECT count(*) FROM use_case_pull_requests m WHERE m.use_case_id = r.use_case_id AND m.workspace_id = ${ws} AND m.state = 'unita' AND m.merged_at > ${since}) AS merged_prs,
   (SELECT coalesce(sum(s.cost_usd), 0) FROM use_case_build_sessions s WHERE s.use_case_id = r.use_case_id AND s.workspace_id = ${ws} AND (
-    EXISTS (SELECT 1 FROM use_case_pull_requests m WHERE m.use_case_id = r.use_case_id AND m.workspace_id = ${ws} AND m.state = 'unita'
+    EXISTS (SELECT 1 FROM use_case_pull_requests m WHERE m.use_case_id = r.use_case_id AND m.workspace_id = ${ws} AND m.state = 'unita' AND m.merged_at > ${since}
       AND lower(s.pr_url) = lower('https://github.com/' || m.repo || '/pull/' || m.number))
     OR EXISTS (SELECT 1 FROM use_case_pull_requests m JOIN use_case_tasks mt ON mt.id = m.task_id
-      WHERE m.use_case_id = r.use_case_id AND m.workspace_id = ${ws} AND m.state = 'unita' AND s.task_ref = mt.ref))) AS merged_cost,
+      WHERE m.use_case_id = r.use_case_id AND m.workspace_id = ${ws} AND m.state = 'unita' AND m.merged_at > ${since} AND s.task_ref = mt.ref))) AS merged_cost,
   k.outcomes, k.clean, k.runs, k.run_cost
 FROM r
 CROSS JOIN LATERAL (SELECT count(a.human_outcome) AS outcomes, count(*) FILTER (WHERE a.human_outcome = ANY(${cast([...CLEAN_OUTCOMES], "text[]")})) AS clean,
