@@ -633,7 +633,14 @@ test("«Da fare per te»: 37 fallimenti dello stesso giudice in 2 settimane a ch
   assert.deepEqual(await todos(ids.lead, [ids.a, ids.b]), [], "una proposta del caso aperta: niente");
   await send("pull_request", prPayload({ number: 12, branch: `migliora/${CODE.a.toLowerCase()}/istruzione-sconti`, state: "closed", merged: true, action: "closed" }));
   assert.deepEqual(await todos(ids.lead, [ids.a, ids.b]), [], "i fallimenti di prima dell'unione non contano più");
-  await q(`UPDATE use_case_judgments SET created_at = now() WHERE workspace_id = $1 AND use_case_id = $2 AND judge = 'fonte_prezzo' AND NOT passed AND created_at > now() - interval '14 days'`, [ids.ws, ids.a]);
+  // I fallimenti di dopo l'unione: 1 ms dopo l'unione di #12, non `now()`. La lettura li prende fino al `now` di chi chiama,
+  // un istante di JavaScript al millisecondo: con `now()` (al microsecondo) una lettura nello stesso millisecondo li lasciava
+  // fuori, e la prova falliva a caso.
+  await q(
+    `UPDATE use_case_judgments SET created_at = (SELECT max(coalesce(f.merged_at, f.closed_at)) FROM factory_improvements f WHERE f.workspace_id = $1 AND f.use_case_id = $2) + interval '1 millisecond'
+     WHERE workspace_id = $1 AND use_case_id = $2 AND judge = 'fonte_prezzo' AND NOT passed AND created_at > now() - interval '14 days'`,
+    [ids.ws, ids.a],
+  );
   const caseA = cases.find((c) => c.useCaseId === ids.a)!;
   assert.deepEqual(await todos(ids.lead, [ids.a, ids.b]), [
     {
