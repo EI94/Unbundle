@@ -319,16 +319,19 @@ WHERE r.workspace_id = ${ws} AND r.drafts_cleared_at IS NULL AND ${i.filter}`),
  * quindi la domanda non è più aperta (`openItemSql`) e i promemoria non la contano. Qui, nello stesso
  * batch: ogni richiesta viva con una domanda su `needId` e nessuna domanda più aperta si completa
  * subito (coda annullata, bozze cancellate, Storia «completata» di Unbundle). Nessuna email, nessuna
- * notifica in più: la notifica, se c'è, è quella del file (`documenti`).
+ * notifica in più: la notifica, se c'è, è quella del file (`documenti`). (Rilascio 8.3b) `openMeasures`:
+ * le misure del mese ancora da rispondere della richiesta `r` (`openMeasuresCountSql("r")`), che il
+ * chiamante passa con la 0046 pronta (`measureStoreReady`), altrimenti null: anche loro la tengono aperta.
  */
-export function completeHandledRequestsStatements(i: { workspaceId: string; needId: string }): UcStatement[] {
+export function completeHandledRequestsStatements(i: { workspaceId: string; needId: string; openMeasures: SqlFragment | null }): UcStatement[] {
   const ws = id(i.workspaceId, "workspace");
   const filter = ucSql`r.workspace_id = ${ws} AND r.status = 'completata' AND r.completed_at = now()`;
+  const openMeasures = i.openMeasures ? ucSql` + ${i.openMeasures}` : raw("");
   return [
     toStatement(ucSql`UPDATE use_case_referent_requests r SET status = 'completata', completed_at = now(), version = version + 1
 WHERE r.workspace_id = ${ws} AND r.status = 'inviata' AND r.expires_at > now()
   AND EXISTS (SELECT 1 FROM use_case_referent_request_items ci WHERE ci.request_id = r.id AND ci.need_id = ${id(i.needId, "esigenza")})
-  AND ${openItemsCountSql("r")} = 0
+  AND (${openItemsCountSql("r")}${openMeasures}) = 0
 RETURNING r.id`),
     ...cancelQueuedForRequestsStatements({ workspaceId: i.workspaceId, filter, reason: "completata" }),
     ...draftsCleanupStatements({ workspaceId: i.workspaceId, filter }),

@@ -38,13 +38,14 @@ function hits(needle: RegExp): string[] {
  * e la decisione per ognuna. Tutte a livello di richiesta: contano la conferma.
  */
 const OPEN_TASK_CALLS: Record<string, string> = {
-  "src/lib/use-cases/referent/sql.ts": "completeHandledRequestsStatements: le risposte del team non completano una richiesta il cui referente deve ancora confermare",
+  "src/lib/use-cases/referent/sql.ts":
+    "completeHandledRequestsStatements: le risposte del team non completano una richiesta il cui referente deve ancora confermare (8.3b: o rispondere alla misura del mese)",
   "src/lib/db/queries/use-case-notifications.ts": "l'avviso a chi ha chiesto «Nessuna risposta» vale finché qualcosa è aperto, anche la sola conferma",
   "src/lib/db/queries/use-case-referents.ts": "pannello, «Chiedi di nuovo», lettura della richiesta, cron «senza più domande aperte», promemoria",
   "src/lib/db/queries/use-case-referent-dispatch.ts": "le email: i promemoria partono anche senza domande; le parole usano openQuestionsOf (meno la conferma)",
   "src/lib/db/queries/use-case-referent-public.ts": "l'invio delle risposte completa la richiesta solo con niente di aperto, e lo stato dopo l'invio",
   "src/lib/db/queries/use-case-referent-states.ts": "(rilascio 5) lo stato del referente sulle card: «In attesa» e «Nessuna risposta» finché qualcosa è aperto, anche la sola conferma",
-  "src/lib/db/queries/use-case-referent-thread.ts": "(rilascio 6) la risposta del referente all'ultimo chiarimento completa la richiesta solo con niente di aperto",
+  "src/lib/db/queries/use-case-referent-thread.ts": "(rilascio 6) la risposta del referente all'ultimo chiarimento completa la richiesta solo con niente di aperto, misure comprese",
   "src/lib/db/queries/use-case-misura.ts": "(rilascio 8.3b) la risposta sulla misura del mese completa la richiesta solo con niente di aperto, misure comprese",
 };
 
@@ -67,6 +68,36 @@ const OPEN_ITEM_CALLS: Record<string, string> = {
 test("openItemsCountSql: ogni file che lo usa ha la sua decisione (conta la conferma)", () => {
   const using = [...new Set(hits(/openItemsCountSql\(/).map((h) => h.split(":")[0]))].sort();
   assert.deepEqual(using, Object.keys(OPEN_TASK_CALLS).sort());
+});
+
+test("(8.3b, B6b) ogni scrittura che completa una richiesta con niente di aperto conta anche le misure del mese ancora da rispondere", () => {
+  // Le misure contano solo con la 0046 pronta: la scrittura le aggiunge con `openMeasuresCountSql` (o con il frammento
+  // `openMeasures` che il chiamante costruisce da lì, dietro `measureStoreReady`), accanto a `openItemsCountSql`.
+  const completing: string[] = [];
+  const missing: string[] = [];
+  for (const file of files) {
+    for (const m of read(file).matchAll(/`UPDATE use_case_referent_requests r SET status = 'completata'[^`]*`/g)) {
+      const where = `${file}: ${m[0].slice(0, 70).replace(/\s+/g, " ")}`;
+      completing.push(file);
+      if (!/openItemsCountSql\("r"\)/.test(m[0]) || !/openMeasures/.test(m[0])) missing.push(where);
+    }
+  }
+  assert.deepEqual(missing, []);
+  // Le cinque strade: l'invio delle risposte, la risposta sulla misura, il cron, la risposta all'ultimo chiarimento e le
+  // risposte e i file del team dalla scheda.
+  assert.deepEqual([...new Set(completing)].sort(), [
+    "src/lib/db/queries/use-case-misura.ts",
+    "src/lib/db/queries/use-case-referent-public.ts",
+    "src/lib/db/queries/use-case-referent-thread.ts",
+    "src/lib/db/queries/use-case-referents.ts",
+    "src/lib/use-cases/referent/sql.ts",
+  ]);
+});
+
+test("(8.3b, B6b) le risposte e i file del team passano le misure del mese a completeHandledRequestsStatements", () => {
+  const calls = files.flatMap((file) => [...read(file).matchAll(/completeHandledRequestsStatements\(\{[^}]*\}\)/g)].map((m) => `${file}: ${m[0]}`));
+  assert.equal(calls.length, 3, calls.join("\n"));
+  for (const call of calls) assert.match(call, /openMeasures/, call);
 });
 
 test("openItemSql e «state = 'aperta'» in linea: ogni file ha la sua decisione (per domanda)", () => {

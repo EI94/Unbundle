@@ -42,6 +42,8 @@ let exec: import("../uc-executor.ts").UcExecutor;
 let misura: typeof import("./use-case-misura.ts");
 let referents: typeof import("./use-case-referents.ts");
 let dispatch: typeof import("./use-case-referent-dispatch.ts");
+let pub: typeof import("./use-case-referent-public.ts");
+let thread: typeof import("./use-case-referent-thread.ts");
 
 const suffix = randomBytes(3).toString("hex");
 const SUFFIX = suffix.toUpperCase();
@@ -142,6 +144,25 @@ async function addCase(key: string, o: { live: boolean; checked?: number }): Pro
 
 const as = (userId: string, role: string): Ctx => ({ workspaceId: ids.ws, actor: { userId, role, isLateralSpace: false, kind: "persona" }, channel: "pagina" }) as Ctx;
 const answer = (c: Case, requestId: string) => misura.saveMeasureAnswer(exec, { workspaceId: ids.ws, useCaseId: c.useCase, requestId }, { ...ME, risposta: "si", minutiAdesso: 4 }, NOW_DEC);
+const statusOf = async (requestId: string) => String((await q(`SELECT status FROM use_case_referent_requests WHERE id = $1`, [requestId]))[0]?.status);
+
+/** Il link personale del referente per la richiesta, con l'informativa già letta. */
+async function linkFor(c: Case, requestId: string) {
+  const { newReferentToken, recipientHash } = await import("../../use-cases/referent/tokens.ts");
+  const { REFERENT_PRIVACY_NOTICE } = await import("../../use-cases/referent/labels.ts");
+  const t = newReferentToken();
+  await q(`INSERT INTO use_case_referent_tokens (request_id, workspace_id, token_hash, recipient_hash, issued_for, expires_at) VALUES ($1, $2, $3, $4, 'richiesta', now() + interval '14 days')`, [
+    requestId,
+    ids.ws,
+    t.hash,
+    recipientHash(c.email),
+  ]);
+  await q(`UPDATE use_case_referent_requests SET privacy_accepted_at = now(), privacy_notice_version = $2 WHERE id = $1`, [requestId, REFERENT_PRIVACY_NOTICE.version]);
+  const resolved = await pub.resolveReferentToken(t.token, new Date());
+  if (resolved.access !== "ok") throw new Error(`link: ${resolved.access}`);
+  return resolved.link;
+}
+
 const newsItem = async (requestId: string) =>
   (await q(`SELECT it.kind, it.state, it.drop_reason, it.new_questions, e.status, e.cancel_reason FROM use_case_referent_email_items it JOIN use_case_referent_emails e ON e.id = it.email_id
      WHERE it.request_id = $1 AND it.kind = 'nuove'`, [requestId]))[0];
@@ -176,6 +197,8 @@ before(async () => {
   misura = await import("./use-case-misura.ts");
   referents = await import("./use-case-referents.ts");
   dispatch = await import("./use-case-referent-dispatch.ts");
+  pub = await import("./use-case-referent-public.ts");
+  thread = await import("./use-case-referent-thread.ts");
   assert.equal(await misura.measureStoreReady(exec), true, "la 0046 c'è");
 
   await q(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'Organizzazione limiti', $2)`, [ids.org, `org-limiti-${suffix}`]);
@@ -200,6 +223,10 @@ before(async () => {
   // (B2-2) La misura entra nella richiesta viva: risposta prima che parta la novità; con una domanda aggiunta dopo.
   await addCase("novita", { live: true });
   await addCase("mista", { live: true });
+  // (B2-3) Le due strade che completavano una richiesta con la misura ancora aperta: la risposta del team dalla scheda, la
+  // risposta del referente all'ultimo chiarimento.
+  await addCase("scheda", { live: true });
+  await addCase("filo", { live: true });
 
   // Il cron di dicembre: prepara e chiede (le misure entrano nelle richieste vive, le novità sono in coda).
   await misura.runMeasureCron(exec, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"] });
@@ -249,4 +276,32 @@ test("(B2-2) una domanda aggiunta dopo la misura, e la misura già risposta: la 
   assert.equal(m.to, c.email);
   assert.match(m.text, /Giulia Team ha aggiunto una domanda sul caso d'uso «Fatture mista»/);
   assert.doesNotMatch(m.text, /2 domande|novità|misura/);
+});
+
+test("(B2-3) la risposta del team dalla scheda non completa una richiesta con la misura ancora da rispondere", opts, async () => {
+  const c = cases.scheda;
+  assert.equal(await statusOf(c.live!), "inviata");
+  const done = await referents.addReviewerAnswer(as(ids.reviewer, "transformation_lead"), c.useCase, c.need!, { text: "Arrivano dalla posta certificata." }, ENV);
+  assert.ok(done.ok, JSON.stringify(done));
+  assert.equal(await statusOf(c.live!), "inviata", "la misura aspetta ancora: la richiesta resta aperta, con i suoi promemoria");
+  assert.ok((await answer(c, c.live!)).ok);
+  assert.equal(await statusOf(c.live!), "completata", "con la misura risposta non resta niente di aperto");
+});
+
+test("(B2-3) la risposta del referente all'ultimo chiarimento non completa una richiesta con la misura ancora da rispondere", opts, async () => {
+  const c = cases.filo;
+  // La domanda ha già la sua risposta; restano un chiarimento del team e la misura.
+  await q(`UPDATE use_case_referent_request_items SET state = 'risposta', answered_at = now() WHERE request_id = $1`, [c.live]);
+  await q(`UPDATE use_case_needs SET status = 'in_verifica' WHERE id = $1`, [c.need]);
+  const [m] = await q(
+    `INSERT INTO use_case_referent_messages (request_id, workspace_id, use_case_id, anchor, side, kind, author_user_id, body)
+     VALUES ($1, $2, $3, 'generale', 'team', 'chiarimento', $4, 'Vale anche per le note di credito?') RETURNING id`,
+    [c.live, ids.ws, c.useCase, ids.reviewer],
+  );
+  const link = await linkFor(c, c.live!);
+  const replied = await thread.replyToReferentClarification(link, { messageId: String(m.id), text: "Sì, anche per quelle." }, new Date());
+  assert.ok(replied.ok, JSON.stringify(replied));
+  assert.equal(await statusOf(c.live!), "inviata", "la misura aspetta ancora: la richiesta resta aperta");
+  assert.ok((await answer(c, c.live!)).ok);
+  assert.equal(await statusOf(c.live!), "completata");
 });

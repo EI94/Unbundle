@@ -2200,7 +2200,8 @@ RETURNING id`,
         : needTransitionSql({ workspaceId: ctx.workspaceId, needIds: [needId], from: ["da_chiedere", "chiesta", "mancante", "parziale"], to: "in_verifica", actor }),
       referentEventSql({ workspaceId: ctx.workspaceId, useCaseId, code: "risposta_team", actor }),
       // (Parte 3) La domanda del referente su questa esigenza è fatta: se non resta altro, la richiesta si completa.
-      ...completeHandledRequestsStatements({ workspaceId: ctx.workspaceId, needId }),
+      // (Rilascio 8.3b) Una misura del mese ancora da rispondere la tiene aperta.
+      ...completeHandledRequestsStatements({ workspaceId: ctx.workspaceId, needId, openMeasures: (await measureStoreReady(executor)) ? openMeasuresCountSql("r") : null }),
       ...cardSyncStatements({ workspaceId: ctx.workspaceId, useCaseIds: [useCaseId], needId, actorUserId: writer.userId, readiness: await readinessSyncFor(ctx.workspaceId, env) }),
     ]);
     if (!run.ok) return run;
