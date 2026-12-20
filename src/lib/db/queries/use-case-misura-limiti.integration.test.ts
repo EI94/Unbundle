@@ -250,6 +250,9 @@ before(async () => {
   await addCase("ultimo", { live: true });
   // (B2-8) La novità dice il mese entrato, non il più recente ancora aperto.
   await addCase("mesi", { live: true });
+  // (B2-8) La richiesta viva ha già avuto i suoi due promemoria: la misura che entra li fa ripartire.
+  const reminded = await addCase("promemoria-finiti", { live: true });
+  await q(`UPDATE use_case_referent_requests SET reminder_count = 2, last_reminder_at = now() - interval '5 days' WHERE id = $1`, [reminded.live]);
   // (B2-8) La richiesta viva del referente non è ancora partita: la misura aspetta la sua prima e-mail.
   const first = await addCase("primo-invio", { live: true });
   await q(`UPDATE use_case_referent_requests SET sent_at = NULL, last_email_at = NULL WHERE id = $1`, [first.live]);
@@ -543,4 +546,29 @@ test("(B2-8) la misura non entra in una richiesta viva prima della sua prima e-m
   await misura.runMeasureCron(exec, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"] });
   assert.deepEqual(await rows(), [{ request_id: c.live, asked: true }]);
   assert.deepEqual((await newsItem(c.live!))?.new_questions, 1, "la novità della misura in coda");
+});
+
+test("(B2-8) la misura che entra in una richiesta che ha già avuto i due promemoria li fa ripartire", opts, async () => {
+  const c = cases["promemoria-finiti"];
+  const [r] = await q(
+    `SELECT status, sent_at, expires_at, revoked_at, reminder_count, last_email_at, reopened_at, reopened_at IS NOT NULL AS restarted FROM use_case_referent_requests WHERE id = $1`,
+    [c.live],
+  );
+  assert.deepEqual([r.reminder_count, r.restarted], [0, true], "i promemoria ripartono da quando è entrata la misura");
+  const { referentReminderDue } = await import("../../use-cases/referent/schedule.ts");
+  const { addWorkingDays, romeLocalToUtc } = await import("../../uc/calendar.ts");
+  // Quattro giorni lavorativi dopo, alle 10 di Roma: il link (rinnovato per 14 giorni) vale ancora.
+  const later = romeLocalToUtc(addWorkingDays(new Date(String(r.reopened_at)), 4), 10);
+  assert.ok(later.getTime() < new Date(String(r.expires_at)).getTime());
+  const state = {
+    status: "inviata" as const,
+    sentAt: new Date(String(r.sent_at)),
+    expiresAt: new Date(String(r.expires_at)),
+    revokedAt: null,
+    reminderCount: Number(r.reminder_count),
+    lastEmailAt: new Date(String(r.last_email_at)),
+    openItems: 2,
+    remindFrom: new Date(String(r.reopened_at)),
+  };
+  assert.equal(referentReminderDue(state, later), "primo", "la misura ha il suo primo promemoria");
 });

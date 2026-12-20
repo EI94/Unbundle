@@ -619,8 +619,12 @@ async function askMonth(
       lockRequestSql(target.workspaceId, live.id),
       ...before,
       attachSql(target, month, live.id, contactId),
+      // (B6b) Una richiesta che ha già avuto i suoi due promemoria li fa ripartire da adesso, come una riapertura
+      // (`reopened_at`): la misura che entra ha i suoi promemoria.
       toStatement(ucSql`UPDATE use_case_referent_requests r SET expires_at = greatest(r.expires_at, now() + make_interval(days => ${cast(MEASURE_LINK_DAYS, "int")})),
-  version = r.version + 1
+  version = r.version + 1,
+  reopened_at = CASE WHEN r.reminder_count >= 2 THEN now() ELSE r.reopened_at END,
+  reminder_count = CASE WHEN r.reminder_count >= 2 THEN 0 ELSE r.reminder_count END
 WHERE r.id = ${req} AND r.workspace_id = ${ws} AND r.status = 'inviata'`),
       toStatement(ucSql`UPDATE use_case_referent_tokens t SET expires_at = r.expires_at
 FROM use_case_referent_requests r
