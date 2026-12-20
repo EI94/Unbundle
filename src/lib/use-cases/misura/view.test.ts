@@ -54,7 +54,8 @@ test("il pannello: «Febbraio: aspetta la risposta», senza risposta e «Non so�
   // può chiedere al referente; con un referente lo chiede il giro del cron.
   const none = measurePanelView(rowsOf("XX-0013"), { ...viewer, hasReferent: false }, NOW)!;
   assert.equal(none.noReferent, "Nessun referente per la misura.");
-  assert.deepEqual(none.months.map((m) => [m.text, m.monthLabel]), [["Marzo: aspetta la risposta", "marzo"]]);
+  // (B6) Marzo non è mai stato chiesto: «da chiedere», non «aspetta la risposta» accanto a «Nessun referente per la misura.».
+  assert.deepEqual(none.months.map((m) => [m.text, m.monthLabel]), [["Marzo: da chiedere", "marzo"]]);
   assert.deepEqual(none.firstAsk, { month: "2027-03", monthLabel: "marzo" });
   assert.equal(measurePanelView(rowsOf("XX-0013"), { ...viewer, hasReferent: false, canAsk: false }, NOW)!.firstAsk, null, "a chi non può chiedere solo la riga");
   assert.equal(measurePanelView(rowsOf("XX-0013"), viewer, NOW)!.firstAsk, null);
@@ -94,6 +95,7 @@ test("la CLI: «XX-0049 · marzo 2027: 1.860 ore in meno, confermate il 03/04»,
   assert.equal(feb.misure[0].stato, "corretta");
   assert.equal(feb.misure[0].ore, 1680);
   assert.equal(cliMeasurePayload("XX-0014", null, rowsOf("XX-0014")).testo.split("\n")[0], "XX-0014 · marzo 2027: aspetta la risposta");
+  assert.equal(cliMeasurePayload("XX-0013", null, rowsOf("XX-0013")).testo.split("\n")[0], "XX-0013 · marzo 2027: da chiedere");
   assert.equal(cliMeasurePayload("XX-0012", "2027-02" as MonthCode, rowsOf("XX-0012")).testo, "XX-0012 · febbraio 2027: il referente ha risposto «Non so»\n  margine · «Non so»");
   assert.deepEqual(cliMeasurePayload("XX-0050", null, []), { caso: "XX-0050", mese: null, misure: [], testo: "XX-0050: ancora nessuna misura del mese." });
   assert.equal(cliMeasurePayload("XX-0049", "2026-01" as MonthCode, rowsOf("XX-0049")).testo, "XX-0049: ancora nessuna misura del mese.");

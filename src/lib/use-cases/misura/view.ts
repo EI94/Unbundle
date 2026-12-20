@@ -165,6 +165,15 @@ export function monthSummary(rows: readonly ValueMeasureRow[]): { counted: boole
   return { counted: false, status, hours: null, valueEur: null, confirmedOn: null };
 }
 
+/**
+ * (B6) Un mese che nessuno ha ancora chiesto: le sue misure da rispondere non hanno né una richiesta né il giorno della domanda
+ * (nessun referente, o il giro del cron non l'ha ancora chiesto). Si dice «da chiedere», non «aspetta la risposta».
+ */
+function neverAsked(rows: readonly ValueMeasureRow[]): boolean {
+  const open = rows.filter((r) => r.status === "proposta");
+  return open.length > 0 && open.every((r) => r.requestId === null && r.askedAt === null);
+}
+
 /** Il pannello; null senza misure. */
 export function measurePanelView(rows: readonly ValueMeasureRow[], viewer: { seesEuros: boolean; canAsk: boolean; hasReferent: boolean }, now: Date): MeasurePanelView | null {
   void now;
@@ -180,7 +189,7 @@ export function measurePanelView(rows: readonly ValueMeasureRow[], viewer: { see
         ? s.hours !== null
           ? fillMeasureText(P.confirmed, { Mese, ore: intIt(roundHours(s.hours)), giorno })
           : fillMeasureText(P.confirmedNoHours, { Mese, giorno })
-        : fillMeasureText(s.status === "senza_risposta" ? P.unanswered : s.status === "non_so" ? P.dontKnow : P.waiting, { Mese });
+        : fillMeasureText(s.status === "senza_risposta" ? P.unanswered : s.status === "non_so" ? P.dontKnow : neverAsked(list) ? P.notAsked : P.waiting, { Mese });
       return {
         month,
         monthLabel: monthName(month),
@@ -234,7 +243,9 @@ export function cliMeasurePayload(code: string, month: MonthCode | null, rows: r
       ? C.unanswered
       : s.status === "non_so"
         ? C.dontKnow
-        : C.waiting;
+        : neverAsked(list)
+          ? C.notAsked
+          : C.waiting;
   const lines = [fillMeasureText(C.head, { codice: code, mese: monthYear(chosen), stato })];
   for (const m of misure) {
     const detail =

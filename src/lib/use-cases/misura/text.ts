@@ -85,6 +85,8 @@ export const MEASURE_TEXT = Object.freeze({
     title: "Misura del mese",
     confirmed: "{Mese}: {ore} ore in meno, confermate il {giorno}",
     waiting: "{Mese}: aspetta la risposta",
+    /** (B6) Un mese preparato e mai chiesto: nessun referente, o il giro del cron non l'ha ancora chiesto. Non «aspetta la risposta». */
+    notAsked: "{Mese}: da chiedere",
     again: "Chiedi di nuovo",
     /** (B2) Un mese che conta senza ore (benefici in euro): gli euro solo a chi li vede, a parte. */
     confirmedNoHours: "{Mese}: misura confermata il {giorno}",
@@ -138,6 +140,8 @@ export const MEASURE_TEXT = Object.freeze({
     confirmed: "{ore} ore in meno, confermate il {giorno}",
     confirmedNoHours: "misura confermata il {giorno}",
     waiting: "aspetta la risposta",
+    /** (B6) Un mese preparato e mai chiesto. */
+    notAsked: "da chiedere",
     unanswered: "senza risposta",
     dontKnow: "il referente ha risposto «Non so»",
     benefit: "  {beneficio} · {stato}{dettaglio}",
