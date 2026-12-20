@@ -50,10 +50,16 @@ test("il pannello: «Febbraio: aspetta la risposta», senza risposta e «Non so�
     ["Marzo: misura confermata il 02/04", 1200, false],
     ["Febbraio: il referente ha risposto «Non so»", null, true],
   ]);
-  // XX-0013: nessun referente.
+  // XX-0013: nessun referente; marzo non è mai stato chiesto. (B6b) Il referente si sceglie qui: la prima richiesta, a chi
+  // può chiedere al referente; con un referente lo chiede il giro del cron.
   const none = measurePanelView(rowsOf("XX-0013"), { ...viewer, hasReferent: false }, NOW)!;
-  assert.equal(none.noReferent, "Nessun referente per la misura: indicalo dalla scheda.");
-  assert.deepEqual(none.months.map((m) => m.text), ["Marzo: aspetta la risposta"]);
+  assert.equal(none.noReferent, "Nessun referente per la misura.");
+  assert.deepEqual(none.months.map((m) => [m.text, m.monthLabel]), [["Marzo: aspetta la risposta", "marzo"]]);
+  assert.deepEqual(none.firstAsk, { month: "2027-03", monthLabel: "marzo" });
+  assert.equal(measurePanelView(rowsOf("XX-0013"), { ...viewer, hasReferent: false, canAsk: false }, NOW)!.firstAsk, null, "a chi non può chiedere solo la riga");
+  assert.equal(measurePanelView(rowsOf("XX-0013"), viewer, NOW)!.firstAsk, null);
+  // XX-0014: marzo già chiesto, febbraio senza risposta: niente prima richiesta, «Chiedi di nuovo» su febbraio.
+  assert.equal(measurePanelView(rowsOf("XX-0014"), { ...viewer, hasReferent: false }, NOW)!.firstAsk, null);
 });
 
 test("il mese: conta se almeno un beneficio è confermato o corretto; se no, il più indietro (chi aspetta, poi senza risposta, poi «Non so»)", () => {

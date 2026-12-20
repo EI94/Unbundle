@@ -10,7 +10,8 @@
  * (B2) I testi segnati «B2» non sono nella specifica: le risposte già date, la misura chiusa, i mesi senza risposta o con
  * «Non so», la misura senza ore (un beneficio in euro), l'e-mail con il saluto della casa (rilascio 10, D6: «Buongiorno,», mai
  * il nome; la frase della specifica, `email.body`, resta qui come riferimento), la novità quando la misura entra in una
- * richiesta già aperta, la CLI («caso») e i rifiuti di «Chiedi di nuovo».
+ * richiesta già aperta, la CLI («caso») e i rifiuti di «Chiedi di nuovo». (B6b) Il selettore del referente della misura
+ * (`picker`), la riga e il pulsante del pannello senza referente, la voce `valore_referente` che porta a «Misura del mese».
  *
  * Modulo puro: nessun import.
  */
@@ -95,11 +96,35 @@ export const MEASURE_TEXT = Object.freeze({
     description: "Ogni mese il referente conferma il tempo risparmiato dall'agente: il valore misurato va nella scheda e nel «Programma».",
     /** (B2) Dopo «Chiedi di nuovo». */
     asked: "Chiesta di nuovo: il referente riceve il link.",
+    /** (B6b) Lo use case non ha un referente della misura (dopo la realizzazione la scheda non lo sceglie più). */
+    noReferent: "Nessun referente per la misura.",
+    /** (B6b) Il pulsante bordato accanto: apre il selettore, la prima volta. */
+    choose: "Indica il referente",
+    /** (B6b) Dopo la prima richiesta o «Chiedi di nuovo» dal selettore. */
+    askedTo: "Chiesta a {Nome}: riceve il link.",
+  }),
+  /**
+   * (B6b) Il selettore di «Misura del mese»: lo stesso elenco di «Chiedi al referente» della scheda (i referenti, le persone
+   * del workspace, anche chi segue solo un corso, «Una persona nuova»), con i suoi testi; qui solo quello che cambia.
+   */
+  picker: Object.freeze({
+    titleFirst: "Indica il referente",
+    titleAgain: "Chiedi di nuovo",
+    heading: "Chi conferma la misura?",
+    lead: "Riceve il link per confermare la misura di {mese}. Anche i mesi dopo vanno a questa persona.",
+    send: "Chiedi a {Nome}",
+    sendNobody: "Chiedi la misura",
+    whoMissing: "Scegli chi conferma la misura.",
+    loading: "Carico le persone…",
+    failed: "Adesso non riesco a mostrare le persone: riprova tra poco.",
+    cancel: "Annulla",
+    close: "Chiudi",
   }),
   /** «Da fare per te» (`valore_misura`, `valore_referente`): la frase dopo il codice del caso. */
   todo: Object.freeze({
     noAnswer: "La misura di {mese} non ha risposta da 2 mesi: chiedila di nuovo, o cambia referente.",
-    noReferent: "Nessun referente per la misura: indicalo dalla scheda.",
+    /** (B6b) Il referente della misura si sceglie in «Misura del mese» (la voce porta lì). */
+    noReferent: "Nessun referente per la misura: indicalo in «Misura del mese».",
     /** (B2) I verbi brevi delle due voci (come i dati finti della 8.3b). */
     noAnswerButton: "Chiedi di nuovo la misura",
     noReferentButton: "Indica il referente",
@@ -119,13 +144,15 @@ export const MEASURE_TEXT = Object.freeze({
   /** (B2) I rifiuti di «Chiedi di nuovo» (nella dashboard: «use case»). */
   refusals: Object.freeze({
     non_disponibile: "Non ancora disponibile: riprova tra qualche minuto.",
-    permesso_mancante: "Solo chi può chiedere al referente su questo use case può chiedere di nuovo la misura.",
+    permesso_mancante: "Solo chi può chiedere al referente su questo use case può chiedere la misura.",
     niente_da_chiedere: "Questo mese non ha una misura da chiedere di nuovo.",
-    nessun_referente: "Nessun referente per la misura: indicalo dalla scheda.",
-    referente_non_valido: "Questo referente non si può scegliere: indicane un altro dalla scheda.",
+    nessun_referente: "Nessun referente per la misura: scegline uno.",
+    referente_non_valido: "Questo referente non si può scegliere: scegline un altro.",
     /** (B6b) La misura si conferma solo dal link dell'e-mail, che va al referente: mai a chi la chiede. */
     referente_sei_tu: "Non puoi chiedere la misura a te: il referente la conferma dal link dell'e-mail. Scegli un'altra persona.",
     funzione_spenta: "«Chiedi al referente» non è attivo per questo workspace.",
+    /** (B6b) Nel frattempo è nata un'altra richiesta per la stessa persona su questo use case (una corsa). */
+    richiesta_aperta: "Nel frattempo è partita un'altra richiesta per questa persona: riprova.",
   }),
 });
 

@@ -210,10 +210,12 @@ test("le voci `valore_*`: chieste sui casi della pagina; solo quelle dei suoi ca
   // risposta); XX-0049 e XX-0012 hanno marzo confermato. B3: XX-0012 costa 76,09 USD al mese (70 € al cambio 0,92) contro
   // la stima di 50 €, a febbraio e a marzo. B5: nessun giudizio, nessun «migliora». Nell'ordine dei produttori, poi dei casi.
   const plain = await line.loadFactoryOverview(exec, { workspaceId: ids.ws, userId: ids.lead, seeAll: false, canSeeNeeds: true, lsDomains: LS, now: NOW });
-  const referente = { kind: "valore_referente", button: "Indica il referente", text: "Nessun referente per la misura: indicalo dalla scheda.", count: null };
+  // (B6b) Il referente della misura si sceglie in «Misura del mese», nel progetto dell'agente: la voce porta lì.
+  const referente = { kind: "valore_referente", button: "Indica il referente", text: "Nessun referente per la misura: indicalo in «Misura del mese».", count: null };
+  const misura = (code: string) => `/dashboard/${ids.ws}/casi-duso/${dossier.get(code)}/costruzione#misura`;
   assert.deepEqual(real(plain.todos), [
-    { ...referente, code: "XX-0013", caseId: dossier.get("XX-0013"), path: scheda("XX-0013", "cosa-serve") },
-    { ...referente, code: "XX-0014", caseId: dossier.get("XX-0014"), path: scheda("XX-0014", "cosa-serve") },
+    { ...referente, code: "XX-0013", caseId: dossier.get("XX-0013"), path: misura("XX-0013") },
+    { ...referente, code: "XX-0014", caseId: dossier.get("XX-0014"), path: misura("XX-0014") },
     {
       kind: "valore_costo",
       code: "XX-0012",

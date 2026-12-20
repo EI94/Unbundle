@@ -18,6 +18,10 @@ const { registerHooks } = nodeModule as unknown as {
 // - «Da fare per te» legge gli ultimi mesi di ogni use case, mai un taglio globale che ne lascia fuori qualcuno (B45-8).
 // - La Storia dice che la misura è entrata in una richiesta viva con il suo codice, mai «domande aggiunte»; «Non so» ha la sua
 //   campanella, che non dice «il valore misurato è nella scheda» (B2-9).
+// - Dopo la realizzazione la scheda non sceglie più il referente: la misura aspetterebbe per sempre. Il referente della misura
+//   si sceglie in «Misura del mese», dallo stesso elenco di «Chiedi al referente» (anche chi segue solo un corso), con le sue
+//   regole e l'e-mail verificata di chi chiede; la prima richiesta o «Chiedi di nuovo» a quella persona la fa referente della
+//   misura, e i mesi dopo vanno a lei. «Da fare per te» porta a «Misura del mese» (B2-1, B2-8).
 //
 // - Con scripts/use-case-test/run-db-tests.mjs (HUB_TEST_ISOLATED=true, database hub_<id> su 127.0.0.1). Nessuna e-mail vera.
 //   Dati sintetici, creati e cancellati qui: i casi sono `XR-…`.
@@ -41,6 +45,8 @@ type Row = Record<string, unknown>;
 let q: (text: string, params?: unknown[]) => Promise<Row[]>;
 let exec: import("../uc-executor.ts").UcExecutor;
 let misura: typeof import("./use-case-misura.ts");
+let picker: typeof import("./use-case-misura-referente.ts");
+let referents: typeof import("./use-case-referents.ts");
 
 const suffix = randomBytes(3).toString("hex");
 const SUFFIX = suffix.toUpperCase();
@@ -63,6 +69,7 @@ const ids = {
   lead: randomUUID(),
   reviewer: randomUUID(),
   learner: randomUUID(),
+  outsider: randomUUID(),
   contactDario: randomUUID(),
   contactLs: randomUUID(),
   contactGemma: randomUUID(),
@@ -77,6 +84,8 @@ const EMAIL = {
   lead: `responsabile.${suffix}@ls.test`,
   reviewer: `revisore.${suffix}@cliente.test`,
   learner: `corsista.${suffix}@cliente.test`,
+  outsider: `contributore.${suffix}@cliente.test`,
+  nora: `nora.${suffix}@cliente.test`,
   dario: `dario.${suffix}@cliente.test`,
   ls: `sviluppo.${suffix}@ls.test`,
   gemma: `gemma.${suffix}@cliente.test`,
@@ -95,6 +104,10 @@ const envBefore = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key
 
 /** Il primo giorno lavorativo di gennaio 2027 (il 1° è festa, poi il fine settimana), in orario d'ufficio: si prepara dicembre. */
 const NOW_DEC = new Date("2027-01-04T10:00:00+01:00");
+/** Il primo giorno lavorativo di febbraio 2027: si prepara gennaio. */
+const NOW_JAN = new Date("2027-02-01T10:00:00+01:00");
+/** Il primo giorno lavorativo di marzo 2027: si prepara febbraio. */
+const NOW_FEB = new Date("2027-03-01T10:00:00+01:00");
 
 const oreModel = (key: string, label: string, unit: string) => ({
   v: 1,
@@ -144,6 +157,8 @@ before(async () => {
   await (await import("../ensure-schema.ts")).ensureDbSchema();
   exec = (await import("../uc-executor.ts")).ucExecutorForUrl(url!);
   misura = await import("./use-case-misura.ts");
+  picker = await import("./use-case-misura-referente.ts");
+  referents = await import("./use-case-referents.ts");
   assert.equal(await misura.measureStoreReady(exec), true, "la 0046 c'è");
 
   await q(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'Organizzazione misura referente', $2)`, [ids.org, `org-misura-ref-${suffix}`]);
@@ -155,6 +170,7 @@ before(async () => {
     [ids.lead, EMAIL.lead, "Luca Responsabile", "contributor"],
     [ids.reviewer, EMAIL.reviewer, "Rita Revisora", "transformation_lead"],
     [ids.learner, EMAIL.learner, "Lia Corsista", "learner"],
+    [ids.outsider, EMAIL.outsider, "Olga Contributrice", "contributor"],
   ];
   for (const [id, email, name, role] of people) {
     await q(`INSERT INTO users (id, email, name, email_verified) VALUES ($1, $2, $3, now())`, [id, email, name]);
@@ -238,7 +254,7 @@ after(async () => {
   await q(`DELETE FROM workspaces WHERE id = $1`, [ids.ws]);
   await q(`DELETE FROM uc_templates WHERE id = $1`, [ids.template]);
   await q(`DELETE FROM organizations WHERE id = $1`, [ids.org]);
-  await q(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [[ids.lead, ids.reviewer, ids.learner]]);
+  await q(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [[ids.lead, ids.reviewer, ids.learner, ids.outsider]]);
 });
 
 test("dicembre: la misura entra nella richiesta viva della referente di J; P e R (dopo la realizzazione) restano senza referente", opts, async () => {
@@ -293,4 +309,149 @@ test("«Non so» sulla misura: la campanella ha il suo tipo e il suo testo, al r
     [ids.lead, ids.reviewer].sort().map((u) => `misura_non_so:${u}`),
     "solo il tipo di «Non so», mai `misura`",
   );
+});
+
+/** Il contesto di chi scrive dalla pagina: il servizio rilegge ruolo e «Lateral Space». */
+const ctxOf = (userId: string, role: string) => ({ workspaceId: ids.ws, actor: { userId, role, isLateralSpace: false, kind: "persona" as const }, channel: "pagina" as const });
+const REVIEWER = { name: "Rita Revisora", emailVerified: true };
+const requestOf = async (requestId: string) =>
+  (
+    await q(
+      `SELECT r.contact_id, r.status, r.requested_by_user_id AS by, c.user_id AS contact_user, c.display_name AS contact_name,
+         (SELECT count(*)::int FROM use_case_referent_request_items i WHERE i.request_id = r.id) AS items,
+         (SELECT count(*)::int FROM use_case_referent_checks k WHERE k.request_id = r.id) AS checks,
+         (SELECT array_agg(e.template ORDER BY e.template) FROM use_case_referent_emails e WHERE e.request_id = r.id) AS emails
+       FROM use_case_referent_requests r JOIN uc_contacts c ON c.id = r.contact_id WHERE r.id = $1`,
+      [requestId],
+    )
+  )[0];
+const measureOf = async (useCaseId: string, month: string) => (await q(`SELECT status, request_id, asked_at IS NOT NULL AS asked FROM use_case_value_measures WHERE use_case_id = $1 AND month = $2`, [useCaseId, month]))[0];
+
+test("dopo la realizzazione la scheda non sceglie il referente; «Misura del mese» lo dice e «Da fare per te» porta lì", opts, async () => {
+  // Le fasi vere: P è avviato come caso («In realizzazione»), R è «In uso». La scheda rifiuta un referente a tutti e due.
+  for (const uc of [ids.ucP, ids.ucR]) {
+    const sent = await referents.sendReferentRequest(ctxOf(ids.reviewer, "transformation_lead"), uc, { kind: "referente", expectedReferentRequestId: null, contact: { kind: "esistente", contactId: ids.contactDario }, needIds: [] }, { env: ENV, requester: REVIEWER });
+    assert.equal(sent.ok ? "inviata" : sent.error, "referente_non_previsto");
+  }
+  const panel = await misura.loadMeasurePanel(exec, { workspaceId: ids.ws, useCaseId: ids.ucP }, { userId: ids.reviewer, seesEuros: true, canAsk: true }, NOW_DEC);
+  assert.ok(panel);
+  assert.deepEqual([panel.noReferent, panel.firstAsk], ["Nessun referente per la misura.", { month: "2026-12", monthLabel: "dicembre" }]);
+  assert.equal((await misura.loadMeasurePanel(exec, { workspaceId: ids.ws, useCaseId: ids.ucP }, { userId: ids.lead, seesEuros: false, canAsk: false }, NOW_DEC))?.firstAsk, null, "a chi non può chiedere, solo la riga");
+  const todos = await misura.measureTodos(exec, {
+    workspaceId: ids.ws,
+    userId: ids.lead,
+    cases: [{ useCaseId: ids.ucP, caseId: ids.caseP, code: CODE.P }],
+    builderOf: new Set<string>(),
+    lsDomains: ["ls.test"],
+    now: NOW_DEC,
+  });
+  assert.deepEqual(
+    todos.map((t) => [t.kind, t.text, t.button, t.href]),
+    [["valore_referente", "Nessun referente per la misura: indicalo in «Misura del mese».", "Indica il referente", `/dashboard/${ids.ws}/casi-duso/${ids.caseP}/costruzione#misura`]],
+  );
+});
+
+test("il selettore: l'elenco di «Chiedi al referente» (anche chi segue solo un corso), a chi può chiedere; l'e-mail verificata", opts, async () => {
+  const session = { id: ids.reviewer, name: "Rita Revisora", email: EMAIL.reviewer, emailVerified: true };
+  const viewer = { userId: ids.reviewer, email: EMAIL.reviewer, emailVerified: true, role: "transformation_lead", isLateralSpace: false };
+  const read = await picker.loadMeasurePicker({ ctx: ctxOf(ids.reviewer, "transformation_lead"), useCaseId: ids.ucP, viewer, session, env: ENV });
+  assert.ok(read.ok, JSON.stringify(read));
+  if (!read.ok) return;
+  // I referenti del workspace, con i motivi della scheda (l'ordine è quello del pannello: qui si guarda chi c'è).
+  assert.deepEqual(
+    read.value.contacts.map((c) => [c.displayName, c.selectable, c.reason]).sort(),
+    [
+      ["Dario Esempio", true, null],
+      ["Gemma Esempio", true, null],
+      ["Sviluppo Prova", false, "lateral_space"],
+    ],
+  );
+  // Le persone del workspace: chi segue solo un corso c'è, mai chi guarda né Lateral Space.
+  assert.deepEqual(read.value.members.map((m) => m.displayName).sort(), ["Lia Corsista", "Olga Contributrice"]);
+  assert.deepEqual([read.value.membersFailed, read.value.gates, read.value.referentContactId], [false, [], null]);
+  // A chi non può usare «Chiedi al referente»: niente elenco, niente richiesta.
+  const outsider = await picker.loadMeasurePicker({ ctx: ctxOf(ids.outsider, "contributor"), useCaseId: ids.ucP, viewer: { ...viewer, userId: ids.outsider, email: EMAIL.outsider, role: "contributor" }, session: { ...session, id: ids.outsider }, env: ENV });
+  assert.equal(outsider.ok ? "letto" : outsider.code, "permesso_mancante");
+  const ask = (over: Partial<Parameters<typeof picker.askMeasureFromPicker>[0]>) =>
+    picker.askMeasureFromPicker({ ctx: ctxOf(ids.reviewer, "transformation_lead"), useCaseId: ids.ucP, month: "2026-12", choice: { kind: "membro", userId: ids.learner }, mode: "prima", requester: REVIEWER, env: ENV, now: NOW_DEC, ...over });
+  const byOutsider = await ask({ ctx: ctxOf(ids.outsider, "contributor") });
+  assert.equal(byOutsider.ok ? "chiesta" : byOutsider.code, "permesso_mancante");
+  // L'e-mail verificata di chi chiede, come «Chiedi al referente»: senza, niente parte.
+  const unverified = await ask({ requester: { name: "Rita Revisora", emailVerified: false } });
+  assert.deepEqual(unverified.ok ? null : [unverified.code, unverified.message], ["email_non_verificata", "Per chiedere serve un account con l'email verificata: le risposte all'email arrivano a te."]);
+  // Le regole di «A chi»: mai Lateral Space.
+  const ls = await ask({ choice: { kind: "esistente", contactId: ids.contactLs } });
+  assert.equal(ls.ok ? null : ls.code, "referente_lateral_space");
+  // «Chiedi di nuovo» su un mese che aspetta ancora la prima richiesta: niente da chiedere di nuovo.
+  const early = await ask({ mode: "di_nuovo" });
+  assert.equal(early.ok ? null : early.code, "niente_da_chiedere");
+  assert.deepEqual(await measureOf(ids.ucP, "2026-12"), { status: "proposta", request_id: null, asked: false }, "niente è cambiato");
+  assert.equal((await q(`SELECT count(*)::int AS n FROM uc_contacts WHERE workspace_id = $1`, [ids.ws]))[0].n, 3, "nessun referente nuovo");
+});
+
+test("la prima richiesta a chi segue solo un corso: nasce il suo referente, la misura va a lei, e anche gennaio", opts, async () => {
+  const asked = await picker.askMeasureFromPicker({ ctx: ctxOf(ids.reviewer, "transformation_lead"), useCaseId: ids.ucP, month: "2026-12", choice: { kind: "membro", userId: ids.learner }, mode: "prima", requester: REVIEWER, env: ENV, now: NOW_DEC });
+  assert.ok(asked.ok, JSON.stringify(asked));
+  if (!asked.ok) return;
+  assert.equal(asked.value.contactName, "Lia Corsista");
+  const request = await requestOf(asked.value.requestId);
+  // Una richiesta con la sola misura, chiesta da chi ha scelto, al referente nuovo collegato al suo account.
+  assert.deepEqual(
+    { status: request.status, by: request.by, user: request.contact_user, name: request.contact_name, items: request.items, checks: request.checks, emails: request.emails },
+    { status: "inviata", by: ids.reviewer, user: ids.learner, name: "Lia Corsista", items: 0, checks: 0, emails: ["richiesta"] },
+  );
+  assert.deepEqual(await measureOf(ids.ucP, "2026-12"), { status: "proposta", request_id: asked.value.requestId, asked: true });
+  // Da qui è il referente della misura: il pannello non lo chiede più, «Da fare per te» nemmeno.
+  const panel = await misura.loadMeasurePanel(exec, { workspaceId: ids.ws, useCaseId: ids.ucP }, { userId: ids.reviewer, seesEuros: true, canAsk: true }, NOW_DEC);
+  assert.deepEqual([panel?.noReferent, panel?.firstAsk], [null, null]);
+  assert.equal(await misura.readMeasureReferent(exec, { workspaceId: ids.ws, useCaseId: ids.ucP }), request.contact_id);
+  // Gennaio: il giro del cron chiede la misura alla stessa persona (dentro la sua richiesta viva). R non ha lavorato a gennaio:
+  // il suo dicembre, mai chiesto, passa «senza risposta».
+  await runs(ids.ucP, "2027-01", 25);
+  const counts = await misura.runMeasureCron(exec, { now: NOW_JAN, env: ENV, lsDomains: ["ls.test"] });
+  assert.deepEqual([counts.prepared, counts.requests, counts.joined, counts.noReferent], [1, 0, 1, 0]);
+  const jan = await measureOf(ids.ucP, "2027-01");
+  assert.deepEqual([jan.request_id, jan.asked], [asked.value.requestId, true], "i mesi dopo vanno alla persona scelta");
+  assert.equal((await measureOf(ids.ucR, "2026-12")).status, "senza_risposta");
+});
+
+test("«Chiedi di nuovo» a una persona nuova: nasce il suo referente, la misura va a lei, e anche febbraio", opts, async () => {
+  const panel = await misura.loadMeasurePanel(exec, { workspaceId: ids.ws, useCaseId: ids.ucR }, { userId: ids.reviewer, seesEuros: true, canAsk: true }, NOW_JAN);
+  assert.deepEqual(panel?.months.map((m) => [m.month, m.text, m.canAskAgain]), [["2026-12", "Dicembre: senza risposta", true]]);
+  assert.equal(panel?.firstAsk, null, "niente da chiedere la prima volta: dicembre si chiede di nuovo");
+  const ask = (choice: unknown) =>
+    picker.askMeasureFromPicker({ ctx: ctxOf(ids.reviewer, "transformation_lead"), useCaseId: ids.ucR, month: "2026-12", choice, mode: "di_nuovo", requester: REVIEWER, env: ENV, now: NOW_JAN });
+  // Un'email non valida: il campo, e niente di scritto.
+  const bad = await ask({ kind: "nuovo", displayName: "Nora Nuova", email: "nora@" });
+  assert.deepEqual(bad.ok ? null : [bad.code, Object.keys(bad.fieldErrors ?? {})], ["email_non_valida", ["email"]]);
+  const asked = await ask({ kind: "nuovo", displayName: "Nora Nuova", email: EMAIL.nora, roleLabel: "Amministrazione" });
+  assert.ok(asked.ok, JSON.stringify(asked));
+  if (!asked.ok) return;
+  const request = await requestOf(asked.value.requestId);
+  assert.deepEqual([request.contact_name, request.contact_user, request.status, request.items, request.checks], ["Nora Nuova", null, "inviata", 0, 0]);
+  assert.deepEqual(await measureOf(ids.ucR, "2026-12"), { status: "proposta", request_id: asked.value.requestId, asked: true });
+  // Febbraio: il giro del cron chiede la misura alla stessa persona.
+  await runs(ids.ucR, "2027-02", 12);
+  const counts = await misura.runMeasureCron(exec, { now: NOW_FEB, env: ENV, lsDomains: ["ls.test"] });
+  assert.equal(counts.noReferent, 0);
+  const feb = await measureOf(ids.ucR, "2027-02");
+  assert.deepEqual([feb.request_id, feb.asked], [asked.value.requestId, true], "i mesi dopo vanno alla persona scelta");
+});
+
+test("«Chiedi di nuovo» senza persona chiede al referente della misura; mai a chi chiede; sempre con l'e-mail verificata", opts, async () => {
+  // P: dicembre e gennaio passano senza risposta (la richiesta scade).
+  await q(`UPDATE use_case_referent_requests SET expires_at = now() - interval '1 minute', created_at = now() - interval '20 days' WHERE use_case_id = $1 AND status = 'inviata'`, [ids.ucP]);
+  await misura.runMeasureCron(exec, { now: NOW_FEB, env: ENV, lsDomains: ["ls.test"] });
+  assert.equal((await measureOf(ids.ucP, "2027-01")).status, "senza_risposta");
+  const referent = await misura.readMeasureReferent(exec, { workspaceId: ids.ws, useCaseId: ids.ucP });
+  const target = { workspaceId: ids.ws, useCaseId: ids.ucP };
+  const unverified = await misura.askMeasureAgain(exec, target, { userId: ids.reviewer, requesterName: "Rita Revisora", emailVerified: false }, { month: "2027-01", contactId: null }, NOW_FEB, ENV);
+  assert.equal(unverified.ok ? null : unverified.code, "email_non_verificata");
+  // La persona del referente della misura è chi segue il corso: a se stessa non chiede.
+  const self = await misura.askMeasureAgain(exec, target, { userId: ids.learner, requesterName: null, emailVerified: true }, { month: "2027-01", contactId: referent }, NOW_FEB, ENV);
+  assert.deepEqual(self.ok ? null : [self.code, self.message], ["referente_sei_tu", "Non puoi chiedere la misura a te: il referente la conferma dal link dell'e-mail. Scegli un'altra persona."]);
+  const again = await misura.askMeasureAgain(exec, target, { userId: ids.reviewer, requesterName: "Rita Revisora", emailVerified: true }, { month: "2027-01", contactId: null }, NOW_FEB, ENV);
+  assert.ok(again.ok, JSON.stringify(again));
+  if (!again.ok) return;
+  assert.equal((await requestOf(again.value.requestId)).contact_id, referent, "al referente della misura");
 });

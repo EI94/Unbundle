@@ -176,6 +176,9 @@ const REFERENT_READ_CALLERS: Readonly<Record<string, { guard: string; names: rea
     guard: "abilities.canSeeNeeds && needLists ?",
     names: ["loadUseCaseReferentPanel", "loadUseCaseInfoProgress"],
   },
+  // (8.3b, B6b) Il selettore del referente della misura («Misura del mese») legge i referenti con il pannello della scheda,
+  // senza le esigenze, e solo per chi può già chiedere al referente (`referentWriter`, poi `canSeeNeeds`).
+  "src/lib/db/queries/use-case-misura-referente.ts": { guard: "abilities.canSeeNeeds ? await", names: ["loadUseCaseReferentPanel"] },
 };
 
 test("hub e scheda chiedono referenti e «Raccolta informazioni» solo con canSeeNeeds", () => {

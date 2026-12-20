@@ -609,7 +609,7 @@ test("il mese dopo: i minuti di adesso dall'ultimo mese che conta; i promemoria 
 });
 
 test("«Chiedi di nuovo»: un mese senza risposta torna da chiedere, con una richiesta nuova; un mese che conta no; senza referente no", opts, async () => {
-  const actor = { userId: ids.reviewer, requesterName: "Rita Revisora" };
+  const actor = { userId: ids.reviewer, requesterName: "Rita Revisora", emailVerified: true };
   const T = { workspaceId: ids.ws, useCaseId: ids.ucA };
   const counted = await misura.askMeasureAgain(exec, T, actor, { month: "2026-12", contactId: null }, new Date(), ENV);
   assert.deepEqual(counted.ok ? null : counted.code, "niente_da_chiedere");
@@ -634,7 +634,7 @@ test("«Chiedi di nuovo»: un mese senza risposta torna da chiedere, con una ric
   // contatto: niente e-mail a se stessi).
   const none = await misura.askMeasureAgain(exec, { workspaceId: ids.ws, useCaseId: ids.ucB }, actor, { month: "2026-12", contactId: null }, new Date(), ENV);
   assert.equal(none.ok ? null : none.code, "nessun_referente");
-  const self = await misura.askMeasureAgain(exec, { workspaceId: ids.ws, useCaseId: ids.ucB }, { userId: ids.carla, requesterName: null }, { month: "2026-12", contactId: ids.contactCarla }, new Date(), ENV);
+  const self = await misura.askMeasureAgain(exec, { workspaceId: ids.ws, useCaseId: ids.ucB }, { userId: ids.carla, requesterName: null, emailVerified: true }, { month: "2026-12", contactId: ids.contactCarla }, new Date(), ENV);
   assert.equal(self.ok ? null : self.code, "referente_sei_tu");
   assert.deepEqual((await measuresOf(ids.ucB)).map((m) => m.status), ["senza_risposta"], "niente è cambiato");
 });
@@ -652,7 +652,7 @@ test("«Da fare per te»: al responsabile del caso, «Nessun referente per la mi
   assert.deepEqual(
     todos.map((t) => [t.kind, t.useCaseId, t.text, t.button, t.href]),
     [
-      ["valore_referente", ids.ucB, "Nessun referente per la misura: indicalo dalla scheda.", "Indica il referente", `/dashboard/${ids.ws}/use-cases/${ids.ucB}?capitolo=cosa-serve`],
+      ["valore_referente", ids.ucB, "Nessun referente per la misura: indicalo in «Misura del mese».", "Indica il referente", `/dashboard/${ids.ws}/casi-duso/${ids.caseB}/costruzione#misura`],
       ["valore_misura", ids.ucE, "La misura di dicembre non ha risposta da 2 mesi: chiedila di nuovo, o cambia referente.", "Chiedi di nuovo la misura", `/dashboard/${ids.ws}/casi-duso/${ids.caseE}/costruzione#misura`],
     ],
   );
@@ -710,7 +710,7 @@ test("il pannello e la CLI: ore e stati dal mese più recente, gli euro solo a c
   const euros = await misura.loadMeasurePanel(exec, T, { userId: ids.reviewer, seesEuros: true, canAsk: true }, new Date());
   assert.equal(euros?.months[1].valueEur, 5264 + 1200);
   const noReferent = await misura.loadMeasurePanel(exec, { workspaceId: ids.ws, useCaseId: ids.ucB }, { userId: ids.lead, seesEuros: false, canAsk: true }, new Date());
-  assert.equal(noReferent?.noReferent, "Nessun referente per la misura: indicalo dalla scheda.");
+  assert.equal(noReferent?.noReferent, "Nessun referente per la misura.");
   assert.equal(await misura.loadMeasurePanel(exec, { workspaceId: ids.ws, useCaseId: ids.ucC }, { userId: ids.lead, seesEuros: true, canAsk: true }, new Date()), null, "senza misure niente");
   const cli = await misura.readCliMeasure(exec, { ...T, code: CODE.A }, null);
   assert.equal(cli?.mese, "2027-01");

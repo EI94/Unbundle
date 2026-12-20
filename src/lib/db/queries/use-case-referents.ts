@@ -1125,21 +1125,27 @@ interface ParsedSendInput {
   replaceReferent: boolean;
 }
 
-function parseSendInput(raw: unknown): ParsedSendInput | ReferentFailure {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return rfail("dati_non_validi", REFERENT_ERROR_MESSAGES.riprova);
-  const r = raw as Record<string, unknown>;
-  const c = r.contact as Record<string, unknown> | undefined;
-  let contact: ContactInput;
-  if (c && c.kind === "esistente" && isUuid(c.contactId)) contact = { kind: "esistente", contactId: c.contactId.toLowerCase() };
-  else if (c && c.kind === "nuovo") {
-    contact = {
+/** (8.3b, B6b) La persona scelta in «A chi», dal contenuto di un'action: null se non è una delle tre forme. */
+export function parseReferentChoice(raw: unknown): ContactInput | null {
+  const c = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined;
+  if (c && c.kind === "esistente" && isUuid(c.contactId)) return { kind: "esistente", contactId: c.contactId.toLowerCase() };
+  if (c && c.kind === "nuovo") {
+    return {
       kind: "nuovo",
       displayName: typeof c.displayName === "string" ? c.displayName : "",
       email: typeof c.email === "string" ? c.email : "",
       roleLabel: typeof c.roleLabel === "string" ? c.roleLabel : null,
     };
-  } else if (c && c.kind === "membro" && isUuid(c.userId)) contact = { kind: "membro", userId: c.userId.toLowerCase() };
-  else return rfail("referente_non_valido");
+  }
+  if (c && c.kind === "membro" && isUuid(c.userId)) return { kind: "membro", userId: c.userId.toLowerCase() };
+  return null;
+}
+
+function parseSendInput(raw: unknown): ParsedSendInput | ReferentFailure {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return rfail("dati_non_validi", REFERENT_ERROR_MESSAGES.riprova);
+  const r = raw as Record<string, unknown>;
+  const contact = parseReferentChoice(r.contact);
+  if (!contact) return rfail("referente_non_valido");
   const ids = Array.isArray(r.needIds) ? r.needIds : [];
   if (!ids.every(isUuid)) return rfail("domande_cambiate");
   const message = r.message === undefined || r.message === null ? null : typeof r.message === "string" ? r.message : null;
@@ -1302,95 +1308,10 @@ async function sendReferentRequestOnce(
   const lsDomains = lsDomainsOf(deps.env);
   const [lsMembers, builders] = await Promise.all([readLsMemberEmails(executor, ctx.workspaceId), workspaceBuilderEmails(executor, ctx.workspaceId)]);
 
-  // 6. Il referente.
-  let contactId = "";
-  let contactName = "";
-  let newContact: { id: string; draft: ContactDraft; userId: string | null } | null = null;
-  /** Un contatto esistente del workspace (scelto, oppure ritrovato dall'email o dalla persona): le regole di sempre. */
-  const takeContact = async (id: string, onEmail: boolean): Promise<ReferentFailure | null> => {
-    const field = (code: string) => (onEmail ? { email: REFERENT_ERROR_MESSAGES[code] ?? REFERENT_ERROR_MESSAGES.riprova } : undefined);
-    const contact = await readContact(executor, ctx.workspaceId, id);
-    // Un'email scritta in «+ Nuovo referente» che è di un referente disattivato: la finestra resta
-    // aperta con l'errore sotto «Email» (`referente_disattivato` non rilegge la pagina).
-    if (onEmail && contact && !contact.anonymized && !contact.isActive) return rfail("referente_disattivato", undefined, field("referente_disattivato"));
-    if (!contact || !contact.isActive || contact.anonymized) return rfail("referente_non_valido", undefined, field("referente_non_valido"));
-    if (!contact.email) return rfail("email_mancante", REFERENT_ERROR_MESSAGES.email_mancante_esistente);
-    const user = contact.userId ? await loadUserContext(executor, contact.userId, lsDomains) : null;
-    const check = checkContactEmail({ email: contact.email, user, lsDomains, lsMemberEmails: lsMembers, builderEmails: builders });
-    if (!check.ok) return rfail(check.code, undefined, field(check.code));
-    // 6b (Parte 3). Chi chiede a se stesso: niente email, risponde dalla scheda.
-    if (isSelfRequest(await readReferentPerson(executor, ctx.workspaceId, contact.id), writer.userId)) return rfail("referente_sei_tu", undefined, field("referente_sei_tu"));
-    contactId = contact.id;
-    contactName = contact.displayName;
-    return null;
-  };
-  if (parsed.contact.kind === "esistente") {
-    const refused = await takeContact(parsed.contact.contactId, false);
-    if (refused) return refused;
-  } else if (parsed.contact.kind === "nuovo") {
-    const draft = prepareContact({ displayName: parsed.contact.displayName, email: parsed.contact.email, roleLabel: parsed.contact.roleLabel });
-    if (!draft.ok) {
-      const field = draft.code === "email_non_valida" ? "email" : "displayName";
-      return rfail(draft.code, field === "displayName" ? REFERENT_ERROR_MESSAGES.dati_non_validi : REFERENT_ERROR_MESSAGES.email_non_valida, { [field]: field === "displayName" ? REFERENT_ERROR_MESSAGES.dati_non_validi : REFERENT_ERROR_MESSAGES.email_non_valida });
-    }
-    if (draft.value.email === null) return rfail("email_mancante", undefined, { email: REFERENT_ERROR_MESSAGES.email_mancante });
-    const check = checkContactDraft(draft.value, { lsDomains, lsMemberEmails: lsMembers, builderEmails: builders, user: null });
-    if (!check.ok) return rfail(check.code, undefined, { email: REFERENT_ERROR_MESSAGES[check.code] ?? check.message });
-    // 6b (Parte 3). La propria email come referente nuovo: niente email, risponde dalla scheda.
-    const typedPerson = await readEmailPerson(executor, ctx.workspaceId, draft.value.email);
-    if (isSelfRequest(typedPerson, writer.userId)) {
-      return rfail("referente_sei_tu", undefined, { email: REFERENT_ERROR_MESSAGES.referente_sei_tu });
-    }
-    // (Referente già iscritto) L'email è già di un referente del workspace: si usa quello, con il nome
-    // che ha già; un referente disattivato resta un errore chiaro. Nessun dato del contatto cambia.
-    const [same] = await readPersonContacts(executor, ctx.workspaceId, { email: draft.value.email, userId: null });
-    if (same) {
-      const refused = await takeContact(same.id, true);
-      if (refused) return refused;
-    } else {
-      // (Referente già iscritto) L'email è di una persona del workspace con l'email verificata: il
-      // referente nuovo si collega al suo account, se nessun altro referente lo è già.
-      let linkUserId: string | null = null;
-      if (typedPerson.member && typedPerson.userId) {
-        const linked = await readPersonContacts(executor, ctx.workspaceId, { email: null, userId: typedPerson.userId });
-        if (linked.length === 0) linkUserId = typedPerson.userId;
-      }
-      contactId = randomUUID();
-      contactName = draft.value.displayName;
-      newContact = { id: contactId, draft: draft.value, userId: linkUserId };
-    }
-  } else {
-    // (Referente già iscritto) Una persona del workspace scelta dall'elenco: tutto si ricontrolla qui.
-    // Chi guarda deve già vedere le persone del workspace (Impostazioni › Persone); la persona è ancora
-    // del workspace (rilascio 4: anche come partecipante ai corsi di questo workspace), con l'email
-    // verificata, non è di Lateral Space e non è chi chiede. Il suo referente si riusa se c'è (per
-    // account o per email), altrimenti nasce collegato al suo account; l'email gli dice che ha già un
-    // account (`accountNotice`), mai un link alla dashboard.
-    // Il ruolo di chi chiede si rilegge qui (`readWorkspaceMembers` senza opzione vuole un ruolo diverso da `learner`).
-    const [self] = await readWorkspaceMembers(executor, ctx.workspaceId, writer.userId);
-    if (!self || !canSeeWorkspacePeople(self.role)) return rfail("permesso_mancante");
-    // Una persona che non si può più scegliere (tolta dal workspace o dal corso, email non più
-    // verificata, un id inventato): non è mai stata un referente, quindi un testo suo.
-    const [member] = await readWorkspaceMembers(executor, ctx.workspaceId, parsed.contact.userId, { learners: true });
-    if (!member) return rfail("persona_non_disponibile");
-    const refusal = memberRefusal(member, lsDomains, lsMembers, builders);
-    if (refusal) return rfail(refusal);
-    if (member.userId === writer.userId.toLowerCase()) return rfail("referente_sei_tu");
-    const known = await readPersonContacts(executor, ctx.workspaceId, { email: member.email, userId: member.userId });
-    const active = known.find((c) => c.isActive);
-    if (active) {
-      const refused = await takeContact(active.id, false);
-      if (refused) return refused;
-    } else if (known.length > 0) {
-      return rfail("referente_non_valido");
-    } else {
-      const draft = prepareContact({ displayName: memberDisplayName(member), email: member.email, roleLabel: null });
-      if (!draft.ok || draft.value.email === null) return rfail("persona_non_disponibile");
-      contactId = randomUUID();
-      contactName = draft.value.displayName;
-      newContact = { id: contactId, draft: draft.value, userId: member.userId };
-    }
-  }
+  // 6. Il referente, con le regole di sempre (`resolveReferentChoice`: le usa anche «Misura del mese», 8.3b).
+  const chosen = await resolveReferentChoice(executor, { workspaceId: ctx.workspaceId, writerUserId: writer.userId, contact: parsed.contact, lsDomains, lsMembers, builders });
+  if (!chosen.ok) return chosen;
+  const { contactId, contactName, newContact } = chosen.value;
 
   // (Rilascio 5, §3.1) Un referente alla volta: la richiesta al referente più recente è quella che la
   // finestra aveva visto. Un secondo invio uguale entro 60 secondi (doppio clic, rete lenta) dà la
@@ -1592,6 +1513,120 @@ VALUES (${ws}, ${cast(contactId, "uuid")}, ${cast(requestId, "uuid")}, 'richiest
     return run;
   }
   return ok({ requestId, contactName });
+}
+
+/** Un referente scelto in «A chi»: un referente del workspace, una persona nuova, una persona del workspace (anche dai corsi). */
+export type ReferentChoice = ContactInput;
+
+/** Il referente nuovo da scrivere nello stesso batch della richiesta (`contactInsertSql`, poi il collegamento all'account). */
+export interface NewReferentContact {
+  id: string;
+  draft: ContactDraft;
+  userId: string | null;
+}
+
+/**
+ * (8.3b, B6b) La persona scelta in «A chi», con le regole di sempre: un referente esistente (attivo, con l'email, mai di
+ * Lateral Space né chi costruisce i casi del cliente, mai chi chiede), l'email di una persona nuova (che ritrova il referente
+ * con la stessa email, o quello della persona del workspace), una persona del workspace scelta dall'elenco (anche chi segue
+ * solo un corso, se chi chiede vede le persone del workspace). Non scrive niente: `newContact` è il referente da creare
+ * nello stesso batch della richiesta. La usano «Chiedi al referente» della scheda e «Misura del mese» del progetto
+ * (`use-case-misura-referente.ts`), così la persona si sceglie con le stesse regole e dallo stesso elenco.
+ */
+export async function resolveReferentChoice(
+  executor: UcExecutor,
+  i: { workspaceId: string; writerUserId: string; contact: ReferentChoice; lsDomains: readonly string[]; lsMembers: readonly string[]; builders: readonly string[] | null },
+): Promise<{ ok: true; value: { contactId: string; contactName: string; newContact: NewReferentContact | null } } | ReferentFailure> {
+  let contactId = "";
+  let contactName = "";
+  let newContact: NewReferentContact | null = null;
+  /** Un contatto esistente del workspace (scelto, oppure ritrovato dall'email o dalla persona): le regole di sempre. */
+  const takeContact = async (id: string, onEmail: boolean): Promise<ReferentFailure | null> => {
+    const field = (code: string) => (onEmail ? { email: REFERENT_ERROR_MESSAGES[code] ?? REFERENT_ERROR_MESSAGES.riprova } : undefined);
+    const contact = await readContact(executor, i.workspaceId, id);
+    // Un'email scritta in «+ Nuovo referente» che è di un referente disattivato: la finestra resta
+    // aperta con l'errore sotto «Email» (`referente_disattivato` non rilegge la pagina).
+    if (onEmail && contact && !contact.anonymized && !contact.isActive) return rfail("referente_disattivato", undefined, field("referente_disattivato"));
+    if (!contact || !contact.isActive || contact.anonymized) return rfail("referente_non_valido", undefined, field("referente_non_valido"));
+    if (!contact.email) return rfail("email_mancante", REFERENT_ERROR_MESSAGES.email_mancante_esistente);
+    const user = contact.userId ? await loadUserContext(executor, contact.userId, i.lsDomains) : null;
+    const check = checkContactEmail({ email: contact.email, user, lsDomains: i.lsDomains, lsMemberEmails: i.lsMembers, builderEmails: i.builders });
+    if (!check.ok) return rfail(check.code, undefined, field(check.code));
+    // 6b (Parte 3). Chi chiede a se stesso: niente email, risponde dalla scheda.
+    if (isSelfRequest(await readReferentPerson(executor, i.workspaceId, contact.id), i.writerUserId)) return rfail("referente_sei_tu", undefined, field("referente_sei_tu"));
+    contactId = contact.id;
+    contactName = contact.displayName;
+    return null;
+  };
+  if (i.contact.kind === "esistente") {
+    const refused = await takeContact(i.contact.contactId, false);
+    if (refused) return refused;
+  } else if (i.contact.kind === "nuovo") {
+    const draft = prepareContact({ displayName: i.contact.displayName, email: i.contact.email, roleLabel: i.contact.roleLabel });
+    if (!draft.ok) {
+      const field = draft.code === "email_non_valida" ? "email" : "displayName";
+      return rfail(draft.code, field === "displayName" ? REFERENT_ERROR_MESSAGES.dati_non_validi : REFERENT_ERROR_MESSAGES.email_non_valida, { [field]: field === "displayName" ? REFERENT_ERROR_MESSAGES.dati_non_validi : REFERENT_ERROR_MESSAGES.email_non_valida });
+    }
+    if (draft.value.email === null) return rfail("email_mancante", undefined, { email: REFERENT_ERROR_MESSAGES.email_mancante });
+    const check = checkContactDraft(draft.value, { lsDomains: i.lsDomains, lsMemberEmails: i.lsMembers, builderEmails: i.builders, user: null });
+    if (!check.ok) return rfail(check.code, undefined, { email: REFERENT_ERROR_MESSAGES[check.code] ?? check.message });
+    // 6b (Parte 3). La propria email come referente nuovo: niente email, risponde dalla scheda.
+    const typedPerson = await readEmailPerson(executor, i.workspaceId, draft.value.email);
+    if (isSelfRequest(typedPerson, i.writerUserId)) {
+      return rfail("referente_sei_tu", undefined, { email: REFERENT_ERROR_MESSAGES.referente_sei_tu });
+    }
+    // (Referente già iscritto) L'email è già di un referente del workspace: si usa quello, con il nome
+    // che ha già; un referente disattivato resta un errore chiaro. Nessun dato del contatto cambia.
+    const [same] = await readPersonContacts(executor, i.workspaceId, { email: draft.value.email, userId: null });
+    if (same) {
+      const refused = await takeContact(same.id, true);
+      if (refused) return refused;
+    } else {
+      // (Referente già iscritto) L'email è di una persona del workspace con l'email verificata: il
+      // referente nuovo si collega al suo account, se nessun altro referente lo è già.
+      let linkUserId: string | null = null;
+      if (typedPerson.member && typedPerson.userId) {
+        const linked = await readPersonContacts(executor, i.workspaceId, { email: null, userId: typedPerson.userId });
+        if (linked.length === 0) linkUserId = typedPerson.userId;
+      }
+      contactId = randomUUID();
+      contactName = draft.value.displayName;
+      newContact = { id: contactId, draft: draft.value, userId: linkUserId };
+    }
+  } else {
+    // (Referente già iscritto) Una persona del workspace scelta dall'elenco: tutto si ricontrolla qui.
+    // Chi guarda deve già vedere le persone del workspace (Impostazioni › Persone); la persona è ancora
+    // del workspace (rilascio 4: anche come partecipante ai corsi di questo workspace), con l'email
+    // verificata, non è di Lateral Space e non è chi chiede. Il suo referente si riusa se c'è (per
+    // account o per email), altrimenti nasce collegato al suo account; l'email gli dice che ha già un
+    // account (`accountNotice`), mai un link alla dashboard.
+    // Il ruolo di chi chiede si rilegge qui (`readWorkspaceMembers` senza opzione vuole un ruolo diverso da `learner`).
+    const [self] = await readWorkspaceMembers(executor, i.workspaceId, i.writerUserId);
+    if (!self || !canSeeWorkspacePeople(self.role)) return rfail("permesso_mancante");
+    // Una persona che non si può più scegliere (tolta dal workspace o dal corso, email non più
+    // verificata, un id inventato): non è mai stata un referente, quindi un testo suo.
+    const [member] = await readWorkspaceMembers(executor, i.workspaceId, i.contact.userId, { learners: true });
+    if (!member) return rfail("persona_non_disponibile");
+    const refusal = memberRefusal(member, i.lsDomains, i.lsMembers, i.builders);
+    if (refusal) return rfail(refusal);
+    if (member.userId === i.writerUserId.toLowerCase()) return rfail("referente_sei_tu");
+    const known = await readPersonContacts(executor, i.workspaceId, { email: member.email, userId: member.userId });
+    const active = known.find((c) => c.isActive);
+    if (active) {
+      const refused = await takeContact(active.id, false);
+      if (refused) return refused;
+    } else if (known.length > 0) {
+      return rfail("referente_non_valido");
+    } else {
+      const draft = prepareContact({ displayName: memberDisplayName(member), email: member.email, roleLabel: null });
+      if (!draft.ok || draft.value.email === null) return rfail("persona_non_disponibile");
+      contactId = randomUUID();
+      contactName = draft.value.displayName;
+      newContact = { id: contactId, draft: draft.value, userId: member.userId };
+    }
+  }
+
+  return ok({ contactId, contactName, newContact });
 }
 
 /**
