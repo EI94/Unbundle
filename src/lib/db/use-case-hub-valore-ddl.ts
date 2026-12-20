@@ -186,16 +186,17 @@ END $$;`,
 export const VALORE_ROLLBACK_SWEEP_SQL = `DELETE FROM use_case_notifications WHERE kind IN (${quoted(VALORE_NOTICE_KINDS)});`;
 
 /**
- * Prima del Promote del deploy di prima: le richieste vive che portano **solo** la misura del mese (nessuna domanda, nessuna
- * conferma del referente) si revocano, perché il codice di prima mostrerebbe al referente una pagina vuota. Un solo
- * statement (un blocco `DO`, quindi una transazione): la richiesta revocata (`revisore`, la versione che sale), i suoi link
- * revocati, le sue e-mail e le sue voci di promemoria in coda annullate, e le sue misure ancora da rispondere segnate
- * `senza_risposta` (il mese resta stimato; dopo il ritorno in avanti «Chiedi di nuovo»). Le richieste che portano anche
- * domande o la conferma restano vive: il codice di prima mostra quelle, la misura resta lì finché la richiesta non scade.
- * (B6b) Le loro novità in coda (la voce «nuove») non contano più la misura come una domanda: il codice di prima le
- * manderebbe come «… ha aggiunto una domanda». Restano le domande aggiunte e il filo dalla nascita dell'e-mail (`added_at`,
- * dopo il primo invio); una voce che portava solo la misura si toglie (`solo_misura`). Poi i promemoria rimasti senza voci
- * annullati. Si può rilanciare: la seconda volta non trova niente.
+ * Prima del Promote del deploy di prima, e di nuovo subito dopo (fino al Promote il cron o «Chiedi di nuovo» possono fare una
+ * richiesta nuova con la sola misura; le richieste già completate restano): le richieste vive che portano **solo** la misura
+ * del mese (nessuna domanda, nessuna conferma del referente) si revocano, perché il codice di prima mostrerebbe al referente
+ * una pagina vuota. Un solo statement (un blocco `DO`, quindi una transazione): la richiesta revocata (`revisore`, la
+ * versione che sale), i suoi link revocati, le sue e-mail e le sue voci di promemoria in coda annullate, e le sue misure
+ * ancora da rispondere segnate `senza_risposta` (il mese resta stimato; dopo il ritorno in avanti «Chiedi di nuovo»). Le
+ * richieste che portano anche domande o la conferma restano vive: il codice di prima mostra quelle, la misura resta lì
+ * finché la richiesta non scade. (B6b) Le loro novità in coda (la voce «nuove») non contano più la misura come una domanda:
+ * il codice di prima le manderebbe come «… ha aggiunto una domanda». Restano le domande aggiunte e il filo dalla nascita
+ * dell'e-mail (`added_at`, dopo il primo invio); una voce che portava solo la misura si toglie (`solo_misura`). Poi i
+ * promemoria rimasti senza voci annullati. Si può rilanciare: la seconda volta non trova niente.
  */
 export const VALORE_ROLLBACK_REVOKE_SQL = `DO $$
 DECLARE

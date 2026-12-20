@@ -296,6 +296,13 @@ test("RUNBOOK §10.32: la 0046 dal self-heal, la sonda, a mano solo di riserva, 
   assert.ok(section.indexOf(VALORE_ROLLBACK_REVOKE_SQL) < section.indexOf(VALORE_ROLLBACK_SWEEP_SQL), "prima la revoca, poi la campanella");
   assert.ok(section.indexOf(VALORE_ROLLBACK_SWEEP_SQL) < section.indexOf("Promote del deploy di prima"), "poi il Promote");
   assert.match(section, /Mai drizzle-kit, mai `db:push`/);
+  // (B6b) La revoca si rilancia subito dopo il Promote: fino al Promote il cron o «Chiedi di nuovo» possono fare una richiesta
+  // nuova con la sola misura. Le richieste con la sola misura già completate restano.
+  const rollback = section.slice(section.indexOf("**Ritorno indietro:**"), section.indexOf("**Variabili:**"));
+  assert.match(rollback, /^1\. Prima di premere il Promote, e di nuovo subito dopo,/m);
+  assert.match(rollback, /un giro del cron dei referenti o un «Chiedi di nuovo»/);
+  assert.match(rollback, /Le richieste con la sola misura già completate restano/);
+  assert.match(rollback, /^3\. Promote del deploy di prima, un passo su Vercel\. Subito dopo, di nuovo il passo 1 e il passo 2\./m);
   // (B6) La sezione intera: che cosa cambia per pacchetto, prima e dopo il deploy, i rischi che restano.
   for (const part of ["**Che cosa cambia:**", "**Prima del deploy:**", "**Ritorno indietro:**", "**Dopo il deploy, a mano**", "**Rischi residui:**"]) assert.ok(section.includes(part), part);
   for (const pkg of ["(B2)", "(B3)", "(B4)", "(B5)"]) assert.ok(section.includes(pkg), pkg);
