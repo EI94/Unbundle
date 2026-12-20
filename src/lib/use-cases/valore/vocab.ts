@@ -104,9 +104,12 @@ export const IMPROVEMENT_REPO_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._
 
 // ─── I fallimenti per la skill «migliora» (B5) ───────────────────────
 
-/** `GET /api/cli/esercizio?caso=&fallimenti=N`: i giorni guardati, se non si dice altro, e il massimo. */
+/**
+ * `GET /api/cli/esercizio?caso=&fallimenti=N`: i giorni guardati, se non si dice altro, e (B6b) le sole finestre ammesse,
+ * quelle del «Periodo» della dashboard.
+ */
 export const FAILURES_DEFAULT_DAYS = 30;
-export const FAILURES_MAX_DAYS = 90;
+export const FAILURES_WINDOWS = [7, 30, 90] as const;
 
 // ─── Gli indirizzi condivisi ─────────────────────────────────────────
 

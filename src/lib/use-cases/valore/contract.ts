@@ -257,8 +257,8 @@ export interface CliMisuraResponse {
 
 /**
  * `GET /api/cli/esercizio?caso=XX-0049&fallimenti=30` (`unbundle context <ID> --fallimenti`): i conteggi degli ultimi N giorni
- * (1-90, 30 se non si dice) per la skill `/agent-factory:migliora`. Solo conteggi e codici, mai testi (nemmeno la domanda di
- * un giudice), mai una persona. Solo a chi costruisce il caso (`canWriteFactory`). Senza `fallimenti` la rotta risponde
+ * (7, 30 o 90; 30 se non si dice) per la skill `/agent-factory:migliora`. Solo conteggi e codici, mai testi (nemmeno la domanda
+ * di un giudice), mai una persona. Solo a chi costruisce il caso (`canWriteFactory`). Senza `fallimenti` la rotta risponde
  * come nella 8.3a.
  */
 export interface CliFallimentiResponse {
@@ -267,8 +267,11 @@ export interface CliFallimentiResponse {
   dal: IsoDate;
   al: IsoDate;
   esecuzioni: { totale: number; errori: number; aUnaPersona: number };
-  /** Gli esiti delle persone: `corrette`, `rifiutate` e (in ombra) `diverse` sono i fallimenti. */
-  esiti: { totale: number; corrette: number; rifiutate: number; diverse: number };
+  /**
+   * Gli esiti delle persone: `corrette`, `rifiutate` e (in ombra) `diverse` sono i fallimenti. (B6b) Null sotto
+   * `AGREEMENT_MIN_OUTCOMES` (20) esiti, come «Senza correzioni» della 8.3a: il testo dice perché.
+   */
+  esiti: { totale: number; corrette: number; rifiutate: number; diverse: number } | null;
   giudici: Array<{ giudice: string; giudizi: number; bocciati: number; critico: boolean; criteri: Array<{ criterio: string; bocciati: number }> }>;
   /** Le regole «decide una persona» scattate (la somma di `rules_fired`) e su quante esecuzioni. */
   regole: { esecuzioni: number; scattate: number };

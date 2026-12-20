@@ -147,7 +147,8 @@ rivedere», il KPI «Valore misurato in esercizio», la metrica nelle fotografie
 - Le regole di rami ed etichette (`migliora/…`, «miglioramento»; sul modello `ricetta/<chiave>`, «ricetta»), dell'ambito e
   della visibilità sono in `ImprovementClassification` e in testa a `miglioramenti.ts`. Mai titolo, corpo, autore.
 - `GET /api/cli/esercizio?caso=&fallimenti=N` → `CliFallimentiResponse`: solo a chi costruisce il caso, solo conteggi e
-  codici; senza `fallimenti` la risposta della 8.3a, uguale.
+  codici; N è 7, 30 o 90; (B6b) gli esiti delle persone solo da 20 in su, sotto `esiti` è null; senza `fallimenti` la
+  risposta della 8.3a, uguale.
 - La campanella `miglioramento`: all'apertura (non in bozza) e una volta dopo 5 giorni lavorativi, a chi costruisce i casi
   toccati (per una famiglia: i casi del repository). Le proposte al modello solo nella coda, solo a Lateral Space.
 - **Prove attese** (§5.2): PR `migliora/…` del modello e di una famiglia, la ricetta, il fork, la firma, gli eventi ripetuti e

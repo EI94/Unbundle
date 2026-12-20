@@ -250,12 +250,16 @@ test("`fallimenti=30` a chi costruisce il caso: solo conteggi e codici degli ult
   assert.deepEqual([ext.status, ext.json.esecuzioni, ext.json.giudici], [200, r.json.esecuzioni, r.json.giudici]);
 });
 
-test("i giorni: senza numero 30, `fallimenti=7` conta solo l'ultima settimana; un numero sbagliato è un errore", opts, async () => {
+test("i giorni: senza numero 30, `fallimenti=7` conta solo l'ultima settimana; solo 7, 30 o 90, il resto è un errore", opts, async () => {
   assert.equal((await get("lead", `caso=${CODE}&fallimenti=`)).json.giorni, 30);
   assert.equal((await get("lead", `caso=${CODE}&fallimenti`)).json.giorni, 30);
   const week = await get("lead", `caso=${CODE}&fallimenti=7`);
   assert.deepEqual([week.json.giorni, week.json.esecuzioni, (week.json.regole as Row).scattate], [7, { totale: 11, errori: 5, aUnaPersona: 5 }, 3]);
-  for (const bad of ["0", "91", "abc", "-3", "7.5"]) {
+  // (B6b) Nell'ultima settimana nessun esito delle persone: sotto i 20 `esiti` è null, e il testo dice perché (come la 8.3a).
+  assert.equal(week.json.esiti, null);
+  assert.ok(String(week.json.testo).includes("\nEsiti delle persone: si dicono da 20 in su (misura l'agente, non chi lo usa).\n"), String(week.json.testo));
+  assert.equal((await get("lead", `caso=${CODE}&fallimenti=90`)).json.giorni, 90);
+  for (const bad of ["0", "1", "14", "60", "91", "abc", "-3", "7.5"]) {
     const r = await get("lead", `caso=${CODE}&fallimenti=${bad}`);
     assert.deepEqual([r.status, codeOf(r)], [400, "fallimenti"], bad);
   }

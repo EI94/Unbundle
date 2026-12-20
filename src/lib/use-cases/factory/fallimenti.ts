@@ -3,9 +3,11 @@
  * il contratto in docs/rilascio-8/RILASCIO-8.3b-CONTRATTO.md §B5 e §6, scelta 16).
  *
  * - `GET /api/cli/esercizio?caso=&fallimenti=N` (`CliFallimentiResponse` del contratto): solo conteggi e codici degli ultimi
- *   N giorni (1-90, 30 se `fallimenti` c'è senza numero): esecuzioni ed errori, esiti delle persone, giudici e criteri che
- *   non passano, regole scattate, allarmi, gruppi delle evals di main sotto soglia (8.2a). Mai testi (nemmeno la domanda di
- *   un giudice), mai una persona. Solo a chi costruisce il caso. Senza `fallimenti` la rotta risponde come nella 8.3a.
+ *   N giorni (7, 30 o 90, le finestre della dashboard; 30 se `fallimenti` c'è senza numero): esecuzioni ed errori, esiti
+ *   delle persone, giudici e criteri che non passano, regole scattate, allarmi, gruppi delle evals di main sotto soglia
+ *   (8.2a). Mai testi (nemmeno la domanda di un giudice), mai una persona: (B6b) gli esiti delle persone solo da
+ *   `AGREEMENT_MIN_OUTCOMES` (20) in su, come «Senza correzioni» della 8.3a; sotto, `esiti` è null e il testo dice perché.
+ *   Solo a chi costruisce il caso. Senza `fallimenti` la rotta risponde come nella 8.3a.
  * - **Il suggerimento** (§2.7, «Da fare per te» `valore_migliora`, la soglia la fissa B5): almeno
  *   {@link MIGLIORA_SUGGESTION_MIN_FAILURES} giudizi bocciati dello stesso giudice negli ultimi
  *   {@link MIGLIORA_SUGGESTION_DAYS} giorni, una voce per caso, il giudice con più bocciati: «37 fallimenti dello stesso
@@ -19,7 +21,8 @@ import type { IsoDate } from "../types.ts";
 import type { AlertKind, AlertSeverity } from "../esercizio/vocab.ts";
 import type { CliFallimentiResponse } from "../valore/contract.ts";
 import type { Parsed } from "../esercizio/inputs.ts";
-import { FAILURES_DEFAULT_DAYS, FAILURES_MAX_DAYS } from "../valore/vocab.ts";
+import { FAILURES_DEFAULT_DAYS, FAILURES_WINDOWS } from "../valore/vocab.ts";
+import { AGREEMENT_MIN_OUTCOMES } from "../esercizio/vocab.ts";
 import { ALERT_TEXT, FORMAT } from "../esercizio/text.ts";
 import { romeToday } from "../quarter.ts";
 
@@ -52,7 +55,9 @@ export const FAILURES_LIMITS = Object.freeze({ judges: 20, criteria: 20, alerts:
 
 /** I testi della CLI («caso», mai «use case» né «caso d'uso») e i rifiuti della rotta. */
 export const FAILURES_TEXT = Object.freeze({
-  badDays: `fallimenti: un numero di giorni da 1 a ${FAILURES_MAX_DAYS} (senza numero, ${FAILURES_DEFAULT_DAYS}).`,
+  badDays: `fallimenti: ${FAILURES_WINDOWS.slice(0, -1).join(", ")} o ${FAILURES_WINDOWS.at(-1)} giorni (senza numero, ${FAILURES_DEFAULT_DAYS}).`,
+  // (B6b) Le parole di «Senza correzioni» della 8.3a (`EXERCISE_TEXT.fewOutcomes`), per gli esiti delle persone.
+  fewOutcomes: `Esiti delle persone: si dicono da ${AGREEMENT_MIN_OUTCOMES} in su (misura l'agente, non chi lo usa).`,
   onlyBuilders: "I fallimenti del caso li vede solo chi lo costruisce.",
   suggestion: (failures: number) => `${FORMAT.int(failures)} fallimenti dello stesso giudice in 2 settimane: lancia /agent-factory:migliora.`,
 });
@@ -66,7 +71,7 @@ export function parseFailuresDays(raw: string | null): Parsed<number | null> {
   if (text === "") return { ok: true, value: FAILURES_DEFAULT_DAYS };
   if (!/^[0-9]{1,3}$/.test(text)) return { ok: false, message: FAILURES_TEXT.badDays };
   const days = Number(text);
-  return days >= 1 && days <= FAILURES_MAX_DAYS ? { ok: true, value: days } : { ok: false, message: FAILURES_TEXT.badDays };
+  return (FAILURES_WINDOWS as readonly number[]).includes(days) ? { ok: true, value: days } : { ok: false, message: FAILURES_TEXT.badDays };
 }
 
 /** La finestra degli ultimi `days` giorni fino a `now`: l'istante da cui si conta e i giorni di Roma da dire. */
@@ -129,7 +134,7 @@ function failuresText(code: string, days: number, r: Omit<CliFallimentiResponse,
   const e = r.esecuzioni;
   lines.push(e.totale === 0 ? "Esecuzioni: 0" : `Esecuzioni: ${FORMAT.int(e.totale)} · in errore ${FORMAT.int(e.errori)} · passate a una persona ${FORMAT.int(e.aUnaPersona)}`);
   const o = r.esiti;
-  lines.push(o.totale === 0 ? "Esiti delle persone: 0" : `Esiti delle persone: ${FORMAT.int(o.totale)} · corrette ${FORMAT.int(o.corrette)} · rifiutate ${FORMAT.int(o.rifiutate)} · diverse ${FORMAT.int(o.diverse)}`);
+  lines.push(o === null ? FAILURES_TEXT.fewOutcomes : `Esiti delle persone: ${FORMAT.int(o.totale)} · corrette ${FORMAT.int(o.corrette)} · rifiutate ${FORMAT.int(o.rifiutate)} · diverse ${FORMAT.int(o.diverse)}`);
   if (r.giudici.length === 0) lines.push("Giudici: nessun giudizio");
   for (const j of r.giudici) {
     const criteria = j.criteri.map((c) => ` · ${c.criterio} ${FORMAT.int(c.bocciati)}`).join("");
@@ -149,6 +154,12 @@ function failuresText(code: string, days: number, r: Omit<CliFallimentiResponse,
   return lines.join("\n");
 }
 
+/** (B6b) Gli esiti delle persone, solo da {@link AGREEMENT_MIN_OUTCOMES} in su: con meno sarebbe il voto di poche persone. */
+function outcomesOf(facts: CaseFailureFacts): CliFallimentiResponse["esiti"] {
+  const o = facts.outcomes;
+  return o.total >= AGREEMENT_MIN_OUTCOMES ? { totale: o.total, corrette: o.corrected, rifiutate: o.rejected, diverse: o.different } : null;
+}
+
 export function failuresPayload(code: string, facts: CaseFailureFacts, days: number): CliFallimentiResponse {
   const suggestion = miglioraSuggestion(facts);
   const body: Omit<CliFallimentiResponse, "testo"> = {
@@ -157,7 +168,7 @@ export function failuresPayload(code: string, facts: CaseFailureFacts, days: num
     dal: facts.from,
     al: facts.to,
     esecuzioni: { totale: facts.runs.total, errori: facts.runs.errors, aUnaPersona: facts.runs.toPerson },
-    esiti: { totale: facts.outcomes.total, corrette: facts.outcomes.corrected, rifiutate: facts.outcomes.rejected, diverse: facts.outcomes.different },
+    esiti: outcomesOf(facts),
     giudici: judgesOf(facts),
     regole: { esecuzioni: facts.rules.runs, scattate: facts.rules.fired },
     allarmi: alertsOf(facts),
