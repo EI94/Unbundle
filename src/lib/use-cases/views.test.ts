@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { COST_BANDS, DEFAULT_COST_BANDS_CONFIG } from "./cost-bands.ts";
 import type { ContributorUseCase, UseCaseViewer } from "./permissions.ts";
 import type { ValuationModel } from "./valuation.ts";
-import { DEFAULT_VALUE_PARAMS, valueModelSchema } from "./value-model.ts";
+import type { IsoDate } from "./types.ts";
+import { DEFAULT_VALUE_PARAMS, valueModelSchema, type MonthCode } from "./value-model.ts";
 import {
   DEFAULT_HUB_VIEW,
   EXPORT_COLUMNS,
@@ -806,6 +807,18 @@ test("(rilascio 10) «fino a» della Home: i «da misurare» delle card approvat
   const counted: HubContext = { ...ctx, valueParams: { ...DEFAULT_VALUE_PARAMS, originMonth: "2026-10", includeUnmeasured: true } };
   const all = [item({ status: "accepted", valueModel: onlyPending }, counted), item({ status: "in_progress", valueModel: partly }, counted)];
   assert.equal(pendingValueTotal(all), null);
+  // (B6b) Uno use case con il valore misurato in esercizio non ha più niente «da misurare»: la misura c'è già, e sta nel
+  // valore all'anno. Né la Home né l'export lo contano due volte.
+  const measured = { eurYear: 9_000, months: ["2026-07", "2026-08", "2026-09"] as MonthCode[], confirmedOn: "2026-10-03" as IsoDate };
+  const measuredPending = item({ status: "implemented", valueModel: onlyPending, measured }, ctx);
+  const measuredPartly = item({ status: "implemented", valueModel: partly, measured }, ctx);
+  assert.deepEqual([measuredPending.value.benefits?.pendingEur, measuredPartly.value.benefits?.pendingEur], [1_200, 2_000], "la stima del team resta da leggere");
+  assert.deepEqual(pendingValueTotal([approved, measuredPending, measuredPartly]), { amountEur: 1_200, count: 1 });
+  assert.equal(pendingValueTotal([measuredPending, measuredPartly]), null);
+  const texts = { description: null, flowDescription: null, humanInTheLoop: null, guardrails: null, dataRequirements: null };
+  assert.equal(exportRow(measuredPartly, texts)["Da misurare all'anno"], null);
+  assert.equal(exportRow(measuredPartly, texts)["Valore all'anno"], 9_000);
+  assert.equal(exportRow(building, texts)["Da misurare all'anno"], 2_000, "senza misura resta");
 });
 
 // ─── Proiezione e scheda dei revisori ────────────────────────────────
@@ -906,6 +919,28 @@ test("riga dell'export: colonne di §4.1, fasce del workspace, «da stimare» do
   assert.equal(monthLabel("2027-01-31"), "gen 2027");
   // Senza `bandLabel` (figure costruite altrove) vale l'etichetta di `bands`.
   assert.equal(bandText({ ...it.cost!, bandLabel: undefined }), `€€ · ${COST_BANDS[1].label}`);
+  // (B6b) Da dove viene il valore all'anno: la colonna dopo la cifra; senza cifra vuota.
+  assert.equal(EXPORT_COLUMNS[EXPORT_COLUMNS.indexOf("Valore all'anno") + 1], "Fonte del valore all'anno");
+  assert.equal(out["Fonte del valore all'anno"], "team");
+  assert.equal(bare["Fonte del valore all'anno"], "");
+});
+
+test("(B6b) l'export con il valore misurato in esercizio: la colonna lo dice, e «Valore» non dice mai «da misurare» accanto alla cifra", () => {
+  const ctx: HubContext = { ...CTX, valueParams: { ...DEFAULT_VALUE_PARAMS, originMonth: "2026-10" } };
+  const onlyPending = valueModelSchema.parse({
+    v: 1,
+    primary: "ricavi",
+    components: [{ key: "ricavi", lever: "ricavi", label: "Più preventivi chiusi", kind: "euro", eurYear: 1_200, confidence: "da_misurare" }],
+  });
+  const measured = { eurYear: 9_000, months: ["2026-07", "2026-08", "2026-09"] as MonthCode[], confirmedOn: "2026-10-03" as IsoDate };
+  const texts = { description: null, flowDescription: null, humanInTheLoop: null, guardrails: null, dataRequirements: null };
+  const out = exportRow(item({ status: "implemented", valueModel: onlyPending, measured }, ctx), texts);
+  assert.deepEqual([out.Valore, out["Valore all'anno"], out["Fonte del valore all'anno"]], ["misurato", 9_000, "misurato in esercizio"]);
+  // Con la parola del team la parola resta; una misura di 0 € è una misura.
+  const team = exportRow(item({ status: "implemented", customScores: HIGH, valueEurYear: 40_000, measured: { ...measured, eurYear: 0 } }, ctx), texts);
+  assert.deepEqual([team.Valore, team["Valore all'anno"], team["Fonte del valore all'anno"]], ["Alto", 0, "misurato in esercizio"]);
+  // Senza misura com'era.
+  assert.equal(exportRow(item({ status: "accepted", valueModel: onlyPending }, ctx), texts).Valore, "da misurare");
 });
 
 test("(rilascio 5) «referente»: lo stato del referente per ogni ruolo, solo i valori dell'elenco, nei filtri attivi; il contributore filtrato per stato", () => {

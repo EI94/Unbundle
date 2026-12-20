@@ -102,7 +102,7 @@ l'e-mail `richiesta` con `kind: "misura"`), la pagina `src/app/rispondi/[token]/
 ### B3 «Valore misurato»
 
 **Nuovi (stub di B1):** `src/lib/use-cases/valore/misurato.ts` (`measuredYear`, `effectiveUsdEurRate`, `usdToEur`,
-`maintenanceYear`, `costOverEstimate`), `src/lib/db/queries/use-case-valore.ts` (`readMeasuredValues`, `readRunCostsUsd`,
+`maintenanceYear`, `costOverEstimate`), `src/lib/db/queries/use-case-valore.ts` (`readMeasuredValues`, `readProgramExercise`,
 `readUsdEurRate`, `saveUsdEurRate`, `costTodos`).
 **Esistenti, solo B3:** `src/lib/use-cases/{labels,format,valuation,views}.ts` (la fonte `misurato`, «misurato in esercizio»,
 prima di `dossier` e `team` in `annualValue`), `src/lib/db/queries/use-case-hub.ts` (il valore misurato negli use case),

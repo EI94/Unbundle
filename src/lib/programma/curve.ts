@@ -33,6 +33,9 @@
  *   confermato è il valore misurato in esercizio (`valueSource` «misurato»). Il mantenimento di uno use case in uso con
  *   l'esercizio (`ProgramExercise`: il costo delle esecuzioni, il cambio, la stima del progetto) è il più alto tra la stima
  *   di oggi e il costo misurato delle esecuzioni (`maintenanceYear`); senza l'esercizio resta quello di prima.
+ * - **(B6b) Lo sviluppo e il canone restano sulla stima**: la percentuale dello sviluppo di Lateral Space e la parte del
+ *   canone si contano sulla stima (`ProgramCard.estimate`, la cifra che la card avrebbe senza la misura), mai sul valore
+ *   misurato: la misura cambia il valore della curva, non i costi.
  *
  * Nessun arrotondamento qui: si arrotonda solo quando si mostra. Nessun conto per persona.
  * Modulo puro: import relativi `.ts`.
@@ -90,6 +93,11 @@ export interface ProgramExercise {
   runCostsUsd: ReadonlyMap<string, ReadonlyArray<{ month: MonthCode; usd: number }>>;
   /** id dello use case (minuscolo) → la stima al mese del progetto approvato, in euro. */
   projectMonthlyEur: ReadonlyMap<string, number>;
+  /**
+   * (B6b) Gli use case (id minuscolo) con almeno un'esecuzione nel mese di oggi, che non è ancora intero: il loro costo conta
+   * dal mese prossimo, e il pannello non dice «nessuna esecuzione». Assente: nessuno.
+   */
+  runningNow?: ReadonlySet<string>;
 }
 
 /** Uno use case nei conti del programma. */
@@ -102,6 +110,11 @@ export interface ProgramCard {
   targetQuarter: HubItem["targetQuarter"];
   /** Valore all'anno, la cifra della card; 0 senza. */
   value: number;
+  /**
+   * (B6b) Il valore all'anno della stima, senza la misura (`ValueFigure.measured.estimate`, come la card lo scriverebbe): su
+   * questo si contano lo sviluppo di Lateral Space a percentuale e la parte del canone. Senza misura (o assente) è `value`.
+   */
+  estimate?: number;
   /** Costo di avvio che entra nella curva, sviluppo di Lateral Space compreso. */
   oneoff: number;
   /** La parte di `oneoff` che è sviluppo di Lateral Space; 0 senza. */
@@ -118,6 +131,13 @@ export interface ProgramCard {
   measured?: { months: readonly MonthCode[]; confirmedOn: IsoDate } | null;
   /** (8.3b) Il mantenimento di uno use case in uso con l'esercizio: la stima, il costo misurato, il cambio; null senza. */
   maintenance?: MaintenanceFigure | null;
+  /**
+   * (B6b) L'agente dello use case è al lavoro (`AGENT_AT_WORK`: il dossier da «In rodaggio» in poi, mai sospeso o chiuso):
+   * una misura del mese può arrivare. Solo allora, senza misura, il pannello dice «Stimato · nessuna misura confermata».
+   */
+  atWork?: boolean;
+  /** (B6b) L'agente ha lavorato nel mese di oggi (`ProgramExercise.runningNow`). */
+  runningNow?: boolean;
   /** Indici dei mesi da `ProgramCurve.months[0]`. */
   start: number;
   goLive: number;
@@ -158,6 +178,12 @@ export interface ProgramCurve {
 }
 
 // ─── Le schede ───────────────────────────────────────────────────────
+
+/**
+ * (B6b) I dossier con l'agente al lavoro, da «In rodaggio» in poi, mai sospesi o chiusi: gli stessi per cui la misura del mese
+ * si prepara (`MEASURED_CASE_STATUSES` di B2) e della stazione «Esercizio» dell'Agent Factory.
+ */
+export const AGENT_AT_WORK: ReadonlySet<string> = new Set(["stabilizzazione", "in_esercizio", "misura_roi"]);
 
 const STAGE_OF: Partial<Record<HubItem["phase"], ProgramStage>> = {
   approvato: "da_avviare",
@@ -214,6 +240,9 @@ function maintenanceOf(item: HubItem, stage: ProgramStage, cardRun: number, exer
 function draftOf(item: HubItem, stage: ProgramStage, params: ValueParams, costs: ProgramCosts, exercise: ProgramExercise | null | undefined, today: string): CardDraft {
   const value = Math.max(0, shownPerYearEur(item.value) ?? 0);
   const valueSource = shownPerYear(item.value)?.source ?? null;
+  // (B6b) Lo sviluppo di Lateral Space è una percentuale del valore prospettico (rilascio 7): la stima, mai la misura, come
+  // il canone. Con il valore misurato vale la cifra che la card avrebbe senza la misura.
+  const estimate = valueSource === "misurato" ? Math.max(0, shownPerYearEur({ perYear: item.value.measured?.estimate ?? null }) ?? 0) : value;
   const model = item.valueModel;
   // Il costo di avvio della card (`item.cost`: il dossier, poi la stima di «Benefici e costi», poi l'importo
   // o la fascia del team), come la Panoramica; i ricorrenti dal modello, o dalla card.
@@ -228,7 +257,7 @@ function draftOf(item: HubItem, stage: ProgramStage, params: ValueParams, costs:
   // Come `isCommittedCost` della Panoramica (in realizzazione, oppure approvato «Da costruire»), più i
   // realizzati «Da costruire», che l'avvio l'hanno pagato.
   const committed = item.phase === "in_realizzazione" || item.kind === "da_costruire";
-  const ls = lsDevAmount(costs.caseDev.get(item.id.toLowerCase()), value, costs.devPct);
+  const ls = lsDevAmount(costs.caseDev.get(item.id.toLowerCase()), estimate, costs.devPct);
   const lsDev = ls?.amount ?? 0;
   const base = cardOneoff ?? (totals ? totals.oneoff : 0);
   const oneoff = ls ? lsDev + (committed ? internal : 0) : committed ? base : 0;
@@ -240,6 +269,7 @@ function draftOf(item: HubItem, stage: ProgramStage, params: ValueParams, costs:
     kind: item.kind,
     targetQuarter: item.targetQuarter,
     value,
+    estimate,
     oneoff,
     lsDev,
     lsDevMissingPct: ls?.missingPct ?? false,
@@ -248,6 +278,8 @@ function draftOf(item: HubItem, stage: ProgramStage, params: ValueParams, costs:
     valueSource,
     measured: valueSource === "misurato" && item.value.measured ? { months: item.value.measured.months, confirmedOn: item.value.measured.confirmedOn } : null,
     maintenance,
+    atWork: AGENT_AT_WORK.has(item.dossier?.status ?? ""),
+    runningNow: exercise?.runningNow?.has(item.id.toLowerCase()) ?? false,
     plan: model?.plan ?? null,
     realizedOn: item.realizedOn,
   };
@@ -310,6 +342,7 @@ export function programCards(items: readonly HubItem[], params: ValueParams, cos
       kind: draft.kind,
       targetQuarter: draft.targetQuarter,
       value: draft.value,
+      estimate: draft.estimate,
       oneoff: draft.oneoff,
       lsDev: draft.lsDev,
       lsDevMissingPct: draft.lsDevMissingPct,
@@ -318,6 +351,8 @@ export function programCards(items: readonly HubItem[], params: ValueParams, cos
       valueSource: draft.valueSource,
       measured: draft.measured,
       maintenance: draft.maintenance,
+      atWork: draft.atWork,
+      runningNow: draft.runningNow,
       startMonth: m.startMonth,
       goLiveMonth: m.goLiveMonth,
       start: monthIndex(origin, m.startMonth),
@@ -341,18 +376,20 @@ export function supportOfMonth(costs: Pick<ProgramCosts, "supportMonthEur" | "su
 /**
  * Come si divide il canone del mese `m` (indice da `months[0]`) tra le schede partite quel mese, in
  * proporzione al valore all'anno: id → euro. Vuota se il mese non ha canone, nessuna scheda è partita
- * o il loro valore è zero (il canone resta del programma).
+ * o il loro valore è zero (il canone resta del programma). (B6b) Il valore è quello della stima (`estimate`):
+ * una misura non sposta il canone, come lo sviluppo di Lateral Space.
  */
-export function supportSplit(cards: readonly Pick<ProgramCard, "id" | "start" | "value" | "stage">[], canone: number, m: number, today: number): Map<string, number> {
+export function supportSplit(cards: readonly (Pick<ProgramCard, "id" | "start" | "value" | "stage"> & Pick<Partial<ProgramCard>, "estimate">)[], canone: number, m: number, today: number): Map<string, number> {
   const split = new Map<string, number>();
   if (!(canone > 0)) return split;
   // Fino a oggi conta chi è davvero partito (in realizzazione o in uso); un approvato «da avviare» il cui
   // avvio previsto cade nel mese di oggi non porta canone finché non parte. Dopo oggi, l'avvio previsto.
   const started = (card: Pick<ProgramCard, "start" | "stage">) => card.start <= m && (m > today || card.stage !== "da_avviare");
-  const active = cards.filter((card) => started(card) && card.value > 0);
-  const total = active.reduce((sum, card) => sum + card.value, 0);
+  const weight = (card: Pick<ProgramCard, "value"> & Pick<Partial<ProgramCard>, "estimate">) => card.estimate ?? card.value;
+  const active = cards.filter((card) => started(card) && weight(card) > 0);
+  const total = active.reduce((sum, card) => sum + weight(card), 0);
   if (!(total > 0)) return split;
-  for (const card of active) split.set(card.id, (canone * card.value) / total);
+  for (const card of active) split.set(card.id, (canone * weight(card)) / total);
   return split;
 }
 

@@ -98,7 +98,9 @@ export const PROGRAM_TEXT = Object.freeze({
   ofWhichMeasured: (eur: number) => `di cui misurato: ${formatEuro(eur)}`,
   measuredInUse: "Di cui misurato in esercizio",
   measuredShare: "Valore misurato sul totale",
-  measuredSplit: (esercizio: number, realizzazione: number) => `misurato in esercizio ${formatEuro(esercizio)} · dalla realizzazione ${formatEuro(realizzazione)}`,
+  /** (B6b) Solo le parti che ci sono: una parte a zero non si scrive. */
+  measuredSplit: (esercizio: number, realizzazione: number) =>
+    [esercizio > 0 ? `misurato in esercizio ${formatEuro(esercizio)}` : null, realizzazione > 0 ? `dalla realizzazione ${formatEuro(realizzazione)}` : null].filter((part) => part !== null).join(" · "),
   measuredNote: "Il valore misurato è la media dei mesi confermati dal referente negli ultimi 3, per 12.",
   rateLabel: "Cambio da dollari a euro",
   rateHint: (defaultRate: number) => `Euro per un dollaro, per il costo delle esecuzioni degli agenti. Vuoto: il predefinito (${formatRate(defaultRate)}).`,
@@ -112,15 +114,18 @@ export function formatRate(rate: number): string {
 
 /**
  * (8.3b) Il mantenimento di uno use case in uso, come lo dice il pannello: «Mantenimento: il più alto tra la stima (1.200 €
- * all'anno) e il costo misurato delle esecuzioni (840 € all'anno).», oppure una sola delle due cifre.
+ * all'anno) e il costo misurato delle esecuzioni (840 € all'anno).», oppure una sola delle due cifre. (B6b) Un agente al
+ * lavoro da questo mese (`runningNow`) non ha ancora un mese intero: «le esecuzioni di questo mese contano dal mese
+ * prossimo», mai «nessuna esecuzione misurata».
  */
-export function maintenanceText(m: Pick<MaintenanceFigure, "estimateEurYear" | "measuredEurYear">): string {
+export function maintenanceText(m: Pick<MaintenanceFigure, "estimateEurYear" | "measuredEurYear">, opts: { runningNow?: boolean } = {}): string {
   const estimate = m.estimateEurYear !== null ? `${formatEuro(m.estimateEurYear)} all'anno` : null;
   const measured = m.measuredEurYear !== null ? `${formatEuro(m.measuredEurYear)} all'anno` : null;
   if (estimate && measured) return `Mantenimento: il più alto tra la stima (${estimate}) e il costo misurato delle esecuzioni (${measured}).`;
   if (measured) return `Mantenimento: il costo misurato delle esecuzioni (${measured}).`;
-  if (estimate) return `Mantenimento: la stima (${estimate}); nessuna esecuzione misurata negli ultimi 3 mesi.`;
-  return "Mantenimento: nessuna stima e nessuna esecuzione misurata.";
+  const runs = opts.runningNow ? "le esecuzioni di questo mese contano dal mese prossimo" : null;
+  if (estimate) return `Mantenimento: la stima (${estimate}); ${runs ?? "nessuna esecuzione misurata negli ultimi 3 mesi"}.`;
+  return runs ? `Mantenimento: nessuna stima; ${runs}.` : "Mantenimento: nessuna stima e nessuna esecuzione misurata.";
 }
 
 /** (8.3b) Il cambio con cui i costi delle esecuzioni (in dollari) diventano euro, e chi l'ha scritto. */

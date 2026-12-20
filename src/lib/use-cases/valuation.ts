@@ -431,9 +431,13 @@ function measuredOf(input: Pick<ValueInput, "measured">): MeasuredInput | null {
   return m && typeof m.eurYear === "number" && Number.isFinite(m.eurYear) && m.eurYear >= 0 ? m : null;
 }
 
-/** I mesi e il giorno della conferma accanto agli euro misurati; nessuna chiave senza misura. */
-function measuredDetail(measured: MeasuredInput | null): Pick<ValueFigure, "measured"> {
-  return measured ? { measured: { months: measured.months, confirmedOn: measured.confirmedOn } } : {};
+/**
+ * I mesi e il giorno della conferma accanto agli euro misurati e (B6b) la stima di cui la misura ha preso il posto (gli euro
+ * all'anno senza la misura: il dossier, poi il beneficio contato o il team; null senza), per lo sviluppo di Lateral Space e
+ * il canone del «Programma», che restano sulla stima, e per «Come si calcola» della scheda. Nessuna chiave senza misura.
+ */
+function measuredDetail(measured: MeasuredInput | null, estimate: ValueFigure["perYear"]): Pick<ValueFigure, "measured"> {
+  return measured ? { measured: { months: measured.months, confirmedOn: measured.confirmedOn, estimate } } : {};
 }
 
 /**
@@ -459,7 +463,7 @@ export function annualValue(input: Pick<ValueInput, "measured" | "dossierAnnualB
 export function valueFigure(input: ValueInput, model: ValuationModel, opts: AggregateOptions = {}): ValueFigure {
   if (input.estimate) return modelValueFigure(input, input.estimate, model);
   const perYear = annualValue(input);
-  const measured = measuredDetail(measuredOf(input));
+  const measured = measuredDetail(measuredOf(input), annualValue({ ...input, measured: null }));
   const version = opts.version ?? scoringVersionOf(model);
   const readable: ScoreInput = version === 1 ? { ...input, aiScores: null } : input;
   const reads = model.dimensions.impact.map((kpi) => readKpi(readable, "impact", kpi.id)).filter((r) => r !== null);
@@ -486,21 +490,15 @@ function modelValueFigure(input: Pick<ValueInput, "measured" | "dossierAnnualBen
   const score = counted ? estimate.score : null;
   const measured = measuredOf(input);
   const dossier = finiteOrNull(input.dossierAnnualBenefitEur);
-  const perYear: ValueFigure["perYear"] =
-    measured !== null
-      ? { amount: measured.eurYear, source: "misurato" }
-      : dossier !== null
-        ? { amount: dossier, source: "dossier" }
-        : counted
-          ? { amount: estimate.benefitEur, source: "team" }
-          : null;
+  const estimated: ValueFigure["perYear"] = dossier !== null ? { amount: dossier, source: "dossier" } : counted ? { amount: estimate.benefitEur, source: "team" } : null;
+  const perYear: ValueFigure["perYear"] = measured !== null ? { amount: measured.eurYear, source: "misurato" } : estimated;
   return {
     score,
     word: valueWord(score, model),
     source: "team",
     perYear,
     benefits: { state: estimate.state, benefitEur: estimate.benefitEur, pendingEur: estimate.pendingEur, hours: estimate.hours },
-    ...measuredDetail(measured),
+    ...measuredDetail(measured, estimated),
   };
 }
 

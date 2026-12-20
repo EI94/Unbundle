@@ -13,7 +13,7 @@ import { DIALOG_COMMON_TEXT, PUBLIC_NOTE_TEXT, toDecisionItem, type DuplicateCan
 import { ESTIMATES_TEXT } from "@/lib/use-cases/estimates";
 import type { PanelNeeds } from "@/lib/use-cases/needs";
 import { keepTogether } from "@/lib/use-cases/line-breaks";
-import { FIGURE_SEPARATOR, PANEL_FIGURE_TEXT, measuredSourceText, panelCostParts, panelValueText } from "@/lib/use-cases/format";
+import { FIGURE_SEPARATOR, PANEL_FIGURE_TEXT, measuredSourceText, panelCostParts, panelValueText, shownPerYear } from "@/lib/use-cases/format";
 import { needsRowOf, othersDetailsNote, type NextStep } from "@/lib/use-cases/guided";
 import { SEMAFORO_TONE } from "@/components/uc/common/semaforo-tone";
 import { agentToneOf, titleAgent, type AgentPalette } from "@/lib/use-cases/agents";
@@ -386,11 +386,13 @@ function ReviewerBody({
 
 /**
  * «Valore 9.600 € l'anno»: una riga (B.1.6), mai insieme al costo. (8.3b) Con il valore misurato in esercizio, sotto, da
- * dove viene: «Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04».
+ * dove viene: «Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04». Esportata per le prove: il
+ * pannello vive in un portale, che la resa sul server non disegna.
  */
-function PanelValueLine({ value }: { value: HubItem["value"] }) {
+export function PanelValueLine({ value }: { value: HubItem["value"] }) {
   const text = panelValueText(value);
-  const counted = Boolean(value?.perYear && value.perYear.amount > 0);
+  // Una cifra a schermo, (B6b) anche una misura di 0 €: in evidenza come le altre.
+  const counted = shownPerYear(value) !== null;
   const measured = value?.perYear?.source === "misurato" && value.measured ? measuredSourceText(value.measured) : null;
   return (
     <>

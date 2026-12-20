@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findHubForbiddenIn } from "../use-cases/copy-guard.ts";
-import { measuredSourceText, shownPerYearEur, valueScreenText } from "../use-cases/format.ts";
+import { measuredSourceText, panelValueText, shownPerYear, shownPerYearEur, valueScreenLongText, valueScreenText } from "../use-cases/format.ts";
 import { buildLanes, countedEurOf } from "../use-cases/lanes.ts";
 import { overviewNumber } from "../use-cases/panoramica.ts";
 import type { IsoDate } from "../use-cases/types.ts";
@@ -153,6 +153,32 @@ test("le cifre uguali tra card, Panoramica e «Programma»: il misurato prende i
   assert.equal(programResults(programCards(items, PARAMS, NO_PROGRAM_COSTS, TODAY).cards, { employees: null, revenueEur: null }).estimated, expected);
 });
 
+test("(B6b) un valore misurato a 0 € è una misura ovunque: la card, il pannello, la Panoramica e il «Programma» dicono 0 €, misurato", () => {
+  // Una card stimata a 40.000 € e misurata a 0.
+  const zero = item({ valueEurYear: 40_000, measured: { ...MEASURED, eurYear: 0 } });
+  const other = item({ valueEurYear: 10_000 });
+  assert.deepEqual(zero.value.perYear, { amount: 0, source: "misurato" });
+  assert.deepEqual(shownPerYear(zero.value), { amount: 0, source: "misurato" }, "una cifra a schermo, con la sua fonte");
+  assert.equal(shownPerYearEur(zero.value), 0);
+  assert.equal(valueScreenText(zero.value), "0 €/anno");
+  assert.equal(valueScreenLongText(zero.value), "0 € all'anno");
+  assert.equal(panelValueText(zero.value), "Valore 0 € l'anno");
+  // Lo 0 del team resta «nessuna cifra».
+  assert.equal(shownPerYear(item({ valueEurYear: 0 }).value), null);
+  // La Panoramica e il «Programma» contano la misura: le stesse cifre e gli stessi use case.
+  assert.deepEqual(overviewNumber([zero, other]), { amountEur: 10_000, count: 2 });
+  const view = buildProgramView(input([zero, other]));
+  assert.deepEqual([view.results.estimated, view.results.estimatedCount, view.results.inUse, view.results.inUseCount], [10_000, 2, 10_000, 2]);
+  const card = view.initiatives.flatMap((r) => r.cards).find((c) => c.id === zero.id)!;
+  assert.equal(card.value, 0);
+  assert.deepEqual(card.measured, { months: MEASURED.months, confirmedOn: MEASURED.confirmedOn });
+  assert.equal(measuredSourceText(card.measured), "Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04");
+  assert.equal(view.costs.coverage.counted, 2, "uno use case con una misura ha un valore");
+  // Lo zero da solo non fa un numero grande: né nella Panoramica né nella Home.
+  assert.equal(overviewNumber([zero]), null);
+  assert.equal(buildProgramView(input([zero])).results.estimated, 0);
+});
+
 // ─── «Di cui misurato», il KPI, le fotografie ────────────────────────
 
 test("«di cui misurato» e il KPI «Valore misurato in esercizio»: gli use case in uso con la misura confermata; nelle fotografie", () => {
@@ -167,8 +193,12 @@ test("«di cui misurato» e il KPI «Valore misurato in esercizio»: gli use cas
   assert.equal(view.results.measuredInUse, 739_200, "«di cui misurato: 739.200 €»");
   assert.equal(PROGRAM_TEXT.ofWhichMeasured(view.results.measuredInUse), "di cui misurato: 739.200 €");
   assert.equal(view.metrics.valore_misurato_esercizio, 739_200);
-  // «Valore misurato sul totale»: il misurato in esercizio più la realizzazione, sul valore all'anno; il pannello dice i due.
+  // «Valore misurato sul totale»: il misurato in esercizio più la realizzazione, sul valore all'anno; il pannello dice i due,
+  // (B6b) solo quelli che ci sono.
   assert.deepEqual(view.measuredParts, { esercizio: 739_200, realizzazione: 0 });
+  assert.equal(PROGRAM_TEXT.measuredSplit(739_200, 0), "misurato in esercizio 739.200 €");
+  assert.equal(PROGRAM_TEXT.measuredSplit(0, 52_000), "dalla realizzazione 52.000 €");
+  assert.equal(PROGRAM_TEXT.measuredSplit(739_200, 52_000), "misurato in esercizio 739.200 € · dalla realizzazione 52.000 €");
   assert.equal(view.metrics.valore_misurato_pct, (739_200 / (739_200 + 10_000 + 6_000)) * 100);
   // Il KPI nuovo del catalogo: «Risultato», automatico, con la nota della specifica.
   const kpi = catalogKpi("valore_misurato_esercizio");
@@ -231,6 +261,13 @@ test("il mantenimento di uno use case in uso: il più alto tra la stima e il cos
   assert.equal(maintenanceText(card(lowerMeasured).maintenance!), "Mantenimento: il più alto tra la stima (1.200 € all'anno) e il costo misurato delle esecuzioni (840 € all'anno).");
   assert.equal(maintenanceText(card(estimateOnly).maintenance!), "Mantenimento: la stima (1.200 € all'anno); nessuna esecuzione misurata negli ultimi 3 mesi.");
   assert.equal(maintenanceText({ ...card(higherMeasured).maintenance!, estimateEurYear: null }), "Mantenimento: il costo misurato delle esecuzioni (840 € all'anno).");
+  // (B6b) Un agente al lavoro da questo mese: le sue esecuzioni contano a mese finito, non «nessuna esecuzione».
+  assert.equal(card(estimateOnly).runningNow, false);
+  const running = buildProgramView(input([estimateOnly], { exercise: { ...ex, runningNow: new Set([key(estimateOnly)]) } }));
+  const fresh = running.initiatives.flatMap((r) => r.cards)[0];
+  assert.equal(fresh.runningNow, true);
+  assert.equal(maintenanceText(fresh.maintenance!, { runningNow: fresh.runningNow }), "Mantenimento: la stima (1.200 € all'anno); le esecuzioni di questo mese contano dal mese prossimo.");
+  assert.equal(maintenanceText({ estimateEurYear: null, measuredEurYear: null }, { runningNow: true }), "Mantenimento: nessuna stima; le esecuzioni di questo mese contano dal mese prossimo.");
   assert.equal(rateNoteText(ex.rate), "Le esecuzioni costano in dollari: in euro al cambio di 0,92 € per dollaro, scritto da Lateral Space.");
   assert.equal(rateNoteText({ rate: 0.92, fromSettings: false }), "Le esecuzioni costano in dollari: in euro al cambio predefinito di 0,92 € per dollaro.");
   assert.deepEqual(view.exercise, { rate: ex.rate });
@@ -238,6 +275,35 @@ test("il mantenimento di uno use case in uso: il più alto tra la stima e il cos
   const before = buildProgramView(input([estimateOnly, higherMeasured]));
   assert.ok(before.initiatives.flatMap((r) => r.cards).every((c) => c.maintenance === null && c.run === 0));
   assert.equal(before.exercise, null);
+});
+
+// ─── Lo sviluppo di Lateral Space e il canone ────────────────────────
+
+test("(B6b) lo sviluppo di Lateral Space e il canone restano sulla stima: la misura non li sposta", () => {
+  // La decisione: lo sviluppo è una percentuale del valore prospettico (rilascio 7). Al 15 % sulla stima di 40.000 € fa
+  // 6.000 €, anche con il valore misurato a 739.200 €.
+  const estimated = item({ valueEurYear: 40_000 });
+  const measured = item({ valueEurYear: 40_000, measured: MEASURED });
+  const dev = (i: HubItem) => {
+    const settings: ProgramSettings = { ...SETTINGS, costs: { ...SETTINGS.costs, devPct: 15, caseDev: new Map([[i.id.toLowerCase(), { mode: "percentuale" as const, amountEur: null }]]) } };
+    const view = buildProgramView(input([i], { settings, viewer: { isLateralSpace: true, canEdit: true } }));
+    const card = view.initiatives.flatMap((r) => r.cards)[0];
+    return { value: card.value, lsDev: card.lsDev, oneoff: card.oneoff, ls: view.ls?.caseDev[0].lsDev, cost: view.curve.base.cost.at(-1) };
+  };
+  const before = dev(estimated);
+  assert.deepEqual([before.value, before.lsDev, before.oneoff, before.ls], [40_000, 6_000, 6_000, 6_000]);
+  const after = dev(measured);
+  assert.deepEqual([after.value, after.lsDev, after.oneoff, after.ls], [739_200, 6_000, 6_000, 6_000]);
+  assert.equal(after.cost, before.cost, "il costo della curva non cambia con la misura");
+  // La stima è la cifra che la card avrebbe senza la misura: qui quella del team.
+  assert.deepEqual(measured.value.measured?.estimate, { amount: 40_000, source: "team" });
+  // Il canone si divide sulla stima: 30.000 € e 10.000 € fanno tre quarti e un quarto, anche con la prima misurata a 90.000 €.
+  const a = item({ valueEurYear: 30_000, measured: { ...MEASURED, eurYear: 90_000 } });
+  const b = item({ valueEurYear: 10_000 });
+  const support: ProgramSettings = { ...SETTINGS, costs: { ...SETTINGS.costs, supportMonthEur: 4_000, supportFrom: "2027-01", supportTo: null } };
+  const ls = buildProgramView(input([a, b], { settings: support, viewer: { isLateralSpace: true, canEdit: true } }));
+  const year = (i: HubItem) => ls.initiatives.flatMap((r) => r.cards).find((c) => c.id === i.id)?.supportYear;
+  assert.deepEqual([year(a), year(b)], [36_000, 12_000]);
 });
 
 // ─── «Da rivedere» ───────────────────────────────────────────────────

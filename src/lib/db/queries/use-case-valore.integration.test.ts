@@ -206,8 +206,9 @@ test("la card dei revisori prende il valore misurato (lista, scheda, export); a 
   assert.ok(list && list.projection !== "contributore");
   const item = (code: string) => list.items.find((i) => i.code === code)!;
   assert.deepEqual(item("XX-0049").value.perYear, { amount: 739_200, source: "misurato" });
-  assert.deepEqual(item("XX-0049").value.measured, { months: expectedMeasured("XX-0049").months, confirmedOn: expectedMeasured("XX-0049").confirmedOn });
+  assert.deepEqual(item("XX-0049").value.measured, { months: expectedMeasured("XX-0049").months, confirmedOn: expectedMeasured("XX-0049").confirmedOn, estimate: null });
   assert.deepEqual(item("XX-0053").value.perYear, { amount: 1_200, source: "misurato" }, "il misurato vince sul team");
+  assert.deepEqual(item("XX-0053").value.measured?.estimate, { amount: 50_000, source: "team" }, "(B6b) la stima del team resta accanto");
   assert.equal(item("XX-0013").value.perYear, null, "senza misura confermata la card resta com'era");
   assert.equal(item("XX-0013").value.measured, undefined);
   const detail = await hub.getUseCaseDetail(ids.ws, byCode.get("XX-0049")!, viewer("client"), { now: NOW });
@@ -215,6 +216,14 @@ test("la card dei revisori prende il valore misurato (lista, scheda, export); a 
   assert.deepEqual(detail.useCase.value.perYear, { amount: 739_200, source: "misurato" });
   const exported = await hub.exportUseCaseRows(ids.ws, viewer("client"), { now: NOW });
   assert.equal(exported?.rows.find((r) => r.Codice === "XX-0049")?.["Valore all'anno"], 739_200);
+  // (B6b) Chi non usa le cifre (la board della mappatura, il pacchetto, `cardState` del MCP) le legge senza la misura.
+  const plain = await hub.listHubItems(ids.ws, viewer("client"), { now: NOW, measured: false });
+  assert.ok(plain && plain.projection !== "contributore");
+  assert.equal(plain.items.find((i) => i.code === "XX-0049")?.value.perYear, null);
+  assert.deepEqual(plain.items.find((i) => i.code === "XX-0053")?.value.perYear, { amount: 50_000, source: "team" });
+  const plainDetail = await hub.getUseCaseDetail(ids.ws, byCode.get("XX-0053")!, viewer("client"), { now: NOW, measured: false });
+  assert.ok(plainDetail && plainDetail.projection !== "contributore");
+  assert.deepEqual(plainDetail.useCase.value.perYear, { amount: 50_000, source: "team" });
   // Chi propone: la sua proiezione non porta cifre, e la misura non entra nemmeno lì.
   const contributor = await hub.listHubItems(ids.ws, viewer("contributor"), { now: NOW });
   assert.equal(contributor?.projection, "contributore");
@@ -223,18 +232,19 @@ test("la card dei revisori prende il valore misurato (lista, scheda, export); a 
 
 // ─── Il costo delle esecuzioni ───────────────────────────────────────
 
-test("il costo delle esecuzioni per mese: i mesi interi prima di oggi, solo quelli con un costo; mai il mese di oggi", opts, async () => {
+test("il costo delle esecuzioni per mese: i 3 mesi interi prima di oggi, solo quelli con un costo; mai il mese di oggi", opts, async () => {
   const shift = fxSql.fixtureMonthShift(NOW);
   const months = (...list: string[]) => list.map((m) => fxSql.shiftMonth(m, shift));
-  const runs = await valore.readRunCostsUsd(exec, ids.ws, [...useCaseIds, ids.costly], 3, today());
+  const exercise = (await valore.readProgramExercise(exec, ids.ws, [...useCaseIds, ids.costly], today()))!;
+  const runs = exercise.runCostsUsd;
   const usd = (code: string) => (runs.get(ucId(code)) ?? []).map((r) => [r.month, Math.round(r.usd * 100) / 100]);
   assert.deepEqual(usd("XX-0049"), months("2027-01", "2027-02", "2027-03").map((m) => [m, 76.09]));
   assert.deepEqual(usd("XX-0012"), months("2027-02", "2027-03").map((m) => [m, 76.09]));
   assert.deepEqual(usd("XX-0014"), [[months("2027-02")[0], 1.5], [months("2027-03")[0], 2]]);
   assert.equal(runs.has(ids.costly), false, "le esecuzioni di questo mese non contano: il mese non è intero");
-  const lastOnly = await valore.readRunCostsUsd(exec, ids.ws, useCaseIds, 1, today());
-  assert.deepEqual((lastOnly.get(ucId("XX-0049")) ?? []).map((r) => r.month), months("2027-03"));
-  assert.equal((await valore.readRunCostsUsd(exec, ids.wsB, useCaseIds, 3, today())).size, 0);
+  // (B6b) Ma si sa che l'agente lavora questo mese: il pannello non dice «nessuna esecuzione».
+  assert.deepEqual([...exercise.runningNow], [ids.costly.toLowerCase()]);
+  assert.equal((await valore.readProgramExercise(exec, ids.wsB, useCaseIds, today()))!.runCostsUsd.size, 0, "mai le esecuzioni di un altro workspace");
 });
 
 // ─── Il cambio ───────────────────────────────────────────────────────
@@ -273,21 +283,34 @@ test("il cambio: lo scrive solo Lateral Space; da 0 a 10 escluso lo zero; null t
 
 test("«Da fare per te» `valore_costo`: al responsabile del caso, con il testo della specifica; mai a un altro, mai fuori dai casi della pagina", opts, async () => {
   const cases = [...fx.FIXTURE_CASES.map((c) => ({ useCaseId: byCode.get(c.code)!, caseId: randomUUID(), code: c.code })), { useCaseId: ids.costly, caseId: ids.caseCostly, code: "XX-0060" }];
-  const input = (userId: string, list = cases) => ({ workspaceId: ids.ws, userId, cases: list, builderOf: new Set<string>(), lsDomains: LS_DOMAINS, now: NOW });
+  // `builderOf` come lo dà la pagina: il responsabile del caso costruisce il caso.
+  const input = (userId: string, list = cases) => ({ workspaceId: ids.ws, userId, cases: list, builderOf: new Set(list.map((c) => c.useCaseId)), lsDomains: LS_DOMAINS, now: NOW });
   const todos = await valore.costTodos(exec, input(ids.lead));
-  assert.deepEqual(todos, [
-    {
-      kind: "valore_costo",
-      useCaseId: byCode.get("XX-0012"),
-      text: "Il costo vero è il 40 % sopra la stima da 2 mesi: aggiorna «Benefici e costi».",
-      button: "Aggiorna la stima",
-      href: `/dashboard/${ids.ws}/use-cases/${byCode.get("XX-0012")}?capitolo=valore`,
-    },
-  ]);
+  // (B6b) Il link porta a «Valutazione del team», dove si aggiorna «Benefici e costi».
+  const expected = {
+    kind: "valore_costo",
+    useCaseId: byCode.get("XX-0012"),
+    text: "Il costo vero è il 40 % sopra la stima da 2 mesi: aggiorna «Benefici e costi».",
+    button: "Aggiorna la stima",
+    href: `/dashboard/${ids.ws}/use-cases/${byCode.get("XX-0012")}?capitolo=valutazione`,
+  };
+  assert.deepEqual(todos, [expected]);
   assert.equal(todos[0].text, fx.FIXTURE_VALUE_TODOS.find((t) => t.kind === "valore_costo")!.text, "il testo dei dati finti");
+  assert.ok(fx.FIXTURE_VALUE_TODOS.find((t) => t.kind === "valore_costo")!.href.endsWith("?capitolo=valutazione"), "il link dei dati finti");
+  // (B6b) «Sopra la stima» come «Costa più del previsto»: la stima al mese del progetto approvato (50 €), anche quando
+  // «Benefici e costi» ha un costo all'anno (1.200 €, cioè 100 € al mese, con cui 70 € non passerebbero i 120 €).
+  const withRunCost = { v: 1, primary: "costi", components: [{ key: "costi", lever: "costi", label: "Meno licenze", kind: "euro", eurYear: 9_000, confidence: "ipotesi" }], costs: { devDays: 0, internalHours: 0, runCostEurYear: 1_200 } };
+  await q(`UPDATE use_cases SET value_model = $2::jsonb WHERE id = $1`, [ucId("XX-0012"), JSON.stringify(withRunCost)]);
+  try {
+    assert.deepEqual(await valore.costTodos(exec, input(ids.lead)), [expected]);
+  } finally {
+    await q(`UPDATE use_cases SET value_model = NULL WHERE id = $1`, [ucId("XX-0012")]);
+  }
   assert.deepEqual(await valore.costTodos(exec, input(ids.client)), [], "chi non è responsabile del caso");
   assert.deepEqual(await valore.costTodos(exec, input(ids.lead, cases.filter((c) => c.code !== "XX-0012"))), [], "solo i casi della pagina");
   assert.deepEqual(await valore.costTodos(exec, { ...input(ids.lead), workspaceId: ids.wsB }), []);
+  // (B6b) Chi non costruisce i casi della pagina non ne è responsabile: niente voce, senza nemmeno chiederlo al database.
+  assert.deepEqual(await valore.costTodos(exec, { ...input(ids.lead), builderOf: new Set<string>() }), []);
 });
 
 // ─── Il «Programma» ──────────────────────────────────────────────────
@@ -369,13 +392,15 @@ test("con la 0046 non pronta la pagina va come prima: card alle stime, «Program
   // Come un deploy che arriva prima del self-heal: la tabella delle misure e la colonna del cambio non ci sono.
   await q(`ALTER TABLE use_case_value_measures RENAME TO use_case_value_measures_b3_spenta`);
   await q(`ALTER TABLE program_settings DROP COLUMN usd_eur_rate`);
+  // (B6b) La sonda vera si ricorda per tutto il processo: un deploy prima del self-heal è un processo nuovo.
+  ready.forgetValoreStoreReadyForTests();
   try {
     assert.equal(await valoreReady(), false);
     assert.equal((await valore.readMeasuredValues(exec, ids.ws, useCaseIds, today())).size, 0);
     assert.equal(await valore.readUsdEurRate(exec, ids.ws), null);
     assert.deepEqual(await valore.saveUsdEurRate(exec, { userId: ids.ls, isLateralSpace: true }, ids.ws, 0.95), { ok: false, code: "non_disponibile", message: valore.RATE_ERRORS.unavailable });
     const cases = fx.FIXTURE_CASES.map((c) => ({ useCaseId: byCode.get(c.code)!, caseId: randomUUID(), code: c.code }));
-    assert.deepEqual(await valore.costTodos(exec, { workspaceId: ids.ws, userId: ids.lead, cases, builderOf: new Set(), lsDomains: LS_DOMAINS, now: NOW }), []);
+    assert.deepEqual(await valore.costTodos(exec, { workspaceId: ids.ws, userId: ids.lead, cases, builderOf: new Set(cases.map((c) => c.useCaseId)), lsDomains: LS_DOMAINS, now: NOW }), []);
     // La card torna alla stima.
     const list = await hub.listHubItems(ids.ws, viewer("client"), { now: NOW });
     assert.ok(list && list.projection !== "contributore");

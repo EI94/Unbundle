@@ -142,6 +142,10 @@ export interface ViewCard {
   measured: { months: readonly MonthCode[]; confirmedOn: IsoDate } | null;
   /** (8.3b) Il mantenimento di uno use case in uso con l'esercizio: la stima e il costo misurato; null senza. */
   maintenance: MaintenanceFigure | null;
+  /** (B6b) L'agente è al lavoro (il dossier da «In rodaggio» in poi): una misura può arrivare. */
+  atWork: boolean;
+  /** (B6b) L'agente ha lavorato nel mese di oggi: il suo costo conta dal mese prossimo. */
+  runningNow: boolean;
 }
 
 export interface ViewCurve {
@@ -439,6 +443,8 @@ export function buildProgramView(input: ProgramInput): ProgramView {
     href: caseHref(input.workspaceId, c.id),
     measured: c.measured ?? null,
     maintenance: c.maintenance ?? null,
+    atWork: c.atWork ?? false,
+    runningNow: c.runningNow ?? false,
   });
 
   const support = settings.costs.supportMonthEur
@@ -478,7 +484,7 @@ export function buildProgramView(input: ProgramInput): ProgramView {
       buildPlanned: cards.filter((c) => c.stage !== "in_uso").reduce((s, c) => s + c.oneoff, 0),
       support,
       lsDev: cards.reduce((s, c) => s + c.lsDev, 0),
-      coverage: { counted: cards.filter((c) => c.value > 0 || c.oneoff > 0 || c.run > 0).length, total: programItems.length },
+      coverage: { counted: cards.filter((c) => c.value > 0 || c.valueSource === "misurato" || c.oneoff > 0 || c.run > 0).length, total: programItems.length },
     },
     initiatives: programInitiatives(cards).map((row) => ({ ...row, cards: row.cards.map(viewCard) })),
     review: review.map((r) => ({

@@ -1,21 +1,50 @@
 import test, { before } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import * as nodeModule from "node:module";
+import type { ValueFigure } from "../../lib/use-cases/valuation.ts";
 import { enableTsxImports } from "./detail/referent/tsx-test-loader.ts";
 
 // (Rilascio 10, §3.4) Il pannello laterale (`?apri=`) è già il modello e resta: cambiano due cose (tag e titolo senza
 // prefisso; le stime non ufficiali in una riga grigia), la fonte del costo sta qui (D7) e lo stato del referente si
-// legge qui per tutti. Il pannello si apre in un portale, che la resa sul server non disegna: qui il sorgente; la
-// pagina vera la provano hub-page.integration.test.ts e il harness delle schermate (use-cases-pannello).
+// legge qui per tutti. Il pannello si apre in un portale, che la resa sul server non disegna: qui il sorgente, e i suoi
+// pezzi resi da soli (la riga del Valore); la pagina vera la provano hub-page.integration.test.ts e il harness delle
+// schermate (use-cases-pannello).
 const PANEL = readFileSync(new URL("./use-case-panel.tsx", import.meta.url), "utf8");
 let renderKind: (kind: string) => string;
+let renderValue: (value: ValueFigure) => string;
+
+/** `module.registerHooks` di Node 24 (i tipi di @types/node del progetto non lo hanno ancora). */
+type ResolveResult = { url: string; shortCircuit?: boolean };
+const { registerHooks } = nodeModule as unknown as {
+  registerHooks(hooks: { resolve?(specifier: string, context: object, nextResolve: (specifier: string, context: object) => ResolveResult): ResolveResult }): void;
+};
+
 before(async () => {
   await enableTsxImports();
+  // Il pannello importa le server action, che leggono la sessione e il database: qui al loro posto funzioni con gli stessi
+  // nomi, che non si chiamano (come in `detail/scheda.test.ts`); nessuna sessione, nessun database.
+  const stub = (source: string) => `data:text/javascript,${encodeURIComponent(source)}`;
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "@/lib/auth") return { url: stub("export async function auth() { return null; }"), shortCircuit: true };
+      const action = /^@\/lib\/actions\/([\w-]+)$/.exec(specifier);
+      if (!action) return nextResolve(specifier, context);
+      const source = readFileSync(new URL(`../../lib/actions/${action[1]}.ts`, import.meta.url), "utf8");
+      const names = [...source.matchAll(/^export (?:async )?function (\w+)/gm)].map((match) => match[1]);
+      return { url: stub(names.map((name) => `export async function ${name}() { throw new Error("non in questa prova"); }`).join("\n")), shortCircuit: true };
+    },
+  });
   const { KindLabel } = await import("./kind-label.tsx");
+  const { PanelValueLine } = await import("./use-case-panel.tsx");
   const { createElement } = await import("react");
   const { renderToStaticMarkup } = (await import("react-dom/server")) as unknown as { renderToStaticMarkup: (element: unknown) => string };
   renderKind = (kind) => renderToStaticMarkup(createElement(KindLabel as never, { kind } as never));
+  renderValue = (value) => renderToStaticMarkup(createElement(PanelValueLine as never, { value } as never));
 });
+
+/** Il testo che si legge: senza tag, con gli spazi che non vanno a capo come spazi. */
+const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
 const HUB = readFileSync(new URL("./hub.tsx", import.meta.url), "utf8").replace(/\s+/g, " ");
 
 test("tag e titolo senza prefisso: il tag nel colore dell'agente, il prefisso solo per i lettori di schermo", () => {
@@ -78,9 +107,24 @@ test("(rilascio 10, §3.4) «Cosa serve · N»: la riga della scheda (`needsRowO
   assert.ok(HUB.includes("unanswered: data.info?.[panelItem.id.toLowerCase()]?.counts.unanswered ?? 0,"), "hub.tsx");
 });
 
+const MEASURED: NonNullable<ValueFigure["measured"]> = { months: ["2027-01", "2027-02", "2027-03"], confirmedOn: "2027-04-03" };
+
 test("(8.3b) il pannello: con il valore misurato in esercizio, sotto la cifra da dove viene (i mesi e la conferma)", () => {
-  const line = PANEL.slice(PANEL.indexOf("function PanelValueLine("), PANEL.indexOf("function PanelCostLine("));
-  assert.match(line, /const measured = value\?\.perYear\?\.source === "misurato" && value\.measured \? measuredSourceText\(value\.measured\) : null;/);
-  assert.match(line, /<p data-slot="value-measured" className="text-xs text-muted-foreground">\s*\{keepTogether\(measured\)\}/);
-  assert.match(line, /data-source=\{value\?\.perYear\?\.source\}/);
+  const html = renderValue({ score: null, word: null, source: null, perYear: { amount: 739_200, source: "misurato" }, measured: MEASURED });
+  assert.match(html, /^<p data-figure="valore" data-source="misurato" class="text-sm">/);
+  assert.equal(textOf(html), "Valore 739.200 € l'anno Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04");
+  assert.match(html, /<p data-slot="value-measured" class="text-xs text-muted-foreground">Misurato in esercizio/);
+  assert.match(html, /<span class="font-medium tabular-nums">739\.200/, "la cifra in evidenza");
+  // Le cifre del team: la cifra, nessuna riga sotto.
+  const team = renderValue({ score: null, word: null, source: null, perYear: { amount: 40_000, source: "team" } });
+  assert.equal(textOf(team), "Valore 40.000 € l'anno");
+  assert.match(team, /data-source="team"/);
+  assert.doesNotMatch(team, /value-measured/);
+});
+
+test("(B6b) il pannello: una misura di 0 € è una cifra, anche con «Benefici e costi» da misurare; mai «fino a …» sopra la misura", () => {
+  const html = renderValue({ score: null, word: null, source: "team", perYear: { amount: 0, source: "misurato" }, benefits: { state: "da_misurare", benefitEur: 0, pendingEur: 5_840, hours: 0 }, measured: MEASURED });
+  assert.equal(textOf(html), "Valore 0 € l'anno Misurato in esercizio · media di gennaio–marzo × 12 · confermato il 03/04");
+  assert.ok(!textOf(html).includes("fino a"), textOf(html));
+  assert.match(html, /<span class="font-medium tabular-nums">0/, "in evidenza come ogni cifra");
 });

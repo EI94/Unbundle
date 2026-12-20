@@ -331,6 +331,15 @@ test("(8.3b) la card in uso dice la fonte del valore misurato in esercizio; le c
   assert.ok(textOf(fold).startsWith(`In uso2${N}use${N}case${N}· 747.200${N}€${N}all'anno`), textOf(fold).slice(0, 60));
 });
 
+test("(B6b) una misura di 0 € la card in uso la dice: «0 € all'anno · misurato», non la stima del team", () => {
+  const zero: ValueParts = { ...NO_VALUE, perYear: { amount: 0, source: "misurato" }, measured: { months: ["2027-03"], confirmedOn: "2027-04-02", estimate: { amount: 40_000, source: "team" } } };
+  const inUse = hub({ title: "Misurato a zero", phase: "realizzato", subState: "realizzato", phaseLabel: "Realizzato", realizedOn: "2026-09-10", value: zero });
+  const card = cardOf(render([inUse], { barScale: 8_000 }), inUse.id);
+  assert.ok(textOf(card).includes(`0${N}€${N}all'anno${N}· misurato`), textOf(card));
+  assert.ok(!textOf(card).includes("40.000"), "la stima resta nella scheda");
+  assert.match(card, /data-figure="valore" data-source="misurato"/);
+});
+
 test("vuoti: «Niente in programma, per ora»; con i filtri «Niente in programma con questi filtri.», o «Nessuno use case con questi filtri.» senza schede", () => {
   const decide = hub({ phase: "da_valutare", subState: "nuova", phaseLabel: "Da valutare · Nuova" });
   assert.ok(render([decide]).includes("Niente in programma, per ora"));

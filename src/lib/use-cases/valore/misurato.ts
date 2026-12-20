@@ -8,11 +8,13 @@
  *   riga confermata senza valore o senza l'istante della risposta (la 0046 non le permette) non conta: mai un valore
  *   inventato. Dal primo mese confermato prende il posto della stima nella card (la fonte nuova «misurato», per esteso
  *   «misurato in esercizio», prima di «dossier» e «team»): così Panoramica e «Programma» restano uguali alla card (regola
- *   del rilascio 7).
+ *   del rilascio 7). (B6b) La media è per mese, non per giorno di lavoro: un mese con l'agente al lavoro solo per una parte
+ *   (l'avvio a metà mese, una pausa) conta come un mese intero e abbassa la media; è una scelta, scritta in RUNBOOK §10.32.
  * - **Il mantenimento** ({@link maintenanceYear}) di uno use case in uso: il più alto tra la stima di oggi
  *   ({@link maintenanceEstimateEurYear}: il costo all'anno di «Benefici e costi», o `monthly_cost_eur` del progetto × 12) e
  *   il costo misurato delle esecuzioni (la media dei mesi con esecuzioni negli ultimi 3, per 12, in euro con il cambio,
- *   arrotondato all'euro). A pari vale la stima. Il pannello dice tutti e due.
+ *   arrotondato all'euro). A pari vale la stima. Il pannello dice tutti e due. (B6b) Anche qui un mese con esecuzioni solo
+ *   per una parte conta come un mese intero.
  * - **Il cambio** ({@link effectiveUsdEurRate}): quello che Lateral Space scrive nel «Programma» (`usd_eur_rate`), oppure il
  *   predefinito della 8.3a (`DEFAULT_USD_TO_EUR`); il pannello dice quale.
  * - **Il costo sopra la stima** ({@link costOverEstimate}): «Il costo vero è il 40 % sopra la stima da 2 mesi» quando gli

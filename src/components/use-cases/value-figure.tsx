@@ -49,7 +49,7 @@ const PENDING_TEXT = (amount: number) => `e fino a ${formatEuro(amount)} da misu
  */
 export function ValueFigure({ value, form = "corta", withLabel = false, withSource = false, className }: ValueFigureProps) {
   const estimated = !hasValueText(value);
-  // Gli euro all'anno che vanno a schermo (mai 0 €): con loro niente parola, niente punteggio.
+  // Gli euro all'anno che vanno a schermo (0 € solo misurato, B6b): con loro niente parola, niente punteggio.
   const euro = shownPerYear(value);
   // In grigio «da stimare» e un Valore senza parola né euro («qualitativo», «da misurare · fino a X €»).
   const grey = estimated || (!value?.word && !euro);

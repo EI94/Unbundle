@@ -225,7 +225,7 @@ test("intake dei revisori: solo le chiavi ammesse, nessun recapito", () => {
 });
 
 test("export: colonne di §4.1, nessuna sul proponente né sulle wave; nessun recapito nelle righe", () => {
-  assert.equal(EXPORT_COLUMNS.length, 29);
+  assert.equal(EXPORT_COLUMNS.length, 30);
   for (const column of EXPORT_COLUMNS) {
     assert.doesNotMatch(column, /propost|propon|autor|person|email|wave|budget|impact|feasibility|effort/i, column);
   }

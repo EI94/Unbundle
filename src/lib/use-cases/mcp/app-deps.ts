@@ -202,8 +202,9 @@ export const appTeamReadDeps: TeamReadDeps = {
   },
   async cardState(workspaceId, useCaseId, viewer) {
     // La proiezione del revisore dà accesso, dossier e oggi; la fase si calcola dalla riga
-    // come nella pagina (`phaseInputOf`, `phaseOfUseCase`), con lo stato per il cliente.
-    const detail = await getUseCaseDetail(workspaceId, useCaseId, viewer);
+    // come nella pagina (`phaseInputOf`, `phaseOfUseCase`), con lo stato per il cliente. Niente cifre: niente valore
+    // misurato (B6b).
+    const detail = await getUseCaseDetail(workspaceId, useCaseId, viewer, { measured: false });
     if (!detail || detail.projection === "contributore") return null;
     const [row] = await db
       .select({

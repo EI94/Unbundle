@@ -243,6 +243,11 @@ export interface ValueParts {
 export interface MeasuredParts {
   months: readonly MonthCode[];
   confirmedOn: IsoDate;
+  /**
+   * (B6b) La stima di cui la misura ha preso il posto: gli euro all'anno senza la misura (il dossier, poi il beneficio contato
+   * o il team); null senza. Lo sviluppo di Lateral Space e il canone del «Programma» restano su questa cifra.
+   */
+  estimate?: { amount: number; source: ValueEurSource } | null;
 }
 
 /** (8.3b) Gli euro all'anno misurati in esercizio, se il Valore li ha. */
@@ -274,10 +279,12 @@ export function hasValueText(value: Pick<ValueParts, "word" | "perYear" | "benef
  * «Alto», «Medio», «Basso»; con un modello senza beneficio contato «qualitativo» o «da
  * misurare»; senza punteggio «da stimare». La parola sola, per il MCP del team e l'export
  * (etichette); la pagina usa `valueScreenText` e `valueScreenLongText`, che con una cifra in euro
- * non scrivono la parola.
+ * non scrivono la parola. (B6b) Senza parola ma con il valore misurato in esercizio «misurato»: accanto alla cifra
+ * misurata mai «da misurare» né «qualitativo».
  */
-export function valueWordText(value: Pick<ValueParts, "word" | "benefits"> | null | undefined): string {
+export function valueWordText(value: Pick<ValueParts, "word" | "benefits" | "perYear"> | null | undefined): string {
   if (value?.word) return VALUE_WORD_LABEL[value.word];
+  if (measuredPerYear(value)) return VALUE_EUR_SOURCE_LABEL.misurato.short;
   if (value?.benefits && value.benefits.state !== "contato") return VALUE_MODEL_STATE_LABEL[value.benefits.state];
   return NOT_ESTIMATED_LABEL;
 }
@@ -391,10 +398,15 @@ export function measuredSourceText(measured: MeasuredParts | null | undefined): 
 
 // ─── Valore a schermo (rilascio «Pulizia») ───────────────────────────
 
-/** Gli euro all'anno da scrivere a schermo: una cifra finita e maggiore di zero, altrimenti null (0 € non è una cifra: resta la parola). */
+/**
+ * Gli euro all'anno da scrivere a schermo: una cifra finita e maggiore di zero, altrimenti null (0 € non è una cifra: resta
+ * la parola). (B6b) Il valore misurato in esercizio è una misura anche a 0 €: la card lo scrive, «0 €/anno · misurato», e
+ * Panoramica e «Programma» lo contano.
+ */
 export function shownPerYear(value: Pick<ValueParts, "perYear"> | null | undefined): ValueParts["perYear"] {
   const perYear = value?.perYear;
-  return perYear && Number.isFinite(perYear.amount) && perYear.amount > 0 ? perYear : null;
+  if (!perYear || !Number.isFinite(perYear.amount)) return null;
+  return perYear.amount > 0 || (perYear.source === "misurato" && perYear.amount === 0) ? perYear : null;
 }
 
 /**
