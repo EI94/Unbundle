@@ -344,11 +344,12 @@ WHERE id = ${req} AND workspace_id = ${cast(ws, "uuid")}`),
       }
       const last = effects.filter((x) => x.reminder === 2);
       if (last.length) {
-        // (Rilascio 8.3b) Una richiesta con la sola misura del mese: niente «Nessuna risposta» (né campanella né avviso); il
-        // responsabile del caso lo vede in «Da fare per te» dopo due mesi senza una risposta che conta.
-        const measureOnly = (await measureStoreReady(executor)) ? ucSql` AND NOT ${measureOnlySql("r")}` : raw("");
+        // (Rilascio 8.3b) «Nessuna risposta» solo se resta aperto qualcosa oltre alla misura del mese (una domanda, la conferma,
+        // un chiarimento): una richiesta con la sola misura, o con le domande già risposte e la misura che aspetta, non la dà (né
+        // campanella né avviso); il responsabile del caso lo vede in «Da fare per te» dopo due mesi senza una risposta che conta.
         const [rows] = await executor.batch([
-          toStatement(ucSql`SELECT r.id, r.use_case_id FROM use_case_referent_requests r WHERE r.workspace_id = ${cast(ws, "uuid")} AND r.id = ANY(${cast(last.map((x) => x.requestId), "uuid[]")})${measureOnly}`),
+          toStatement(ucSql`SELECT r.id, r.use_case_id FROM use_case_referent_requests r WHERE r.workspace_id = ${cast(ws, "uuid")} AND r.id = ANY(${cast(last.map((x) => x.requestId), "uuid[]")})
+  AND ${openItemsCountSql("r")} > 0`),
         ]);
         for (const r of rows) {
           statements.push(

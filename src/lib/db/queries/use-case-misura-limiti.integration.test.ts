@@ -246,6 +246,8 @@ before(async () => {
   await addCase("svuotata", { live: false });
   // (B2-8) Una richiesta con la sola misura: il filo chiuso anche sul server.
   await addCase("solo-misura", { live: false });
+  // (B2-8) All'ultimo promemoria resta aperta solo la misura: niente «Nessuna risposta».
+  await addCase("ultimo", { live: true });
 
   // Il cron di dicembre: prepara e chiede (le misure entrano nelle richieste vive, le novità sono in coda).
   await misura.runMeasureCron(exec, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"] });
@@ -462,4 +464,32 @@ test("(B2-8) una richiesta della misura non apre il filo: «Ho un dubbio» si ri
   const late = await thread.postReferentDoubt(emptiedLink, { anchor: "generale", text: "C'è ancora qualcosa da fare?" }, new Date());
   assert.deepEqual(late.ok ? null : late.code, "domanda_non_disponibile");
   assert.equal((await q(`SELECT count(*)::int AS n FROM use_case_referent_messages WHERE request_id = ANY($1::uuid[])`, [[request.request_id, old.id]]))[0].n, 0, "nessun messaggio scritto");
+});
+
+test("(B2-8) all'ultimo promemoria di una richiesta con domande e misura, se resta aperta solo la misura, niente «Nessuna risposta»", opts, async () => {
+  const c = cases.ultimo;
+  // La domanda ha la sua risposta; la misura di dicembre aspetta. Il primo promemoria è partito, l'ultimo è in coda.
+  await q(`UPDATE use_case_referent_request_items SET state = 'risposta', answered_at = now() WHERE request_id = $1`, [c.live]);
+  await q(`UPDATE use_case_needs SET status = 'in_verifica' WHERE id = $1`, [c.need]);
+  await q(`UPDATE use_case_referent_requests SET reminder_count = 1, last_email_at = now() - interval '3 days' WHERE id = $1`, [c.live]);
+  // La novità della misura è partita tre giorni fa.
+  await q(`UPDATE use_case_referent_email_items SET state = 'inviata' WHERE request_id = $1 AND kind = 'nuove'`, [c.live]);
+  await q(
+    `UPDATE use_case_referent_emails SET status = 'inviata', sent_at = now() - interval '3 days' WHERE id IN (SELECT email_id FROM use_case_referent_email_items WHERE request_id = $1 AND kind = 'nuove')`,
+    [c.live],
+  );
+  const [e] = await q(
+    `INSERT INTO use_case_referent_emails (workspace_id, contact_id, request_id, template, dedupe_key, due_at, scheduled_at) VALUES ($1, $2, NULL, 'promemoria', $3, $4, $4) RETURNING id`,
+    [ids.ws, c.contact, `pa:${c.contact}:ultimo`, NOW_DEC.toISOString()],
+  );
+  await q(`INSERT INTO use_case_referent_email_items (email_id, request_id, workspace_id, kind) VALUES ($1, $2, $3, 'ultimo')`, [e.id, c.live, ids.ws]);
+  const mailer = fakeMailer();
+  await dispatch.dispatchReferentEmails({ requestId: c.live, env: ENV, mailer, sendIntervalMs: 0, now: NOW_DEC });
+  assert.ok(mailer.outbox.some((m) => /ultimo promemoria/.test(m.subject)), "l'ultimo promemoria parte: la misura aspetta");
+  assert.equal((await q(`SELECT reminder_count FROM use_case_referent_requests WHERE id = $1`, [c.live]))[0].reminder_count, 2);
+  assert.equal(
+    (await q(`SELECT count(*)::int AS n FROM use_case_notifications WHERE use_case_id = $1 AND kind = 'senza_risposta'`, [c.useCase]))[0].n,
+    0,
+    "le domande hanno risposta: la misura senza risposta la dice «Da fare per te», non «Nessuna risposta»",
+  );
 });
