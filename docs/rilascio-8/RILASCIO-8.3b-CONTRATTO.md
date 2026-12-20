@@ -35,6 +35,7 @@ viene dopo tutti.
 | `factory_improvements` | **solo B5** | B5 (B4 riceve la vista) | una riga per PR: per workspace (caso, famiglia) o senza workspace (modello); `kind` `miglioramento` o `ricetta` (con `recipe_key`); `reminded_at` per l'avviso dei 5 giorni |
 | `program_settings.usd_eur_rate` | **solo B3** (solo Lateral Space) | B3 (e l'allarme «Costa più del previsto» della 8.3a, che passa a B3) | null = `DEFAULT_USD_TO_EUR` (0,92); **mai** in `schema.ts` (§6, scelta 10) |
 | campanella `misura` | B2 | — | testi, link e chi la vede: già in `notices.ts` e `bell.ts` (B1) |
+| campanella `misura_non_so` | B2 (B6b) | — | il referente ha risposto «Non so»: le stesse persone di `misura`, porta a «Misura del mese» |
 | campanella `miglioramento` | B5 | — | idem |
 
 - Lettura comune: `valueMeasureColumns()` / `valueMeasureFromRow()` e `improvementColumns()` / `improvementFromRow()` in
@@ -91,8 +92,8 @@ l'e-mail `richiesta` con `kind: "misura"`), la pagina `src/app/rispondi/[token]/
 - `GET /api/cli/misura?caso=&mese=` → `CliMisuraResponse`, le difese di `/api/cli/*`, a chi legge il progetto
   (`canReadFactory`): ore e stati; gli euro solo a chi vede già gli euro dello use case.
 - Le regole del volume e della formula sono scritte in testa a `calc.ts` (§6, scelte 5 e 6).
-- La campanella `misura` all'arrivo di una risposta: al responsabile del caso e a chi può usare «Chiedi al referente» su
-  quello use case. Nessuna e-mail al team.
+- La campanella `misura` all'arrivo di una risposta (`misura_non_so` per un «Non so», dalla B6b): al responsabile del caso e a
+  chi può usare «Chiedi al referente» su quello use case. Nessuna e-mail al team.
 - **Prove attese** (§5.2): la formula (ore, euro, «Non so», il tempo di controllo tolto), il volume dalle esecuzioni, il primo
   giorno lavorativo; sul database una misura per mese e beneficio, la misura dentro una richiesta viva e da sola, la scadenza
   che dà `senza_risposta`, i promemoria, «Chiedi di nuovo», la SQL del ritorno indietro; `/rispondi` a 390 px senza account,
@@ -210,8 +211,8 @@ $E env UC_TEST_PG_PORT=55479 UC_TEST_PG_DB=hub_<id> node --no-warnings scripts/u
 10. **Il cambio** è una colonna sola di `program_settings`, letta in SQL con la sonda: non va in `schema.ts`, perché
     `db.select().from(programSettings)` la chiederebbe anche senza la 0046.
 11. **Le tabelle nuove non stanno in `schema.ts`** (come la 0045): le query sono SQL con l'esecutore.
-12. **La campanella:** `misura` porta al capitolo «Valore» della scheda, `miglioramento` al pannello «Ricette»; tutte e due
-    per il ruolo nel caso, nessuna a «Solo questo use case».
+12. **La campanella:** `misura` porta al capitolo «Valore» della scheda, `misura_non_so` (B6b) a «Misura del mese»,
+    `miglioramento` al pannello «Ricette»; tutte per il ruolo nel caso, nessuna a «Solo questo use case».
 13. **L'avviso dei 5 giorni lavorativi** è una seconda riga `miglioramento`, una volta, dal cron di ogni giorno
     dell'esercizio; il modello solo nella coda.
 14. **«Da fare per te» della 8.3b**: quattro tipi `valore_*` con una firma sola; li integra B4, il solo pacchetto che tocca

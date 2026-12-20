@@ -343,6 +343,23 @@ test("(B6b) RUNBOOK §10.32, il valore misurato: quanti use case in uso il mante
   assert.match(section, /conta come un mese intero/);
 });
 
+test("(B6b) RUNBOOK §10.32, la misura: il referente della misura si sceglie in «Misura del mese», e c'è la campanella del «Non so»", () => {
+  const start = runbook.indexOf("### 10.32 ");
+  const next = runbook.indexOf("\n### ", start + 1);
+  const section = runbook.slice(start, next === -1 ? undefined : next);
+  const changes = section.slice(section.indexOf("**Che cosa cambia:**"), section.indexOf("**Migrazione 0046"));
+  // B2-1: dopo l'avvio della realizzazione il referente della misura si sceglie in «Misura del mese», non nella scheda.
+  assert.match(changes, /La misura va al referente della misura/);
+  assert.match(changes, /lo si sceglie in «Misura del mese» \(«Indica il referente»/);
+  assert.match(changes, /`valore_referente` \(nessun referente: porta a «Misura del mese»\)/);
+  // B2-9: tre tipi nuovi della campanella, anche nella migrazione e nella prova dopo il deploy.
+  assert.match(changes, /Tre tipi nuovi[^\n]*`misura_non_so`/);
+  assert.match(section, /i tipi `misura`, `misura_non_so` e `miglioramento` della campanella/);
+  const after = section.slice(section.indexOf("**La prima misura"), section.indexOf("**Rischi residui:**"));
+  assert.match(after, /«Indica il referente»/);
+  assert.match(after, /`misura_non_so`/);
+});
+
 test("vercel.json: il ramo della 8.3b e i rami dei pacchetti non si pubblicano (le anteprime usano il database di produzione)", () => {
   const off = vercel.git?.deploymentEnabled ?? {};
   for (const branch of ["feat/rilascio-8-3b", "feat/8-3b-misura", "feat/8-3b-valore", "feat/8-3b-ricette", "feat/8-3b-miglioramenti"]) {
