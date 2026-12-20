@@ -98,7 +98,7 @@ export const MEASURE_TEXT = Object.freeze({
   }),
   /** «Da fare per te» (`valore_misura`, `valore_referente`): la frase dopo il codice del caso. */
   todo: Object.freeze({
-    noAnswer: "La misura di {mese} non ha risposta da 2 mesi: chiedila di nuovo, o a un altro referente.",
+    noAnswer: "La misura di {mese} non ha risposta da 2 mesi: chiedila di nuovo, o cambia referente.",
     noReferent: "Nessun referente per la misura: indicalo dalla scheda.",
     /** (B2) I verbi brevi delle due voci (come i dati finti della 8.3b). */
     noAnswerButton: "Chiedi di nuovo la misura",

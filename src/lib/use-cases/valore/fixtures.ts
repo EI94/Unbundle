@@ -358,7 +358,7 @@ export const FIXTURE_VALUE_TODOS: readonly ValueTodo[] = Object.freeze([
   {
     kind: "valore_misura",
     useCaseId: caseOf("XX-0014").useCaseId,
-    text: "La misura di febbraio non ha risposta da 2 mesi: chiedila di nuovo, o a un altro referente.",
+    text: "La misura di febbraio non ha risposta da 2 mesi: chiedila di nuovo, o cambia referente.",
     button: "Chiedi di nuovo la misura",
     href: `/dashboard/${FIXTURE_WORKSPACE_ID}/casi-duso/${caseOf("XX-0014").caseId}/costruzione#misura`,
   },

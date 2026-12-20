@@ -125,7 +125,7 @@ test("i testi della misura del mese sono quelli della specifica: «caso d'uso» 
   assert.equal(t(MEASURE_TEXT.panel.confirmed, { Mese: "Marzo", ore: "1.860", giorno: "03/04" }), "Marzo: 1.860 ore in meno, confermate il 03/04");
   assert.equal(t(MEASURE_TEXT.panel.waiting, { Mese: "Febbraio" }), "Febbraio: aspetta la risposta");
   assert.equal(MEASURE_TEXT.panel.again, "Chiedi di nuovo");
-  assert.equal(t(MEASURE_TEXT.todo.noAnswer, { mese: "marzo" }), "La misura di marzo non ha risposta da 2 mesi: chiedila di nuovo, o a un altro referente.");
+  assert.equal(t(MEASURE_TEXT.todo.noAnswer, { mese: "marzo" }), "La misura di marzo non ha risposta da 2 mesi: chiedila di nuovo, o cambia referente.");
   assert.equal(MEASURE_TEXT.todo.noReferent, "Nessun referente per la misura: indicalo dalla scheda.");
   // Fuori dalla dashboard «caso d'uso», dentro mai; nessun testo dice «use case» al referente.
   for (const text of [...Object.values(MEASURE_TEXT.page), ...Object.values(MEASURE_TEXT.email)]) assert.doesNotMatch(text, /use case/i, text);

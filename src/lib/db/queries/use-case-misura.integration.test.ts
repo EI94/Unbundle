@@ -653,7 +653,7 @@ test("«Da fare per te»: al responsabile del caso, «Nessun referente per la mi
     todos.map((t) => [t.kind, t.useCaseId, t.text, t.button, t.href]),
     [
       ["valore_referente", ids.ucB, "Nessun referente per la misura: indicalo dalla scheda.", "Indica il referente", `/dashboard/${ids.ws}/use-cases/${ids.ucB}?capitolo=cosa-serve`],
-      ["valore_misura", ids.ucE, "La misura di dicembre non ha risposta da 2 mesi: chiedila di nuovo, o a un altro referente.", "Chiedi di nuovo la misura", `/dashboard/${ids.ws}/casi-duso/${ids.caseE}/costruzione#misura`],
+      ["valore_misura", ids.ucE, "La misura di dicembre non ha risposta da 2 mesi: chiedila di nuovo, o cambia referente.", "Chiedi di nuovo la misura", `/dashboard/${ids.ws}/casi-duso/${ids.caseE}/costruzione#misura`],
     ],
   );
   assert.deepEqual(await misura.measureTodos(exec, { ...input, userId: ids.reviewer }), [], "chi non è responsabile del caso non le riceve");
