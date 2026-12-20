@@ -22,6 +22,8 @@
  *   un suo caso. Prima le ricette, poi chi aspetta da più tempo.
  * - {@link last90}: «Proposte degli ultimi 90 giorni: 6, approvate 4.»: le proposte di miglioramento (non le ricette) che chi
  *   guarda vede, aperte negli ultimi 90 giorni (anche in bozza); approvate = unite nel ramo principale. Null senza nessuna.
+ *   (B6b) La lettura sul database (`loadFactoryImprovements`) conta la stessa regola in SQL, con chi vede che cosa: qui la
+ *   regola, per le prove e per i dati finti.
  * - {@link dueForReminder}: le proposte di un caso o di una famiglia aperte, non in bozza, mai avvisate, ferme da 5 giorni
  *   lavorativi di Roma (dall'apertura o dall'ultimo cambio arrivato da GitHub): la campanella `miglioramento` una volta, a chi
  *   lavora sui casi toccati, mai a «chi è di turno». Il modello solo nella coda.

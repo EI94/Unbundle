@@ -11,10 +11,11 @@
  * - **Le misure per ricetta** (§3.4.6), solo dentro il workspace e sui casi visibili, mai per persona:
  *   - i giorni dall'approvazione del progetto (la prima) all'esercizio (la firma del G3 o l'ingresso «In rodaggio»): la
  *     mediana, arrotondata al giorno, sui casi arrivati;
- *   - il costo per modifica unita: la spesa delle sessioni dei coding agent legate alle modifiche unite (come la 8.1b) diviso
- *     le modifiche unite, solo da {@link RECIPE_MIN_MERGED_PRS} in su (con meno sarebbe la spesa di una persona);
+ *   - il costo per modifica unita: la spesa delle sessioni dei coding agent legate alle modifiche unite negli ultimi
+ *     {@link RECIPE_WINDOW_DAYS} giorni (come la 8.1b) diviso quelle modifiche, solo da {@link RECIPE_MIN_MERGED_PRS} in su
+ *     (con meno sarebbe la spesa di una persona);
  *   - «senza correzioni» in esercizio: gli esiti `accettata` e `uguale` sul totale degli esiti, solo da
- *     `AGREEMENT_MIN_OUTCOMES` (20) in su, sulle esecuzioni degli ultimi {@link RECIPE_RUNS_WINDOW_DAYS} giorni;
+ *     `AGREEMENT_MIN_OUTCOMES` (20) in su, sulle esecuzioni degli stessi {@link RECIPE_WINDOW_DAYS} giorni;
  *   - il costo per esecuzione: la media di `cost_usd` sulle esecuzioni degli stessi giorni che lo dicono.
  * - **La coda «ricetta vecchia»:** una voce per ricetta con casi a una versione più vecchia, «2 use case hanno «Rispondi alle
  *   richieste in arrivo» v1, c'è la v2: guarda che cosa cambia e decidi nel caso.», con il link al pannello. Decide il team del
@@ -30,8 +31,11 @@ import { RECIPES_PANEL } from "../valore/vocab.ts";
 
 /** Il costo per modifica unita si dice da tante modifiche unite in su, come `MIN_MERGED_FOR_MEDIAN` della 8.1b. */
 export const RECIPE_MIN_MERGED_PRS = 3;
-/** «Senza correzioni» e il costo per esecuzione guardano le esecuzioni degli ultimi tanti giorni (come le proposte, §2.7). */
-export const RECIPE_RUNS_WINDOW_DAYS = 90;
+/**
+ * Le misure guardano gli ultimi tanti giorni (come le proposte, §2.7): (B6b) le modifiche unite del costo per modifica, e le
+ * esecuzioni di «senza correzioni» e del costo per esecuzione.
+ */
+export const RECIPE_WINDOW_DAYS = 90;
 
 const DAY_MS = 86_400_000;
 

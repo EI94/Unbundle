@@ -62,7 +62,8 @@ function pageCase(code: string, station: Station = "esercizio") {
 }
 const fixturePage = () => fx.FIXTURE_CASES.map((c) => pageCase(c.code, c.station as Station));
 
-async function mergedPrs(code: string, prs: Array<{ number: number; cost: number | null; task?: string }>, ws = ids.ws): Promise<void> {
+/** Le modifiche unite, di solito il giorno prima della lettura (`NOW`); `mergedAt` per una più vecchia. */
+async function mergedPrs(code: string, prs: Array<{ number: number; cost: number | null; task?: string; mergedAt?: string }>, ws = ids.ws): Promise<void> {
   for (const pr of prs) {
     let taskId: string | null = null;
     if (pr.task) {
@@ -75,8 +76,8 @@ async function mergedPrs(code: string, prs: Array<{ number: number; cost: number
     }
     await q(
       `INSERT INTO use_case_pull_requests (use_case_id, workspace_id, task_id, repo, number, branch, state, opened_at, merged_at)
-       VALUES ($1, $2, $3, $4, $5, 'ramo-di-prova', 'unita', now() - interval '3 days', now() - interval '1 day')`,
-      [useCase.get(code), ws, taskId, FAMILY, pr.number],
+       VALUES ($1, $2, $3, $4, $5, 'ramo-di-prova', 'unita', $6::timestamptz - interval '2 days', $6::timestamptz)`,
+      [useCase.get(code), ws, taskId, FAMILY, pr.number, pr.mergedAt ?? new Date(NOW.getTime() - DAY).toISOString()],
     );
     if (pr.cost === null) continue;
     // La sessione legata alla modifica: dall'indirizzo della PR, o (con il compito) dal compito.
@@ -181,6 +182,8 @@ before(async () => {
   await mergedPrs("XX-0014", [{ number: 201, cost: 4.2 }, { number: 202, cost: 4.2 }, { number: 203, cost: 4.2, task: "T-1" }]);
   await mergedPrs("XX-0050", [{ number: 301, cost: 4.2 }, { number: 302, cost: 4.2 }]);
   await mergedPrs("XX-0013", [401, 402, 403].map((number) => ({ number, cost: 3.1 })));
+  // (B6b) Due modifiche unite 120 giorni prima della lettura, care: fuori dai 90 giorni, come le esecuzioni.
+  await mergedPrs("XX-0013", [404, 405].map((number) => ({ number, cost: 50, mergedAt: new Date(NOW.getTime() - 120 * DAY).toISOString() })));
 
   // Le esecuzioni oltre i 90 giorni non contano: dieci rifiutate e care, di XX-0049, il 21 dicembre 2026.
   await runs("XX-0049", 10, { at: "2026-12-21T09:00:00.000Z", outcome: "rifiutata", cost: 9.99 });
@@ -230,6 +233,7 @@ test("le ricette dei casi della pagina, dai progetti: passi e use case della ver
   // 42 USD per 10 modifiche unite. Le sintesi finte: 141 + 70 senza correzioni su 150 + 70 esiti; 228,27 + 3,50 USD su 220.
   assert.deepEqual(rispondi.measures, { daysToExercise: 34, costPerMergedPrUsd: 4.2, cleanRatio: 211 / 220, costPerRunUsd: 1.0535 });
   // XX-0013: nessun esercizio (un G3 solo proposto non firma), nessun esito; 9,30 USD per 3 modifiche, 20 esecuzioni da 0,05.
+  // (B6b) Le due unite 120 giorni prima (100 USD) non contano: le modifiche unite degli ultimi 90 giorni.
   assert.deepEqual(leggi.measures, { daysToExercise: null, costPerMergedPrUsd: 3.1, cleanRatio: null, costPerRunUsd: 0.05 });
   // Il caso fuori dalla pagina e quello d'altri non ci sono in nessun modo: né la v3 o la v4, né il codice, né il nome.
   const text = JSON.stringify(view);

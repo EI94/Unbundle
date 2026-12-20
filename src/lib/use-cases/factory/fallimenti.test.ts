@@ -4,7 +4,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { findHubForbiddenIn } from "../copy-guard.ts";
-import { FAILURES_DEFAULT_DAYS, FAILURES_MAX_DAYS } from "../valore/vocab.ts";
+import { FAILURES_DEFAULT_DAYS, FAILURES_WINDOWS } from "../valore/vocab.ts";
+import { AGREEMENT_MIN_OUTCOMES } from "../esercizio/vocab.ts";
 import { FIXTURE_VALUE_TODOS } from "../valore/fixtures.ts";
 import {
   FAILURES_TEXT,
@@ -18,17 +19,18 @@ import {
   type CaseFailureFacts,
 } from "./fallimenti.ts";
 
-test("`fallimenti`: senza il parametro la risposta della 8.3a; vuoto 30 giorni; da 1 a 90; il resto è un errore", () => {
+test("`fallimenti`: senza il parametro la risposta della 8.3a; vuoto 30 giorni; solo 7, 30 o 90; il resto è un errore", () => {
+  assert.deepEqual([...FAILURES_WINDOWS], [7, 30, 90], "le finestre dell'esercizio (B6b)");
   assert.deepEqual(parseFailuresDays(null), { ok: true, value: null });
   assert.deepEqual(parseFailuresDays(""), { ok: true, value: FAILURES_DEFAULT_DAYS });
   assert.deepEqual(parseFailuresDays("  "), { ok: true, value: FAILURES_DEFAULT_DAYS });
-  for (const [raw, days] of [["30", 30], ["1", 1], ["90", 90], ["14", 14], [" 7 ", 7], ["030", 30]] as const) assert.deepEqual(parseFailuresDays(raw), { ok: true, value: days }, raw);
-  for (const raw of ["0", "91", "-5", "3.5", "abc", "30giorni", "1e1", "9999", "0x10", "30 30"]) {
+  for (const [raw, days] of [["30", 30], ["7", 7], ["90", 90], [" 7 ", 7], ["030", 30]] as const) assert.deepEqual(parseFailuresDays(raw), { ok: true, value: days }, raw);
+  for (const raw of ["0", "1", "14", "60", "89", "91", "-5", "3.5", "abc", "30giorni", "1e1", "9999", "0x10", "30 30"]) {
     const parsed = parseFailuresDays(raw);
     assert.equal(parsed.ok, false, raw);
     if (!parsed.ok) assert.equal(parsed.message, FAILURES_TEXT.badDays, raw);
   }
-  assert.equal(FAILURES_TEXT.badDays, `fallimenti: un numero di giorni da 1 a ${FAILURES_MAX_DAYS} (senza numero, ${FAILURES_DEFAULT_DAYS}).`);
+  assert.equal(FAILURES_TEXT.badDays, `fallimenti: 7, 30 o 90 giorni (senza numero, ${FAILURES_DEFAULT_DAYS}).`);
 });
 
 test("la finestra: gli ultimi N giorni fino a adesso, i giorni di Roma", () => {
@@ -164,17 +166,32 @@ test("senza fallimenti la risposta lo dice, senza suggerimento; le evals mancant
     recentJudgeFailures: [],
   };
   const r = failuresPayload("XX-0012", empty, 7);
-  assert.deepEqual([r.evals, r.suggerimento, r.giudici, r.allarmi], [null, null, [], []]);
+  assert.deepEqual([r.evals, r.suggerimento, r.giudici, r.allarmi, r.esiti], [null, null, [], [], null]);
   assert.equal(
     r.testo,
     [
       "XX-0012 · i fallimenti degli ultimi 7 giorni (dal 06/12 al 13/12)",
       "Esecuzioni: 0",
-      "Esiti delle persone: 0",
+      "Esiti delle persone: si dicono da 20 in su (misura l'agente, non chi lo usa).",
       "Giudici: nessun giudizio",
       "Regole «decide una persona»: mai scattate",
       "Allarmi: nessuno",
       "Evals di main: nessuna",
     ].join("\n"),
   );
+});
+
+test("(B6b) gli esiti delle persone solo da 20 in su, come la 8.3a: sotto, `esiti` è null e una riga dice perché", () => {
+  assert.equal(AGREEMENT_MIN_OUTCOMES, 20);
+  const few = { ...FACTS, outcomes: { total: 19, corrected: 3, rejected: 1, different: 0 } };
+  const r = failuresPayload("XX-0049", few, 30);
+  assert.equal(r.esiti, null, "con 19 esiti nessun conteggio: sarebbe il voto di poche persone");
+  assert.equal(FAILURES_TEXT.fewOutcomes, "Esiti delle persone: si dicono da 20 in su (misura l'agente, non chi lo usa).");
+  assert.equal(r.testo.split("\n")[2], FAILURES_TEXT.fewOutcomes);
+  assert.ok(!r.testo.includes("corrette") && !r.testo.includes("rifiutate"), r.testo);
+  // Il resto della risposta resta: conta l'agente, non le persone.
+  assert.deepEqual([r.esecuzioni, r.giudici.length, r.suggerimento?.bocciati], [{ totale: 1240, errori: 12, aUnaPersona: 30 }, 2, 37]);
+  // Da 20 in su i conteggi.
+  assert.deepEqual(failuresPayload("XX-0049", { ...few, outcomes: { ...few.outcomes, total: 20 } }, 30).esiti, { totale: 20, corrette: 3, rifiutate: 1, diverse: 0 });
+  assert.deepEqual(findHubForbiddenIn([FAILURES_TEXT.fewOutcomes], "cli"), []);
 });

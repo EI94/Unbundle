@@ -9,9 +9,9 @@
 --     confermati) e di adesso, il costo orario, il valore, lo stato (proposta, confermata, corretta, non_so, senza_risposta),
 --     le risposte, la richiesta al referente che la porta (ON DELETE SET NULL) e quando. Accanto alla richiesta, come la
 --     conferma dell'impatto della 5.1 (0026): le tabelle del referente non cambiano. Mai chi ha risposto;
---   - factory_improvements: le proposte di miglioramento e le ricette nuove, una per PR: repository, numero, che cosa
---     propone, dove tocca (caso, famiglia, modello), workspace e use case quando ci sono, stato e date, l'avviso dopo 5
---     giorni lavorativi. Nessuna colonna sulla persona;
+--   - factory_improvements: le proposte di miglioramento e le ricette nuove, una per PR (il repository in minuscolo, come lo
+--     cercano le letture): repository, numero, che cosa propone, dove tocca (caso, famiglia, modello), workspace e use case
+--     quando ci sono, stato e date, l'avviso dopo 5 giorni lavorativi. Nessuna colonna sulla persona;
 -- poi program_settings.usd_eur_rate (il cambio da USD a euro che scrive solo Lateral Space), con il vincolo cercato per
 -- nome; per ultimo, sotto il lock della 0025, i due tipi nuovi della campanella (misura, miglioramento).
 -- Solo aggiunte: nessun dato scritto, nessuna colonna cambiata, nessun CHECK più stretto. Il codice di prima ignora tabelle,
@@ -93,9 +93,9 @@ CREATE TABLE IF NOT EXISTS factory_improvements (
   CONSTRAINT factory_improvements_merged_check CHECK ((state = 'unita') = (merged_at IS NOT NULL))
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS factory_improvements_client_unique ON factory_improvements (workspace_id, repo, number) WHERE workspace_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS factory_improvements_client_pr_unique ON factory_improvements (workspace_id, lower(repo), number) WHERE workspace_id IS NOT NULL;
 
-CREATE UNIQUE INDEX IF NOT EXISTS factory_improvements_model_unique ON factory_improvements (repo, number) WHERE workspace_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS factory_improvements_model_pr_unique ON factory_improvements (lower(repo), number) WHERE workspace_id IS NULL;
 
 CREATE INDEX IF NOT EXISTS factory_improvements_workspace_idx ON factory_improvements (workspace_id, opened_at DESC) WHERE workspace_id IS NOT NULL;
 

@@ -152,6 +152,7 @@ const bells = (ws: string) =>
   q(`SELECT recipient_user_id, use_case_id, read_at FROM use_case_notifications WHERE workspace_id = $1 AND kind = 'miglioramento' ORDER BY recipient_user_id, use_case_id`, [ws]);
 const bellsCount = async () => Number((await q(`SELECT count(*)::int AS n FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]))[0].n);
 const sorted = (...xs: string[]) => [...xs].sort();
+const isoOf = (v: unknown) => (v instanceof Date ? v : new Date(String(v))).toISOString();
 
 before(async () => {
   if (!enabled) return;
@@ -328,6 +329,22 @@ test("gli eventi vecchi non tornano indietro: chiusa resta chiusa, riaperta suon
   assert.deepEqual((await rowsOf(FAM, 11)).map((x) => x.state), ["unita", "unita"]);
 });
 
+test("(B6b) lo stesso repository scritto con altre maiuscole è la stessa PR: una riga per workspace, che segue l'evento", opts, async () => {
+  try {
+    await send("pull_request", prPayload({ number: 22, branch: "migliora/famiglia/maiuscole", draft: true }));
+    assert.deepEqual((await rowsOf(FAM, 22)).map((x) => [x.repo, x.state]), [[FAM, "aperta"], [FAM, "aperta"]]);
+    // GitHub dice il nome con altre maiuscole (il repository rinominato così): la riga è la stessa, non una nuova.
+    const upper = await send("pull_request", prPayload({ number: 22, repo: FAM.toUpperCase(), headRepo: FAM.toUpperCase(), branch: "migliora/famiglia/maiuscole", state: "closed", action: "closed" }));
+    assert.equal(upper.json.miglioramento, "applicato");
+    assert.deepEqual((await rowsOf(FAM, 22)).map((x) => [x.workspace_id, x.state]), [
+      [ids.ws, "chiusa"],
+      [ids.ws2, "chiusa"],
+    ].sort((x, y) => String(x[0]).localeCompare(String(y[0]))));
+  } finally {
+    await q(`DELETE FROM factory_improvements WHERE lower(repo) = lower($1) AND number = 22`, [FAM]);
+  }
+});
+
 test("una PR `migliora/<caso>/…`: l'ambito «caso» dove il caso è registrato; la campanella solo a chi costruisce quel caso", opts, async () => {
   await q(`DELETE FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]);
   const r = await send("pull_request", prPayload({ number: 12, branch: `migliora/${CODE.a.toLowerCase()}/istruzione-sconti`, labels: ["miglioramento"] }));
@@ -347,6 +364,35 @@ test("una bozza non suona; quando è pronta sì", opts, async () => {
   await send("pull_request", prPayload({ number: 13, branch: "migliora/famiglia/rubrica", action: "ready_for_review" }));
   assert.equal((await rowIn(ids.ws, FAM, 13))?.draft, false);
   assert.deepEqual((await bells(ids.ws)).map((b) => b.recipient_user_id), sorted(ids.lead, ids.dev, ids.ext));
+});
+
+test("(B6b) «Solo questo use case» che costruisce il caso: nessuna riga `miglioramento`, né all'apertura né con l'avviso", opts, async () => {
+  const solo = randomUUID();
+  await q(`INSERT INTO users (id, email, name, email_verified) VALUES ($1, $2, 'Prova solo questo use case', now())`, [solo, `solo-${suffix}@esterni.test`]);
+  await q(`INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'esterno_caso'::member_role)`, [ids.ws, solo]);
+  await q(`INSERT INTO uc_case_members (case_id, user_id, role) VALUES ($1, $2, 'osservatore')`, [ids.caseA, solo]);
+  await q(`INSERT INTO use_case_external_builders (workspace_id, user_id, use_case_id, added_by_user_id) VALUES ($1, $2, $3, $4)`, [ids.ws, solo, ids.a, ids.manager]);
+  try {
+    const builders = await import("../../db/queries/use-case-builders.ts");
+    assert.equal(await builders.isExternalBuilderOfCase(exec, { caseId: ids.caseA, userId: solo, lsDomains: LS }), true, "costruisce il caso A adesso");
+    await q(`DELETE FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]);
+    await send("pull_request", prPayload({ number: 24, branch: `migliora/${CODE.a.toLowerCase()}/solo-questo`, labels: ["miglioramento"] }));
+    assert.deepEqual((await bells(ids.ws)).map((b) => b.recipient_user_id), sorted(ids.lead, ids.ext), "chi costruisce A, anche da fuori; mai «Solo questo use case»");
+    // L'avviso dei 5 giorni lavorativi: le stesse persone.
+    await q(`UPDATE factory_improvements SET opened_at = now() - interval '14 days', gh_updated_at = now() - interval '14 days' WHERE workspace_id = $1 AND lower(repo) = lower($2) AND number = 24`, [ids.ws, FAM]);
+    await q(`DELETE FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]);
+    const rows = await import("../valore/rows.ts");
+    const row = rows.improvementFromRow((await q(`SELECT ${rows.improvementColumns("f")} FROM factory_improvements f WHERE f.workspace_id = $1 AND lower(f.repo) = lower($2) AND f.number = 24`, [ids.ws, FAM]))[0])!;
+    assert.equal(await fi.remindImprovement(exec, row, { lsDomains: LS, externalReady: true }, new Date()), 1);
+    assert.deepEqual((await bells(ids.ws)).map((b) => b.recipient_user_id), sorted(ids.lead, ids.ext));
+  } finally {
+    await q(`DELETE FROM factory_improvements WHERE lower(repo) = lower($1) AND number = 24`, [FAM]);
+    await q(`DELETE FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]);
+    await q(`DELETE FROM use_case_external_builders WHERE user_id = $1`, [solo]);
+    await q(`DELETE FROM uc_case_members WHERE user_id = $1`, [solo]);
+    await q(`DELETE FROM workspace_memberships WHERE user_id = $1`, [solo]);
+    await q(`DELETE FROM users WHERE id = $1`, [solo]);
+  }
 });
 
 test("il modello: le proposte e le ricette nuove senza workspace, mai in campanella; una ricetta su una famiglia non c'è", opts, async () => {
@@ -391,6 +437,40 @@ test("l'etichetta «miglioramento» su una PR di un compito: da lì è una propo
   const closed = await send("pull_request", prPayload({ number: 15, branch, state: "closed", action: "closed", labels: [] }));
   assert.equal(closed.json.miglioramento, "applicato");
   assert.equal((await rowIn(ids.ws, FAM, 15))?.state, "chiusa", "gli eventi dopo aggiornano lo stato");
+});
+
+test("(B6b) un evento vecchio che arriva tardi non fa «aperta» una PR già chiusa: la riga nuova prende stato e date dalla PR della 8.1b, se è più nuova", opts, async () => {
+  await q(`DELETE FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]);
+  const branch = `${CODE.a.toLowerCase()}/t-3-in-ritardo`;
+  const [t1, t2, t3] = [tick(), tick(), tick()];
+  try {
+    // Aperta senza etichetta (la 8.1b la scrive, B5 no); l'etichetta «miglioramento» a t2; chiusa a t3, l'etichetta già tolta.
+    await send("pull_request", prPayload({ number: 23, branch, updatedAt: t1 }));
+    await send("pull_request", prPayload({ number: 23, branch, state: "closed", action: "closed", updatedAt: t3 }));
+    assert.deepEqual(await rowsOf(FAM, 23), [], "senza etichetta B5 non la scrive");
+    const pr8 = await q(`SELECT state, gh_updated_at FROM use_case_pull_requests WHERE lower(repo) = lower($1) AND number = 23 ORDER BY workspace_id`, [FAM]);
+    assert.deepEqual(pr8.map((r) => [r.state, isoOf(r.gh_updated_at)]), [["chiusa", t3], ["chiusa", t3]], "la 8.1b sa che è chiusa");
+    // Poi arriva tardi la consegna di t2 (o la si rimanda da GitHub): con l'etichetta, ancora aperta.
+    const late = await send("pull_request", prPayload({ number: 23, branch, action: "labeled", labels: ["miglioramento"], updatedAt: t2 }));
+    assert.equal(late.json.miglioramento, "applicato");
+    const rows = await rowsOf(FAM, 23);
+    assert.deepEqual(
+      rows.map((r) => [r.workspace_id, r.scope, r.use_case_id, r.state, r.closed_at !== null, isoOf(r.gh_updated_at)]),
+      [
+        [ids.ws, "caso", ids.a, "chiusa", true, t3],
+        [ids.ws2, "caso", ids.d, "chiusa", true, t3],
+      ].sort((x, y) => String(x[0]).localeCompare(String(y[0]))),
+    );
+    assert.equal(await bellsCount(), 0, "nessuna campanella per una PR chiusa");
+    // Una PR della 8.1b più vecchia dell'evento non conta: l'evento vale (riaperta a t4).
+    const t4 = tick();
+    await send("pull_request", prPayload({ number: 23, branch, action: "reopened", labels: ["miglioramento"], updatedAt: t4 }));
+    assert.deepEqual((await rowsOf(FAM, 23)).map((r) => r.state), ["aperta", "aperta"]);
+  } finally {
+    await q(`DELETE FROM factory_improvements WHERE lower(repo) = lower($1) AND number = 23`, [FAM]);
+    await q(`DELETE FROM use_case_pull_requests WHERE lower(repo) = lower($1) AND number = 23`, [FAM]);
+    await q(`DELETE FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]);
+  }
 });
 
 const casesOf = async (ws: string) =>
@@ -445,6 +525,33 @@ test("la percentuale: «Proposte degli ultimi 90 giorni: N, approvate M» sulle 
     [ids.ws, OTHER],
   );
   assert.equal(await fi.loadFactoryImprovements(exec, { workspaceId: ids.ws, userId: ids.lead, isLateralSpace: false, cases, builderOf: new Set([ids.c]), now }), null);
+});
+
+test("(B6b) con tante proposte la più vecchia aperta resta in coda per prima, e i 90 giorni le contano tutte (un conto in SQL)", opts, async () => {
+  const now = new Date();
+  const cases = await casesOf(ids.ws);
+  const view = async () => (await fi.loadFactoryImprovements(exec, { workspaceId: ids.ws, userId: ids.lead, isLateralSpace: false, cases, builderOf: new Set([ids.a, ids.b]), now }))!;
+  const before = await view();
+  try {
+    // 520 proposte della famiglia unite in questi giorni, e una aperta da 80 giorni: più delle righe di una lettura sola.
+    await q(
+      `INSERT INTO factory_improvements (kind, scope, workspace_id, repo, number, state, opened_at, merged_at, closed_at, gh_updated_at)
+       SELECT 'miglioramento', 'famiglia', $1, $2, 1000 + g, 'unita', now() - interval '2 days' + make_interval(secs => g), now() - interval '1 day', now() - interval '1 day', now() - interval '1 day'
+       FROM generate_series(1, 520) g`,
+      [ids.ws, FAM],
+    );
+    await q(
+      `INSERT INTO factory_improvements (kind, scope, workspace_id, repo, number, state, opened_at, gh_updated_at)
+       VALUES ('miglioramento', 'famiglia', $1, $2, 999, 'aperta', now() - interval '80 days', now() - interval '80 days')`,
+      [ids.ws, FAM],
+    );
+    const after = await view();
+    assert.equal(after.items[0]?.key, `proposta:${FAM}#999`, "chi aspetta da più tempo, per prima");
+    assert.deepEqual(after.items.slice(1), before.items, "poi le altre, come prima");
+    assert.deepEqual(after.last90, { proposed: before.last90!.proposed + 521, merged: before.last90!.merged + 520 });
+  } finally {
+    await q(`DELETE FROM factory_improvements WHERE workspace_id = $1 AND lower(repo) = lower($2) AND number BETWEEN 999 AND 1520`, [ids.ws, FAM]);
+  }
 });
 
 test("l'avviso dei 5 giorni lavorativi: una volta sola, a chi costruisce i casi toccati; mai il modello, mai una bozza", opts, async () => {

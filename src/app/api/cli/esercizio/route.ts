@@ -32,9 +32,9 @@ import { canWriteFactory } from "@/lib/use-cases/factory/permissions";
  *   chiave dell'agente: a chi costruisce solo il suo stato; la prova al 10 % e la chiave mai ai ruoli del cliente, come la
  *   pagina.
  * - (8.3b, B5) GET `?caso=&fallimenti=N` (`unbundle context <ID> --fallimenti`, per la skill `/agent-factory:migliora`): i
- *   conteggi degli ultimi N giorni (1-90; senza numero 30), solo a chi costruisce il caso (403 agli altri ruoli), solo
- *   conteggi e codici, mai la domanda di un giudice, mai una persona (`CliFallimentiResponse`). Un numero sbagliato: 400
- *   `fallimenti`. Senza il parametro la risposta della 8.3a, uguale.
+ *   conteggi degli ultimi N giorni (7, 30 o 90; senza numero 30), solo a chi costruisce il caso (403 agli altri ruoli), solo
+ *   conteggi e codici, mai la domanda di un giudice, mai una persona (`CliFallimentiResponse`; gli esiti delle persone solo
+ *   da 20 in su). Un numero sbagliato: 400 `fallimenti`. Senza il parametro la risposta della 8.3a, uguale.
  * - POST `azione`: `ferma`, `riaccendi`, `chiedi_gradino`, `ok_gradino`, `modifica_gradino`, `scendi`, `chiudi_allarme`,
  *   `giudica`, `giudici`. Le stesse regole della pagina (`rules.ts`), con `Idempotency-Key`. Le e-mail partono subito dopo
  *   la risposta. `impostazioni` risponde 403 `solo_ci`: le impostazioni arrivano solo dalla CI di main.

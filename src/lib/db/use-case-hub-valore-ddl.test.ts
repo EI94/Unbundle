@@ -203,8 +203,15 @@ test("i CHECK sono il vocabolario: stati, tipi, ambiti, mesi, chiavi; una misura
   for (const k of IMPROVEMENT_KINDS) assert.ok(improvements.includes(`'${k}'`), k);
   for (const s of IMPROVEMENT_SCOPES) assert.ok(improvements.includes(`'${s}'`), s);
   for (const s of IMPROVEMENT_STATES) assert.ok(improvements.includes(`'${s}'`), s);
-  assert.ok(VALORE_DDL.includes("CREATE UNIQUE INDEX IF NOT EXISTS factory_improvements_client_unique ON factory_improvements (workspace_id, repo, number) WHERE workspace_id IS NOT NULL;"));
-  assert.ok(VALORE_DDL.includes("CREATE UNIQUE INDEX IF NOT EXISTS factory_improvements_model_unique ON factory_improvements (repo, number) WHERE workspace_id IS NULL;"));
+  // (B6b) Una riga per PR come la cercano le letture e `ON CONFLICT` (`factory-improvements.ts`): il repository in minuscolo.
+  // I nomi non sono quelli di prova della 0046 mai uscita (su `repo`): un database con quelli trova la sonda falsa e il
+  // self-heal aggiunge questi, senza un DROP.
+  assert.ok(VALORE_DDL.includes("CREATE UNIQUE INDEX IF NOT EXISTS factory_improvements_client_pr_unique ON factory_improvements (workspace_id, lower(repo), number) WHERE workspace_id IS NOT NULL;"));
+  assert.ok(VALORE_DDL.includes("CREATE UNIQUE INDEX IF NOT EXISTS factory_improvements_model_pr_unique ON factory_improvements (lower(repo), number) WHERE workspace_id IS NULL;"));
+  for (const old of ["factory_improvements_client_unique", "factory_improvements_model_unique"]) {
+    assert.ok(!VALORE_DDL.some((s) => s.includes(old)) && !(VALORE_INDEXES as readonly string[]).includes(old), old);
+  }
+  assert.deepEqual(VALORE_DDL.filter((s) => /^CREATE UNIQUE INDEX/.test(s) && !/\blower\(repo\)/.test(s)), [], "ogni indice unico delle proposte è su lower(repo)");
   assert.ok(IMPROVEMENT_REPO_RE.test("Voltaen/agent-factory-modello") && !IMPROVEMENT_REPO_RE.test("https://github.com/a/b") && !IMPROVEMENT_REPO_RE.test("solo-nome"));
 });
 
@@ -296,6 +303,8 @@ test("RUNBOOK §10.32: la 0046 dal self-heal, la sonda, a mano solo di riserva, 
   for (const name of ["measuresPrepared", "measureRequests", "measuresJoined", "measuresNoReferent", "measuresUnanswered", "improvementsReminded", "improvementErrors", "ricette_non_lette", "proposte_non_lette", "voci_valore_non_lette"]) {
     assert.ok(section.includes(name), name);
   }
+  // (B6b) Le consegne vecchie rimandate da GitHub: sempre anche l'ultima di ogni PR.
+  assert.match(section, /si rimanda sempre anche l'ultima di ogni PR/);
   assert.doesNotMatch(section, /### 10\.31 /, "la 8.3b è la §10.32: la §10.31 è il rilascio Slack");
 });
 

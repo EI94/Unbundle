@@ -7,15 +7,18 @@
  *   `use_case_factory_repos`), senza workspace per il repository modello. Le regole dei rami e delle etichette stanno in
  *   `miglioramenti.ts`. Mai chi ha aperto o approvato la PR, mai il titolo o il corpo.
  *   - **Idempotente:** un lock per PR, poi `ON CONFLICT` sugli indici unici parziali. Un evento più vecchio di quello già
- *     scritto (`gh_updated_at`) non cambia niente; uno ripetuto riscrive gli stessi valori; «unita» resta unita.
+ *     scritto (`gh_updated_at`) non cambia niente; uno ripetuto riscrive gli stessi valori; «unita» resta unita. (B6b) Si
+ *     scrivono stato e date dell'evento o, se GitHub li ha cambiati dopo, quelli della PR della 8.1b: una consegna vecchia
+ *     che arriva tardi non fa «aperta» una PR chiusa, nemmeno in una riga nuova.
  *   - Una PR diventata proposta resta proposta: un evento dopo senza l'etichetta ne aggiorna stato e date (anche dove il
  *     repository non è più registrato), mai il resto.
  * - **La campanella `miglioramento`** (una riga per persona e use case in `use_case_notifications`, una al giorno): nella
  *   stessa istruzione della riga, quando una proposta di un caso o di una famiglia diventa aperta e non in bozza (aperta,
  *   pronta da una bozza, riaperta), a chi costruisce i casi toccati adesso (il caso; per una famiglia i casi registrati sul
- *   repository in quel workspace), anche da fuori Lateral Space (il predicato di `use-case-builders.ts`). Una riga per
- *   persona: sul primo dei suoi casi toccati, per codice. Solo i casi impostati e non chiusi, come la pagina. Mai al modello:
- *   le sue proposte stanno solo nella coda, e GitHub chiede la revisione da sé. Nessuna e-mail: la specifica non ne chiede.
+ *   repository in quel workspace), anche da fuori Lateral Space (il predicato di `use-case-builders.ts`), mai a «Solo questo
+ *   use case». Una riga per persona: sul primo dei suoi casi toccati, per codice. Solo i casi impostati e non chiusi, come la
+ *   pagina. Mai al modello: le sue proposte stanno solo nella coda, e GitHub chiede la revisione da sé. Nessuna e-mail: la
+ *   specifica non ne chiede.
  * - **L'avviso dei 5 giorni lavorativi** ({@link runImprovementReminders}, dal cron di ogni giorno dell'esercizio): la stessa
  *   campanella, una volta per proposta (`reminded_at`, preso con un UPDATE che vale una volta sola anche con due giri insieme).
  * - **La coda** ({@link loadFactoryImprovements}) e **la voce di «Da fare per te»** ({@link improvementTodos}): le cuciture
@@ -33,7 +36,6 @@ import {
   dueForReminder,
   improvementPullRequestOf,
   improvementQueueItems,
-  last90,
   looksLikeImprovement,
   type ImprovementViewer,
 } from "../../use-cases/factory/miglioramenti.ts";
@@ -41,7 +43,7 @@ import { MIGLIORA_TODO_BUTTON, miglioraSuggestion } from "../../use-cases/factor
 import { isTemplateRepo } from "../../use-cases/factory/line.ts";
 import { romeToday } from "../../use-cases/quarter.ts";
 import { cast, raw, ref, toStatement, ucSql, type SqlFragment, type UcStatement } from "../../uc/sql/statement.ts";
-import { builderMembersSql, buildsCaseSql, loadBuilderScope, NO_EXTERNAL_BUILDERS, type BuilderScope } from "./use-case-builders.ts";
+import { builderMembersSql, buildsCaseSql, caseOnlyMemberSql, loadBuilderScope, NO_EXTERNAL_BUILDERS, type BuilderScope } from "./use-case-builders.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
 import { valoreStoreReady } from "./use-case-valore-ready.ts";
 import { recentJudgeFailuresSql } from "./use-case-failures.ts";
@@ -86,6 +88,35 @@ const EXCLUDED: Incoming = {
   updatedAt: raw("EXCLUDED.gh_updated_at"),
 };
 
+/** Le colonne della riga `s` di {@link newestSql}. */
+const NEWEST: Incoming = {
+  state: raw("s.state"),
+  draft: raw("s.draft"),
+  openedAt: raw("s.opened_at"),
+  mergedAt: raw("s.merged_at"),
+  closedAt: raw("s.closed_at"),
+  updatedAt: raw("s.gh_updated_at"),
+};
+
+/**
+ * (B6b) I valori da scrivere, una riga `s`: quelli dell'evento, oppure quelli della PR della 8.1b (`use_case_pull_requests`
+ * dello stesso workspace, che la stessa consegna ha già scritto) se GitHub li ha cambiati dopo l'evento. Così una consegna
+ * vecchia che arriva tardi, o che si rimanda da GitHub, non scrive «aperta» per una PR già chiusa o unita, nemmeno in una
+ * riga nuova. La riga della 8.1b c'è solo per le PR dei compiti (`<codice>/…`); il modello non ne ha.
+ */
+function newestSql(workspaceId: string | null, pr: ImprovementPullRequest): SqlFragment {
+  const inc = incomingOf(pr);
+  const event = ucSql`SELECT ${inc.state} AS state, ${inc.draft} AS draft, ${inc.openedAt} AS opened_at, ${inc.mergedAt} AS merged_at, ${inc.closedAt} AS closed_at, ${inc.updatedAt} AS gh_updated_at`;
+  if (workspaceId === null) return ucSql`(${event}) s`;
+  return ucSql`(SELECT x.* FROM (${event}
+  UNION ALL
+  SELECT p.state, p.draft, p.opened_at, p.merged_at, CASE WHEN p.state = 'aperta' THEN NULL ELSE coalesce(p.closed_at, p.merged_at, now()) END, p.gh_updated_at
+  FROM use_case_pull_requests p
+  WHERE p.workspace_id = ${cast(workspaceId, "uuid")} AND lower(p.repo) = lower(${cast(pr.repo, "text")}) AND p.number = ${cast(pr.number, "int")}
+    AND p.gh_updated_at IS NOT NULL AND (${inc.updatedAt} IS NULL OR p.gh_updated_at > ${inc.updatedAt})) x
+  ORDER BY x.gh_updated_at DESC NULLS LAST LIMIT 1) s`;
+}
+
 /**
  * Le colonne che un evento cambia su una riga che c'è già (`f`): un evento senza ora, o più vecchio di quello già scritto,
  * non cambia stato né bozza; «unita» resta unita e un'unione vale anche se arriva tardi (GitHub non disfa un'unione).
@@ -110,14 +141,17 @@ function rowMatch(alias: string, workspaceId: string | null, pr: ImprovementPull
   return ucSql`${where} AND lower(${a}.repo) = lower(${cast(pr.repo, "text")}) AND ${a}.number = ${cast(pr.number, "int")}`;
 }
 
-/** L'INSERT della proposta, o l'aggiornamento della riga che c'è già (stesso workspace, repository e numero). */
+/**
+ * L'INSERT della proposta, o l'aggiornamento della riga che c'è già (stesso workspace, repository e numero). Il repository in
+ * minuscolo, come {@link rowMatch} e gli indici unici della 0046 (`factory_improvements_*_pr_unique`).
+ */
 function upsertSql(workspaceId: string | null, cls: ImprovementClassification, useCaseId: string | null, pr: ImprovementPullRequest): SqlFragment {
-  const inc = incomingOf(pr);
   const { stale, set } = stateSet(EXCLUDED);
-  const target = workspaceId === null ? raw("(repo, number) WHERE workspace_id IS NULL") : raw("(workspace_id, repo, number) WHERE workspace_id IS NOT NULL");
+  const target = workspaceId === null ? raw("(lower(repo), number) WHERE workspace_id IS NULL") : raw("(workspace_id, lower(repo), number) WHERE workspace_id IS NOT NULL");
   return ucSql`INSERT INTO factory_improvements AS f (kind, scope, workspace_id, use_case_id, repo, number, recipe_key, state, draft, opened_at, merged_at, closed_at, gh_updated_at)
-VALUES (${cast(cls.kind, "text")}, ${cast(cls.scope, "text")}, ${cast(workspaceId, "uuid")}, ${cast(useCaseId, "uuid")}, ${cast(pr.repo, "text")}, ${cast(pr.number, "int")},
-  ${cast(cls.recipeKey, "text")}, ${inc.state}, ${inc.draft}, ${inc.openedAt}, ${inc.mergedAt}, ${inc.closedAt}, ${inc.updatedAt})
+SELECT ${cast(cls.kind, "text")}, ${cast(cls.scope, "text")}, ${cast(workspaceId, "uuid")}, ${cast(useCaseId, "uuid")}, ${cast(pr.repo, "text")}, ${cast(pr.number, "int")},
+  ${cast(cls.recipeKey, "text")}, s.state, s.draft, s.opened_at, s.merged_at, s.closed_at, s.gh_updated_at
+FROM ${newestSql(workspaceId, pr)}
 ON CONFLICT ${target} DO UPDATE SET
   kind = CASE WHEN ${stale} THEN f.kind ELSE EXCLUDED.kind END,
   scope = CASE WHEN ${stale} THEN f.scope ELSE EXCLUDED.scope END,
@@ -127,10 +161,11 @@ ON CONFLICT ${target} DO UPDATE SET
 RETURNING f.id, f.workspace_id, f.scope, f.use_case_id, f.repo, f.state, f.draft`;
 }
 
-/** Solo una riga che c'è già: lo stato e le date, mai che cosa è la proposta. */
+/** Solo una riga che c'è già: lo stato e le date (anche qui le più nuove fra l'evento e la 8.1b), mai che cosa è la proposta. */
 function updateSql(workspaceId: string | null, pr: ImprovementPullRequest): SqlFragment {
-  const { set } = stateSet(incomingOf(pr));
+  const { set } = stateSet(NEWEST);
   return ucSql`UPDATE factory_improvements f SET ${set}
+FROM ${newestSql(workspaceId, pr)}
 WHERE ${rowMatch("f", workspaceId, pr)}
 RETURNING f.id, f.workspace_id, f.scope, f.use_case_id, f.repo, f.state, f.draft`;
 }
@@ -155,7 +190,8 @@ function touchedSql(source: string): SqlFragment {
 
 /**
  * Le righe `miglioramento` per chi costruisce i casi toccati (`touched`), una per persona: sul primo dei suoi casi toccati,
- * per codice. Una al giorno per persona, use case e tipo: se c'è già torna da leggere.
+ * per codice. Una al giorno per persona, use case e tipo: se c'è già torna da leggere. (B6b) Mai a «Solo questo use case»:
+ * la sua campanella non mostra questo tipo (la revisione la dà solo Lateral Space).
  */
 function bellSql(scope: BuilderScope, now: Date): SqlFragment {
   return ucSql`bell AS (
@@ -167,6 +203,7 @@ function bellSql(scope: BuilderScope, now: Date): SqlFragment {
     WHERE t.workspace_id = who.workspace_id AND ${buildsCaseSql(scope, ref("who.user_id"), "c")}
     ORDER BY t.code, t.use_case_id LIMIT 1
   ) pick
+  WHERE NOT ${caseOnlyMemberSql(ref("who.workspace_id"), ref("who.user_id"))}
   ON CONFLICT (recipient_user_id, use_case_id, kind, rome_day) DO UPDATE SET last_event_at = now(), read_at = NULL
   RETURNING use_case_id
 )`;
@@ -278,11 +315,18 @@ export async function applyImprovementEvent(
 
 // ─── La coda ─────────────────────────────────────────────────────────
 
+/** Le voci della coda lette al massimo: prima le ricette nuove, poi chi aspetta da più tempo. */
+const QUEUE_MAX = 500;
+
 /**
  * Cucitura con B4: la coda delle proposte per il pannello «Ricette», per chi guarda. Null con la 0046 non pronta o senza
  * niente da rivedere (senza voci la riga dei 90 giorni da sola non si mostra). Solo le righe del workspace (e quelle del
  * modello, a Lateral Space); di un caso solo se chi guarda lo costruisce e la pagina lo mostra; di una famiglia se costruisce
  * un caso della pagina registrato su quel repository.
+ *
+ * (B6b) Chi vede che cosa sta anche in SQL (la regola di `improvementVisibleTo`): la coda legge solo le proposte aperte che
+ * chi guarda vede, dalla più vecchia, e «Proposte degli ultimi 90 giorni» è un `count()`, così nessuna si perde oltre le righe
+ * di una lettura.
  */
 export async function loadFactoryImprovements(
   executor: UcExecutor,
@@ -301,26 +345,34 @@ export async function loadFactoryImprovements(
   const builds = [...new Set([...input.builderOf].map((id) => id.toLowerCase()))].filter((id) => shown.has(id));
   if (!input.isLateralSpace && builds.length === 0) return null;
   const ws = cast(input.workspaceId, "uuid");
+  const ls = cast(input.isLateralSpace, "boolean");
+  const built = cast(builds, "uuid[]");
+  // I repository dei casi che chi guarda costruisce: quelli registrati (letti qui sotto) e quello che dice la pagina.
+  const pageRepos = [...new Set(builds.map((id) => shown.get(id)?.repo?.toLowerCase()).filter((repo): repo is string => Boolean(repo)))];
+  const visible = ucSql`(f.workspace_id = ${ws} OR (f.workspace_id IS NULL AND ${ls})) AND CASE f.scope
+    WHEN 'modello' THEN ${ls}
+    WHEN 'caso' THEN coalesce(f.use_case_id = ANY (${built}), false)
+    ELSE lower(f.repo) = ANY (${cast(pageRepos, "text[]")})
+      OR EXISTS (SELECT 1 FROM use_case_repos r WHERE r.workspace_id = ${ws} AND r.use_case_id = ANY (${built}) AND lower(r.repo) = lower(f.repo)) END`;
   const since = cast(new Date(input.now.getTime() - IMPROVEMENT_WINDOW_DAYS * DAY_MS).toISOString(), "timestamptz");
-  const [rows, repos] = await executor.batch([
+  const [open, counted, repos] = await executor.batch([
     toStatement(ucSql`SELECT ${raw(improvementColumns("f"))} FROM factory_improvements f
-WHERE (f.workspace_id = ${ws} OR (f.workspace_id IS NULL AND ${cast(input.isLateralSpace, "boolean")}))
-  AND (f.state = 'aperta' OR f.opened_at >= ${since})
-ORDER BY f.opened_at DESC, f.repo, f.number LIMIT 500`),
-    builds.length
-      ? toStatement(ucSql`SELECT DISTINCT lower(r.repo) AS repo FROM use_case_repos r WHERE r.workspace_id = ${ws} AND r.use_case_id = ANY (${cast(builds, "uuid[]")})`)
-      : NONE,
+WHERE f.state = 'aperta' AND NOT f.draft AND ${visible}
+ORDER BY (f.kind = 'ricetta') DESC, f.opened_at, lower(f.repo), f.number LIMIT ${cast(QUEUE_MAX, "int")}`),
+    // «Proposte degli ultimi 90 giorni»: le proposte di miglioramento (non le ricette, le bozze sì), approvate = unite.
+    toStatement(ucSql`SELECT count(*)::int AS proposed, count(*) FILTER (WHERE f.state = 'unita')::int AS merged FROM factory_improvements f
+WHERE f.kind = 'miglioramento' AND f.opened_at >= ${since} AND f.opened_at <= ${cast(input.now.toISOString(), "timestamptz")} AND ${visible}`),
+    builds.length ? toStatement(ucSql`SELECT DISTINCT lower(r.repo) AS repo FROM use_case_repos r WHERE r.workspace_id = ${ws} AND r.use_case_id = ANY (${built})`) : NONE,
   ]);
-  const builderRepos = new Set<string>(repos.map((r) => String(r.repo)));
-  for (const id of builds) {
-    const repo = shown.get(id)?.repo;
-    if (repo) builderRepos.add(repo.toLowerCase());
-  }
+  const builderRepos = new Set<string>([...repos.map((r) => String(r.repo)), ...pageRepos]);
   const viewer: ImprovementViewer = { isLateralSpace: input.isLateralSpace, builderOf: new Set(builds), builderRepos };
-  const parsed = rows.map(improvementFromRow).filter((r): r is FactoryImprovementRow => r !== null);
-  const items = improvementQueueItems(parsed, viewer);
+  const items = improvementQueueItems(
+    open.map(improvementFromRow).filter((r): r is FactoryImprovementRow => r !== null),
+    viewer,
+  );
+  const proposed = Number(counted[0]?.proposed ?? 0);
   // Niente da rivedere, niente da mostrare: la riga dei 90 giorni da sola non sta sotto «Da guardare» (B4).
-  return items.length > 0 ? { items, last90: last90(parsed, viewer, input.now) } : null;
+  return items.length > 0 ? { items, last90: proposed > 0 ? { proposed, merged: Number(counted[0]?.merged ?? 0) } : null } : null;
 }
 
 // ─── L'avviso dei 5 giorni lavorativi ────────────────────────────────
