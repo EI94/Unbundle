@@ -113,7 +113,7 @@ export interface ReferentRequestFacts {
    * richiesta porta solo la misura (l'e-mail `richiesta` dice la misura) e quante sono entrate dopo che è nata l'e-mail di
    * questa voce (l'e-mail «nuove» dice la misura). Assente: nessuna misura, o la 0046 non c'è.
    */
-  measure?: { month: MonthCode; work: number | null; unit: string | null; open: number; only: boolean; news: number } | null;
+  measure?: { month: MonthCode; work: number | null; unit: string | null; open: number; only: boolean; news: number; newsMonth?: MonthCode | null } | null;
   /**
    * (Rilascio 8.3b) Solo in una voce «nuove»: le novità della richiesta dalla nascita della sua e-mail, dopo il primo invio.
    * `measures`: le misure del mese entrate nella richiesta, qualunque sia il loro stato; `questions`: le domande aggiunte.
@@ -394,7 +394,8 @@ export function planReferentDelivery(
             // («File da compilare») Solo l'email «nuove» ha la riga: i promemoria no.
             fillInQuestions: x.item?.kind === "nuove" ? Math.max(0, x.fillInQuestions ?? 0) : 0,
             // (Rilascio 8.3b) La misura del mese entrata nella richiesta: l'email «nuove» la dice.
-            ...(x.item?.kind === "nuove" && x.measure && measureNews.open > 0 ? { measureNews: measureNews.open, measureMonth: x.measure.month } : {}),
+            // (B6b) Il mese della misura entrata (`newsMonth`), non il più recente tra quelle aperte.
+            ...(x.item?.kind === "nuove" && x.measure && measureNews.open > 0 ? { measureNews: measureNews.open, measureMonth: x.measure.newsMonth ?? x.measure.month } : {}),
           };
         }),
     }),

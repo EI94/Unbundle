@@ -248,6 +248,8 @@ before(async () => {
   await addCase("solo-misura", { live: false });
   // (B2-8) All'ultimo promemoria resta aperta solo la misura: niente «Nessuna risposta».
   await addCase("ultimo", { live: true });
+  // (B2-8) La novità dice il mese entrato, non il più recente ancora aperto.
+  await addCase("mesi", { live: true });
 
   // Il cron di dicembre: prepara e chiede (le misure entrano nelle richieste vive, le novità sono in coda).
   await misura.runMeasureCron(exec, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"] });
@@ -492,4 +494,33 @@ test("(B2-8) all'ultimo promemoria di una richiesta con domande e misura, se res
     0,
     "le domande hanno risposta: la misura senza risposta la dice «Da fare per te», non «Nessuna risposta»",
   );
+});
+
+test("(B2-8) la novità dice il mese della misura appena entrata nella richiesta, non il più recente ancora aperto", opts, async () => {
+  const c = cases.mesi;
+  // Dicembre è entrato giorni fa e la sua novità è partita; adesso «Chiedi di nuovo» porta novembre nella stessa richiesta.
+  await q(`UPDATE use_case_value_measures SET asked_at = now() - interval '3 days' WHERE request_id = $1 AND month = '2026-12'`, [c.live]);
+  await q(`UPDATE use_case_referent_email_items SET state = 'inviata' WHERE request_id = $1 AND kind = 'nuove'`, [c.live]);
+  await q(
+    `UPDATE use_case_referent_emails SET status = 'inviata', sent_at = now() - interval '3 days' WHERE id IN (SELECT email_id FROM use_case_referent_email_items WHERE request_id = $1)`,
+    [c.live],
+  );
+  await q(`UPDATE use_case_referent_requests SET last_email_at = now() - interval '3 days' WHERE id = $1`, [c.live]);
+  const [e] = await q(
+    `INSERT INTO use_case_referent_emails (workspace_id, contact_id, request_id, template, dedupe_key, due_at, scheduled_at) VALUES ($1, $2, NULL, 'promemoria', $3, $4, $4) RETURNING id`,
+    [ids.ws, c.contact, `pm:${c.live}:novembre`, NOW_DEC.toISOString()],
+  );
+  await q(
+    `INSERT INTO use_case_value_measures (workspace_id, use_case_id, month, benefit_key, kind, work_alone, work_checked, minutes_before, minutes_now, hourly_cost_eur, request_id, asked_at)
+     VALUES ($1, $2, '2026-11', 'registrare', 'ore', 0, 12, 12, NULL, 40, $3, now())`,
+    [ids.ws, c.useCase, c.live],
+  );
+  await q(`INSERT INTO use_case_referent_email_items (email_id, request_id, workspace_id, kind, new_questions) VALUES ($1, $2, $3, 'nuove', 1)`, [e.id, c.live, ids.ws]);
+  const mailer = fakeMailer();
+  await dispatch.dispatchReferentEmails({ requestId: c.live, env: ENV, mailer, sendIntervalMs: 0, now: NOW_DEC });
+  assert.equal(mailer.outbox.length, 1);
+  const [m] = mailer.outbox;
+  assert.match(m.subject, /la misura di novembre per/);
+  assert.match(m.text, /C'è la misura di novembre da confermare per il caso d'uso «Fatture mesi»/);
+  assert.doesNotMatch(m.text, /dicembre/);
 });

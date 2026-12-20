@@ -4,8 +4,9 @@ import { loadUserContext } from "@/lib/db/queries/uc-cases";
 import { loadSubprocessorAck } from "@/lib/db/queries/uc-subprocessors";
 import { lsDomainsOf, logReferentError, readReferentPerson, templateFilesStoreReady, type Env } from "@/lib/db/queries/use-case-referent-base";
 import { fillInQuestionsSql } from "@/lib/db/queries/use-case-template-files";
-import { emailMeasureOf, measureNewsCountSql, measureOnlySql, measureStoreReady, openMeasuresCountSql, openMeasuresJsonSql, openMeasuresOf } from "@/lib/db/queries/use-case-misura";
+import { emailMeasureOf, measureNewsCountSql, measureNewsMonthSql, measureOnlySql, measureStoreReady, openMeasuresCountSql, openMeasuresJsonSql, openMeasuresOf } from "@/lib/db/queries/use-case-misura";
 import type { ReferentEmailTemplate, ReferentReminderKind, ReferentRequestStatus } from "@/lib/db/use-case-hub-referents-ddl";
+import type { MonthCode } from "@/lib/use-cases/valore/contract";
 import { DISPATCH_LEASE_MINUTES, RETRY_DELAY_MINUTES, type DispatchEnv, type UcMailer } from "@/lib/uc/notify/dispatch";
 import { rowBool, rowDate, rowJson, rowNumber, rowString } from "@/lib/uc/sql/readiness";
 import { cast, raw, toStatement, ucSql, type UcStatement } from "@/lib/uc/sql/statement";
@@ -82,8 +83,9 @@ function requestFactsSql(i: { emailId: string; template: ReferentEmailTemplate; 
     : raw(", NULL::jsonb AS value_model, '[]'::json AS open_measures, false AS measure_only");
   const newsColumns = i.measures
     ? ucSql`${measureNewsCountSql("r", "ie.created_at", { open: false })} AS measure_news, ${measureNewsCountSql("r", "ie.created_at", { open: true })} AS measure_news_open,
+  ${measureNewsMonthSql("r", "ie.created_at")} AS measure_news_month,
   (SELECT count(*)::int FROM use_case_referent_request_items qi WHERE qi.request_id = r.id AND qi.added_at >= ie.created_at AND qi.added_at > r.sent_at) AS question_news`
-    : raw("NULL::int AS measure_news, 0 AS measure_news_open, 0 AS question_news");
+    : raw("NULL::int AS measure_news, 0 AS measure_news_open, NULL::text AS measure_news_month, 0 AS question_news");
   // («File da compilare») Quante domande hanno un file da compilare pulito: tutte quelle della richiesta per la prima
   // email, le nuove non ancora risposte per l'email «nuove». Senza la 0040: zero, senza leggere le tabelle.
   const fillIn = (items: ReturnType<typeof raw>) => (i.templates ? ucSql`${fillInQuestionsSql("r", items)} AS fill_in_questions` : raw("0 AS fill_in_questions"));
@@ -97,7 +99,7 @@ function requestFactsSql(i: { emailId: string; template: ReferentEmailTemplate; 
   const changed = ucSql`(r.sent_at IS NOT NULL AND NOT ${validLinkSql("r")}) AS address_changed`;
   if (i.template !== "promemoria") {
     return toStatement(ucSql`SELECT ${common}, ${changed}, ${openItems} AS open_items, 0 AS new_questions, NULL::text AS item_kind, false AS already_sent, ${fillIn(raw("TRUE"))}${measureColumns},
-  NULL::int AS measure_news, 0 AS measure_news_open, 0 AS question_news,
+  NULL::int AS measure_news, 0 AS measure_news_open, NULL::text AS measure_news_month, 0 AS question_news,
   (SELECT count(*)::int FROM use_case_referent_request_items x WHERE x.request_id = r.id AND x.answered_at >= (date_trunc('day', now() AT TIME ZONE 'Europe/Rome') AT TIME ZONE 'Europe/Rome'))
   + (SELECT count(*)::int FROM use_case_referent_checks xc WHERE xc.request_id = r.id AND xc.submitted_at >= (date_trunc('day', now() AT TIME ZONE 'Europe/Rome') AT TIME ZONE 'Europe/Rome')) AS answered_today
 FROM use_case_referent_requests r JOIN use_cases u ON u.id = r.use_case_id AND u.workspace_id = r.workspace_id
@@ -148,7 +150,11 @@ function requestFactsOf(r: UcRow): ReferentRequestFacts | null {
     openClarifications: rowNumber(r.open_clarifications) ?? 0,
     fillInQuestions: rowNumber(r.fill_in_questions) ?? 0,
     // (Rilascio 8.3b) La misura del mese ancora da rispondere: per il testo dell'e-mail.
-    measure: emailMeasureOf(openMeasuresOf(r.open_measures), rowJson(r.value_model), { onlyMeasures: rowBool(r.measure_only), news: rowNumber(r.measure_news_open) ?? 0 }),
+    measure: emailMeasureOf(openMeasuresOf(r.open_measures), rowJson(r.value_model), {
+      onlyMeasures: rowBool(r.measure_only),
+      news: rowNumber(r.measure_news_open) ?? 0,
+      newsMonth: (rowString(r.measure_news_month) as MonthCode | null) ?? null,
+    }),
     // (Rilascio 8.3b) Le novità di una voce «nuove»: una misura già risposta non è più una novità.
     ...(kind === "nuove" && rowNumber(r.measure_news) !== null ? { news: { measures: rowNumber(r.measure_news) ?? 0, questions: rowNumber(r.question_news) ?? 0 } } : {}),
   };
