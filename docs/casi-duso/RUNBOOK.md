@@ -1217,12 +1217,13 @@ Le regole che non cambiano: si misura lo use case, mai le persone (nessuna colon
 
 **Ritorno indietro:**
 
-1. Prima di premere il Promote, si revocano le richieste vive che portano **solo** la misura (nessuna domanda, nessuna conferma): il codice di prima mostrerebbe al referente una pagina senza niente da fare. Un solo statement, si può rilanciare (la seconda volta non trova niente): i link revocati, le e-mail e i promemoria in coda annullati, le misure ancora da rispondere segnate `senza_risposta` (il mese resta stimato; dopo il ritorno in avanti «Chiedi di nuovo»). Le richieste con anche domande o la conferma restano vive: il codice di prima mostra quelle.
+1. Prima di premere il Promote, si revocano le richieste vive che portano **solo** la misura (nessuna domanda, nessuna conferma): il codice di prima mostrerebbe al referente una pagina senza niente da fare. Un solo statement, si può rilanciare (la seconda volta non trova niente): i link revocati, le e-mail e i promemoria in coda annullati, le misure ancora da rispondere segnate `senza_risposta` (il mese resta stimato; dopo il ritorno in avanti «Chiedi di nuovo»). Le richieste con anche domande o la conferma restano vive: il codice di prima mostra quelle. Le loro novità in coda (la voce `nuove`) non contano più la misura come una domanda, che il codice di prima manderebbe come «… ha aggiunto una domanda»: restano le domande aggiunte e il filo dalla nascita dell'e-mail; una novità che portava solo la misura si toglie (`solo_misura`), e il promemoria rimasto senza voci si annulla.
 
 ```sql
 DO $$
 DECLARE
   ids uuid[];
+  voci int;
 BEGIN
   PERFORM set_config('lock_timeout', '3s', true);
   WITH revoked AS (
@@ -1238,12 +1239,25 @@ BEGIN
   UPDATE use_case_referent_emails SET status = 'annullata', cancel_reason = 'revocata', lease_until = NULL, updated_at = now()
    WHERE request_id = ANY (ids) AND status IN ('in_coda', 'errore');
   UPDATE use_case_referent_email_items SET state = 'tolta', drop_reason = 'revocata' WHERE request_id = ANY (ids) AND state = 'in_coda';
+  WITH kept AS (
+    SELECT it.email_id, it.request_id, least(it.new_questions, it.clarifications + it.replies + (SELECT count(*) FROM use_case_referent_request_items qi
+             WHERE qi.request_id = r.id AND qi.added_at >= e.created_at AND qi.added_at > r.sent_at)) AS n
+      FROM use_case_referent_email_items it
+      JOIN use_case_referent_emails e ON e.id = it.email_id
+      JOIN use_case_referent_requests r ON r.id = it.request_id
+     WHERE it.kind = 'nuove' AND it.state = 'in_coda' AND e.status IN ('in_coda', 'errore')
+       AND EXISTS (SELECT 1 FROM use_case_value_measures m WHERE m.request_id = r.id AND m.asked_at >= e.created_at AND m.asked_at > r.sent_at)
+  )
+  UPDATE use_case_referent_email_items it SET new_questions = CASE WHEN kept.n > 0 THEN kept.n ELSE it.new_questions END,
+         state = CASE WHEN kept.n > 0 THEN it.state ELSE 'tolta' END, drop_reason = CASE WHEN kept.n > 0 THEN NULL ELSE 'solo_misura' END
+    FROM kept WHERE it.email_id = kept.email_id AND it.request_id = kept.request_id AND kept.n < it.new_questions;
+  GET DIAGNOSTICS voci = ROW_COUNT;
   UPDATE use_case_referent_emails e SET status = 'annullata', cancel_reason = 'nessuna_voce', lease_until = NULL, updated_at = now()
    WHERE e.template = 'promemoria' AND e.status IN ('in_coda', 'errore')
      AND NOT EXISTS (SELECT 1 FROM use_case_referent_email_items x WHERE x.email_id = e.id AND x.state = 'in_coda')
-     AND EXISTS (SELECT 1 FROM use_case_referent_email_items y WHERE y.email_id = e.id AND y.request_id = ANY (ids));
+     AND EXISTS (SELECT 1 FROM use_case_referent_email_items y WHERE y.email_id = e.id AND (y.request_id = ANY (ids) OR y.drop_reason = 'solo_misura'));
   UPDATE use_case_value_measures SET status = 'senza_risposta', updated_at = now() WHERE request_id = ANY (ids) AND status = 'proposta';
-  RAISE NOTICE 'valore: % richieste con la sola misura revocate', cardinality(ids);
+  RAISE NOTICE 'valore: % richieste con la sola misura revocate, % novità senza la misura', cardinality(ids), voci;
 END $$;
 ```
 
@@ -1256,7 +1270,7 @@ DELETE FROM use_case_notifications WHERE kind IN ('misura', 'miglioramento');
 3. Promote del deploy di prima, un passo su Vercel. Le tabelle e la colonna restano: il codice di prima non le legge. Le card tornano alle stime; il «Programma» torna a contare come «misurato» solo la realizzazione.
 4. Che cosa fa il codice di prima con il resto:
    - `use_case_value_measures`, `factory_improvements` e `program_settings.usd_eur_rate` non li legge: il mantenimento torna alla stima, il pannello «Ricette» e la coda delle proposte spariscono, «Costa più del previsto» torna al cambio predefinito. Il suo cron non prepara misure: al ritorno in avanti il passo recupera il mese, dal primo giorno lavorativo in poi.
-   - Una richiesta con domande e una misura resta viva: il codice di prima mostra le domande e la completa senza contare la misura. Una novità ancora in coda per una misura entrata in una richiesta viva (la voce `nuove` conta la misura come una domanda) la manda come «… ha aggiunto 1 domanda», e la pagina non ne mostra una nuova; parte nell'orario d'ufficio, quindi dopo un Promote di sera il mattino dopo. Per vederle prima, in sola lettura: `SELECT e.id, it.request_id, it.new_questions FROM use_case_referent_email_items it JOIN use_case_referent_emails e ON e.id = it.email_id WHERE it.kind = 'nuove' AND it.state = 'in_coda' AND e.status IN ('in_coda', 'errore') AND EXISTS (SELECT 1 FROM use_case_value_measures m WHERE m.request_id = it.request_id AND m.status = 'proposta' AND m.asked_at >= e.created_at);`.
+   - Una richiesta con domande e una misura resta viva: il codice di prima mostra le domande e la completa senza contare la misura. Le sue novità in coda non contano più la misura (passo 1).
    - Il KPI «Valore misurato in esercizio», dove un workspace l'ha aggiunto, resta senza valore; con l'ok del titolare si toglie: `DELETE FROM program_kpis WHERE key = 'valore_misurato_esercizio';`. Le fotografie del mese tengono la metrica nuova, che il codice di prima non legge.
    - Il webhook di prima ignora le PR delle proposte: gli eventi di quel tempo non arrivano a `factory_improvements` (una proposta chiusa o unita allora resta «aperta» fino al suo evento dopo; le consegne si rimandano da GitHub). I due tipi della campanella restano nel CHECK, e il codice di prima non li scrive.
 
@@ -1281,4 +1295,3 @@ DELETE FROM use_case_notifications WHERE kind IN ('misura', 'miglioramento');
 - **Il valore misurato (B3).** Letture in più: la sonda della 0046 e una lettura per ogni pagina dei revisori; nel «Programma» due sonde e un batch; in «Costa più del previsto» una sonda e una lettura. Con un valore misurato, il capitolo «Valore» della scheda tiene la stima del team sotto «Come si calcola».
 - **Le ricette (B4).** I giorni all'esercizio si contano sugli istanti in UTC, non sui giorni di Roma: al più un giorno di differenza.
 - **Le proposte (B5).** Provate solo con eventi sintetici; due eventi nello stesso secondo valgono nell'ordine di consegna; il lock per PR è provato solo in sequenza; la risposta 500 del webhook non ha una prova. `repo-unregister` non toglie le righe di `factory_improvements`, e un repository rinominato fa righe nuove. Chi è «Solo questo use case» riceve righe `miglioramento` che la sua campanella non mostra. Le proposte al modello sono di tutto il database: Lateral Space le vede in ogni workspace (scelta 8 del contratto).
-- **Il ritorno indietro.** Una novità in coda per una misura parte con il codice di prima come una domanda nuova (passo 4 qui sopra).

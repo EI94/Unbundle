@@ -166,7 +166,57 @@ test("l'invio: una richiesta con la sola misura parte con il testo della misura;
   }
 });
 
-const block = (over: Partial<ReferentMeasureView> = {}): ReferentMeasureView => ({
+test("(B6b, B2-2) la misura entrata in una richiesta viva e già risposta non è più una novità: mai «{Nome} ha aggiunto una domanda»", () => {
+  const promemoria = claimed({ template: "promemoria", requestId: null, dedupeKey: "pm:x" });
+  const SENT = romeLocalToUtc("2027-03-20", 10);
+  // La voce «nuove» nata per la sola misura (una novità), già risposta dal vecchio link: niente da dire, la voce si toglie.
+  const answered = fact({ item: { kind: "nuove", alreadySent: false }, newQuestions: 1, sentAt: SENT, lastEmailAt: SENT, openItems: 1, measure: null, news: { measures: 1, questions: 0 } });
+  assert.deepEqual(planReferentDelivery(promemoria, deliveryFacts(answered), { lsDomains: [], now: NOW }), { action: "cancel", reason: "nessuna_voce" });
+  // Con un'altra voce della stessa persona, quella parte e questa si toglie con il suo motivo.
+  const other = fact({ id: "3f2a9c1e-0000-4000-8000-0000000000d2", useCase: { code: "XX-0012", title: "Prezzi e sconti" }, item: { kind: "primo", alreadySent: false }, sentAt: SENT, lastEmailAt: SENT, openItems: 2 });
+  const both = planReferentDelivery(promemoria, { ...deliveryFacts(answered), requests: [answered, other] }, { lsDomains: [], now: NOW });
+  assert.ok(both.action === "send");
+  if (both.action === "send") assert.deepEqual(both.drop, [{ requestId: ID, reason: "misura_gia_risposta" }]);
+  // Una domanda nuova del team e la misura, già risposta: la novità è la domanda sola.
+  const mixed = planReferentDelivery(
+    promemoria,
+    deliveryFacts(fact({ item: { kind: "nuove", alreadySent: false }, newQuestions: 2, sentAt: SENT, lastEmailAt: SENT, openItems: 1, measure: null, news: { measures: 1, questions: 1 } })),
+    { lsDomains: [], now: NOW },
+  );
+  assert.ok(mixed.action === "send");
+  if (mixed.action === "send") {
+    const built = mixed.build({ [ID]: LINK });
+    assert.ok(built.template === "promemoria");
+    if (built.template === "promemoria") {
+      assert.deepEqual([built.entries[0].newQuestions, built.entries[0].measureNews], [1, undefined]);
+      assert.match(renderReferentEmail(built).text, /Il team di Azienda di prova ha aggiunto una domanda sul caso d'uso/);
+    }
+  }
+  // Una misura ancora aperta, entrata prima della domanda nuova: la novità della voce è la domanda, non la misura.
+  const before = planReferentDelivery(
+    promemoria,
+    deliveryFacts(fact({ item: { kind: "nuove", alreadySent: false }, newQuestions: 1, sentAt: SENT, lastEmailAt: SENT, openItems: 2, measure: { ...MEASURE, only: false, news: 1 }, news: { measures: 1, questions: 1 } })),
+    { lsDomains: [], now: NOW },
+  );
+  assert.ok(before.action === "send");
+  if (before.action === "send") {
+    const built = before.build({ [ID]: LINK });
+    if (built.template === "promemoria") assert.match(renderReferentEmail(built).text, /ha aggiunto una domanda/);
+  }
+  // La misura entrata e ancora aperta: come prima, la novità dice la misura.
+  const open = planReferentDelivery(
+    promemoria,
+    deliveryFacts(fact({ item: { kind: "nuove", alreadySent: false }, newQuestions: 1, sentAt: SENT, lastEmailAt: SENT, openItems: 2, measure: { ...MEASURE, only: false, news: 1 }, news: { measures: 1, questions: 0 } })),
+    { lsDomains: [], now: NOW },
+  );
+  assert.ok(open.action === "send");
+  if (open.action === "send") {
+    const built = open.build({ [ID]: LINK });
+    if (built.template === "promemoria") assert.doesNotMatch(renderReferentEmail(built).text, /ha aggiunto|domand/);
+  }
+});
+
+const block =(over: Partial<ReferentMeasureView> = {}): ReferentMeasureView => ({
   month: "2027-03" as MonthCode,
   monthLabel: "marzo",
   benefitKey: "preparare_risposta",

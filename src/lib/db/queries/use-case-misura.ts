@@ -178,6 +178,20 @@ export function measureOnlySql(request: string): SqlFragment {
     AND NOT EXISTS (SELECT 1 FROM use_case_referent_checks xk WHERE xk.request_id = ${request}.id))`);
 }
 
+const COLUMN = /^[a-z][a-z0-9_]{0,19}\.[a-z][a-z0-9_]{0,40}$/;
+
+/**
+ * (B2) Per la voce «nuove» di un promemoria: le misure entrate nella richiesta `r` dalla nascita della sua e-mail (`since`,
+ * una colonna) e dopo il primo invio della richiesta (quelle di prima le ha dette la prima e-mail). Tutte, qualunque sia il
+ * loro stato (`open` false: una misura già risposta non è più una novità), o solo quelle ancora da rispondere. Solo con la
+ * 0046 pronta.
+ */
+export function measureNewsCountSql(request: string, since: string, o: { open: boolean }): SqlFragment {
+  if (!ALIAS.test(request) || !COLUMN.test(since)) throw new Error("Alias non valido");
+  const open = o.open ? " AND nm.status = 'proposta'" : "";
+  return raw(`(SELECT count(*)::int FROM use_case_value_measures nm WHERE nm.request_id = ${request}.id${open} AND nm.asked_at >= ${since} AND nm.asked_at > ${request}.sent_at)`);
+}
+
 /** Una misura aperta nell'e-mail: il mese, la voce, il tipo, il lavoro, quando è entrata nella richiesta. */
 export interface OpenMeasureFact {
   month: MonthCode;
@@ -920,11 +934,15 @@ LIMIT 2000`),
   return todos;
 }
 
-/** (B2) Le ore di un mese della richiesta per l'e-mail: il primo beneficio «ore» (nell'ordine delle voci) e la sua unità. */
+/**
+ * (B2) Le ore di un mese della richiesta per l'e-mail: il primo beneficio «ore» (nell'ordine delle voci) e la sua unità.
+ * `news`: le misure ancora aperte entrate dopo la nascita dell'e-mail della voce («nuove»), contate nel database
+ * ({@link measureNewsCountSql}).
+ */
 export function emailMeasureOf(
   open: readonly OpenMeasureFact[],
   valueModel: unknown,
-  o: { onlyMeasures: boolean; emailCreatedAt: Date | null },
+  o: { onlyMeasures: boolean; news: number },
 ): { month: MonthCode; work: number | null; unit: string | null; open: number; only: boolean; news: number } | null {
   if (open.length === 0) return null;
   const model = parseValueModel(valueModel);
@@ -934,7 +952,6 @@ export function emailMeasureOf(
   const first = ofMonth.find((m) => m.kind === "ore") ?? null;
   const component = first ? model?.components.find((c) => c.key === first.benefit) : undefined;
   const unit = component && component.kind === "ore" ? shownUnit(component.unit ?? null) : null;
-  const created = o.emailCreatedAt;
-  const news = created ? open.filter((m) => m.askedAt !== null && m.askedAt.getTime() >= created.getTime()).length : 0;
+  const news = Number.isFinite(o.news) ? Math.max(0, Math.min(open.length, Math.trunc(o.news))) : 0;
   return { month, work: first ? first.work : null, unit, open: open.length, only: o.onlyMeasures, news };
 }

@@ -4,7 +4,7 @@ import { loadUserContext } from "@/lib/db/queries/uc-cases";
 import { loadSubprocessorAck } from "@/lib/db/queries/uc-subprocessors";
 import { lsDomainsOf, logReferentError, readReferentPerson, templateFilesStoreReady, type Env } from "@/lib/db/queries/use-case-referent-base";
 import { fillInQuestionsSql } from "@/lib/db/queries/use-case-template-files";
-import { emailMeasureOf, measureOnlySql, measureStoreReady, openMeasuresCountSql, openMeasuresJsonSql, openMeasuresOf } from "@/lib/db/queries/use-case-misura";
+import { emailMeasureOf, measureNewsCountSql, measureOnlySql, measureStoreReady, openMeasuresCountSql, openMeasuresJsonSql, openMeasuresOf } from "@/lib/db/queries/use-case-misura";
 import type { ReferentEmailTemplate, ReferentReminderKind, ReferentRequestStatus } from "@/lib/db/use-case-hub-referents-ddl";
 import { DISPATCH_LEASE_MINUTES, RETRY_DELAY_MINUTES, type DispatchEnv, type UcMailer } from "@/lib/uc/notify/dispatch";
 import { rowBool, rowDate, rowJson, rowNumber, rowString } from "@/lib/uc/sql/readiness";
@@ -70,7 +70,9 @@ function scopeOf(requestId: string | null): ReturnType<typeof ucSql> {
 
 /**
  * Le colonne di una richiesta per il motore; la voce del promemoria con il suo tipo. (Rilascio 8.3b) Con la 0046 (`measures`)
- * anche la misura del mese ancora da rispondere: conta in `open_items` come una domanda, e porta i fatti dell'e-mail.
+ * anche la misura del mese ancora da rispondere: conta in `open_items` come una domanda, e porta i fatti dell'e-mail. In una
+ * voce del promemoria, le novità dalla nascita della sua e-mail (`ie`) e dopo il primo invio della richiesta: le misure entrate
+ * (tutte, e quelle ancora aperte) e le domande aggiunte, perché una misura già risposta non sia più una novità.
  */
 function requestFactsSql(i: { emailId: string; template: ReferentEmailTemplate; requestId: string | null; workspaceId: string; templates: boolean; measures?: boolean }): UcStatement {
   const ws = cast(i.workspaceId, "uuid");
@@ -78,6 +80,10 @@ function requestFactsSql(i: { emailId: string; template: ReferentEmailTemplate; 
   const measureColumns = i.measures
     ? ucSql`, u.value_model, ${openMeasuresJsonSql("r")} AS open_measures, ${measureOnlySql("r")} AS measure_only`
     : raw(", NULL::jsonb AS value_model, '[]'::json AS open_measures, false AS measure_only");
+  const newsColumns = i.measures
+    ? ucSql`${measureNewsCountSql("r", "ie.created_at", { open: false })} AS measure_news, ${measureNewsCountSql("r", "ie.created_at", { open: true })} AS measure_news_open,
+  (SELECT count(*)::int FROM use_case_referent_request_items qi WHERE qi.request_id = r.id AND qi.added_at >= ie.created_at AND qi.added_at > r.sent_at) AS question_news`
+    : raw("NULL::int AS measure_news, 0 AS measure_news_open, 0 AS question_news");
   // («File da compilare») Quante domande hanno un file da compilare pulito: tutte quelle della richiesta per la prima
   // email, le nuove non ancora risposte per l'email «nuove». Senza la 0040: zero, senza leggere le tabelle.
   const fillIn = (items: ReturnType<typeof raw>) => (i.templates ? ucSql`${fillInQuestionsSql("r", items)} AS fill_in_questions` : raw("0 AS fill_in_questions"));
@@ -91,7 +97,7 @@ function requestFactsSql(i: { emailId: string; template: ReferentEmailTemplate; 
   const changed = ucSql`(r.sent_at IS NOT NULL AND NOT ${validLinkSql("r")}) AS address_changed`;
   if (i.template !== "promemoria") {
     return toStatement(ucSql`SELECT ${common}, ${changed}, ${openItems} AS open_items, 0 AS new_questions, NULL::text AS item_kind, false AS already_sent, ${fillIn(raw("TRUE"))}${measureColumns},
-  NULL::timestamptz AS item_created_at,
+  NULL::int AS measure_news, 0 AS measure_news_open, 0 AS question_news,
   (SELECT count(*)::int FROM use_case_referent_request_items x WHERE x.request_id = r.id AND x.answered_at >= (date_trunc('day', now() AT TIME ZONE 'Europe/Rome') AT TIME ZONE 'Europe/Rome'))
   + (SELECT count(*)::int FROM use_case_referent_checks xc WHERE xc.request_id = r.id AND xc.submitted_at >= (date_trunc('day', now() AT TIME ZONE 'Europe/Rome') AT TIME ZONE 'Europe/Rome')) AS answered_today
 FROM use_case_referent_requests r JOIN use_cases u ON u.id = r.use_case_id AND u.workspace_id = r.workspace_id
@@ -99,13 +105,14 @@ WHERE r.id = ${cast(i.requestId, "uuid")} AND r.workspace_id = ${ws}`);
   }
   return toStatement(ucSql`SELECT ${common}, ${changed}, ${openItems} AS open_items, it.new_questions, it.kind AS item_kind, it.clarifications, it.replies,
   ${fillIn(raw("x.follow_up AND x.answered_at IS NULL"))}${measureColumns},
-  (SELECT ie.created_at FROM use_case_referent_emails ie WHERE ie.id = it.email_id) AS item_created_at,
+  ${newsColumns},
   EXISTS (SELECT 1 FROM use_case_referent_email_items o JOIN use_case_referent_emails oe ON oe.id = o.email_id
           WHERE o.request_id = r.id AND o.kind = it.kind AND o.state = 'inviata' AND o.email_id <> it.email_id
             -- (Rilascio 6) Dopo una riapertura contano solo i promemoria partiti da lì.
             AND (r.reopened_at IS NULL OR oe.sent_at >= r.reopened_at)) AS already_sent,
   0 AS answered_today
 FROM use_case_referent_email_items it
+JOIN use_case_referent_emails ie ON ie.id = it.email_id
 JOIN use_case_referent_requests r ON r.id = it.request_id AND r.workspace_id = it.workspace_id
 JOIN use_cases u ON u.id = r.use_case_id AND u.workspace_id = r.workspace_id
 WHERE it.email_id = ${cast(i.emailId, "uuid")} AND it.workspace_id = ${ws} AND it.state = 'in_coda'
@@ -141,7 +148,9 @@ function requestFactsOf(r: UcRow): ReferentRequestFacts | null {
     openClarifications: rowNumber(r.open_clarifications) ?? 0,
     fillInQuestions: rowNumber(r.fill_in_questions) ?? 0,
     // (Rilascio 8.3b) La misura del mese ancora da rispondere: per il testo dell'e-mail.
-    measure: emailMeasureOf(openMeasuresOf(r.open_measures), rowJson(r.value_model), { onlyMeasures: rowBool(r.measure_only), emailCreatedAt: rowDate(r.item_created_at) }),
+    measure: emailMeasureOf(openMeasuresOf(r.open_measures), rowJson(r.value_model), { onlyMeasures: rowBool(r.measure_only), news: rowNumber(r.measure_news_open) ?? 0 }),
+    // (Rilascio 8.3b) Le novità di una voce «nuove»: una misura già risposta non è più una novità.
+    ...(kind === "nuove" && rowNumber(r.measure_news) !== null ? { news: { measures: rowNumber(r.measure_news) ?? 0, questions: rowNumber(r.question_news) ?? 0 } } : {}),
   };
 }
 

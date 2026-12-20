@@ -231,6 +231,13 @@ test("il ritorno indietro: le richieste vive con la sola misura si revocano in u
   assert.match(sql, /UPDATE use_case_referent_email_items SET state = 'tolta', drop_reason = 'revocata'/);
   assert.match(sql, /cancel_reason = 'nessuna_voce'/);
   assert.match(sql, /UPDATE use_case_value_measures SET status = 'senza_risposta', updated_at = now\(\) WHERE request_id = ANY \(ids\) AND status = 'proposta';/);
+  // (B6b) Nelle richieste che restano vive le novità in coda non contano più la misura: restano le domande aggiunte dalla
+  // nascita dell'e-mail (dopo il primo invio) e il filo; senza, la voce si toglie. Solo per ridurre: si può rilanciare.
+  assert.match(sql, /least\(it\.new_questions, it\.clarifications \+ it\.replies \+ \(SELECT count\(\*\) FROM use_case_referent_request_items qi\s+WHERE qi\.request_id = r\.id AND qi\.added_at >= e\.created_at AND qi\.added_at > r\.sent_at\)\) AS n/);
+  assert.match(sql, /WHERE it\.kind = 'nuove' AND it\.state = 'in_coda' AND e\.status IN \('in_coda', 'errore'\)\s+AND EXISTS \(SELECT 1 FROM use_case_value_measures m WHERE m\.request_id = r\.id AND m\.asked_at >= e\.created_at AND m\.asked_at > r\.sent_at\)/);
+  assert.match(sql, /drop_reason = CASE WHEN kept\.n > 0 THEN NULL ELSE 'solo_misura' END\s+FROM kept WHERE it\.email_id = kept\.email_id AND it\.request_id = kept\.request_id AND kept\.n < it\.new_questions;/);
+  assert.match(sql, /AND \(y\.request_id = ANY \(ids\) OR y\.drop_reason = 'solo_misura'\)\);/);
+  assert.ok(sql.indexOf("'solo_misura' END") < sql.indexOf("cancel_reason = 'nessuna_voce'"), "prima le voci, poi i promemoria rimasti senza");
   // Nessun dato cancellato: si revoca e si annulla, le righe restano.
   assert.doesNotMatch(sql, /\bDELETE\b|\bDROP\b|\bTRUNCATE\b/);
 });

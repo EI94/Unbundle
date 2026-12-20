@@ -1,0 +1,252 @@
+import test, { after, before } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomBytes, randomUUID } from "node:crypto";
+import * as nodeModule from "node:module";
+
+/** `module.registerHooks` di Node 24 (i tipi di @types/node del progetto non lo hanno ancora). */
+type ResolveResult = { url: string; shortCircuit?: boolean };
+const { registerHooks } = nodeModule as unknown as {
+  registerHooks(hooks: { resolve?(specifier: string, context: object, nextResolve: (specifier: string, context: object) => ResolveResult): ResolveResult }): void;
+};
+
+// La misura del mese nei casi limite (rilascio 8.3b, le correzioni B6b delle revisioni, sezione «Misura del mese»), sul
+// database del pacchetto: la misura dentro una richiesta viva e le sue e-mail, le richieste che si completano, il ritorno
+// indietro. Ogni use case ha il suo referente (una persona sola per use case: le e-mail di una persona stanno insieme).
+//
+// - Con scripts/use-case-test/run-db-tests.mjs (HUB_TEST_ISOLATED=true, database hub_<id> su 127.0.0.1). Nessuna e-mail vera
+//   (mailer finto). Dati sintetici, creati e cancellati qui: i casi sono `XL-…`.
+const url = process.env.DATABASE_URL;
+const enabled = process.env.HUB_TEST_ISOLATED === "true" && Boolean(url);
+if (enabled) {
+  const parsed = new URL(url!);
+  if (parsed.hostname !== "127.0.0.1" || process.env.UC_TEST_DATABASE_URL !== url) {
+    throw new Error("Hub DB tests need a loopback DATABASE_URL equal to UC_TEST_DATABASE_URL");
+  }
+  if (!/^\/hub_[a-z0-9][a-z0-9_]{0,39}$/.test(parsed.pathname)) {
+    throw new Error("Run this suite only on a package database hub_<id>");
+  }
+  if ((globalThis.fetch as { name?: string }).name !== "localNeonFetch") {
+    throw new Error("Preload scripts/uc-test/local-neon.cjs to reach the local test database");
+  }
+}
+const opts = { skip: !enabled };
+
+type Row = Record<string, unknown>;
+type Mail = import("../../uc/notify/dispatch.ts").OutgoingEmail;
+type Ctx = import("../../use-cases/service.ts").WriteContext;
+let q: (text: string, params?: unknown[]) => Promise<Row[]>;
+let exec: import("../uc-executor.ts").UcExecutor;
+let misura: typeof import("./use-case-misura.ts");
+let referents: typeof import("./use-case-referents.ts");
+let dispatch: typeof import("./use-case-referent-dispatch.ts");
+
+const suffix = randomBytes(3).toString("hex");
+const SUFFIX = suffix.toUpperCase();
+const BASE = "http://localhost:3000";
+const storageDir = mkdtempSync(join(tmpdir(), "misura-limiti-"));
+const ids = { org: randomUUID(), ws: randomUUID(), template: randomUUID(), lead: randomUUID(), reviewer: randomUUID() };
+const COMPANY = "Cliente limiti";
+const EMAIL = { lead: `responsabile.limiti.${suffix}@ls.test`, reviewer: `revisora.limiti.${suffix}@cliente.test` };
+const ENV: Record<string, string | undefined> = {
+  USE_CASE_HUB_WORKSPACES: "",
+  UC_LS_EMAIL_DOMAINS: "ls.test",
+  RESEND_API_KEY: "re_test_finto",
+  UC_EMAIL_FROM: "Lateral Space via Unbundle <test@example.test>",
+  NEXT_PUBLIC_APP_URL: BASE,
+  UC_LOCAL_STORAGE_DIR: storageDir,
+};
+const ENV_KEYS = ["USE_CASE_HUB_WORKSPACES", "UC_LS_EMAIL_DOMAINS", "NEXT_PUBLIC_APP_URL", "UC_LOCAL_STORAGE_DIR", "UC_SECRET", "VERCEL_ENV", "USE_CASE_REFERENTS"] as const;
+const envBefore = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
+
+/** Il primo giorno lavorativo di gennaio 2027, in orario d'ufficio: si prepara e si chiede dicembre. */
+const NOW_DEC = new Date("2027-01-04T10:00:00+01:00");
+const MODEL = { v: 1, primary: "tempo", components: [{ key: "registrare", lever: "tempo", label: "Registrare le fatture", confidence: "ipotesi", kind: "ore", volumeYear: 12000, unit: "fatture", minutesPerUnit: 12, automatablePct: 90 }] };
+const ME = { mese: "2026-12", beneficio: "registrare" } as const;
+
+function fakeMailer() {
+  const outbox: Mail[] = [];
+  return { outbox, async send(m: Mail) { outbox.push(m); return { ok: true as const }; } };
+}
+
+/** Uno use case con l'agente al lavoro: il dossier «In rodaggio» da ottobre, il referente con la 5.1 inviata, le esecuzioni di dicembre. */
+interface Case {
+  useCase: string;
+  caseId: string;
+  contact: string;
+  email: string;
+  star: string;
+  /** La richiesta viva al referente, con una domanda aperta, partita da giorni (se c'è). */
+  live: string | null;
+  need: string | null;
+}
+const cases: Record<string, Case> = {};
+let seq = 0;
+
+async function addCase(key: string, o: { live: boolean; checked?: number }): Promise<Case> {
+  seq++;
+  const c: Case = { useCase: randomUUID(), caseId: randomUUID(), contact: randomUUID(), email: `referente.${key}.${suffix}@cliente.test`, star: randomUUID(), live: o.live ? randomUUID() : null, need: o.live ? randomUUID() : null };
+  const code = `XL-${String(1000 + seq * 7 + Math.floor(Math.random() * 7)).padStart(4, "0")}`;
+  await q(`INSERT INTO use_cases (id, workspace_id, title, code, value_model) VALUES ($1, $2, $3, $4, $5::jsonb)`, [c.useCase, ids.ws, `Fatture ${key}`, code, JSON.stringify(MODEL)]);
+  await q(
+    `INSERT INTO uc_cases (id, workspace_id, organization_id, portfolio_use_case_id, template_id, template_version, code, title, status, setup_completed_at)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '1.0.0', $6, 'Dossier di prova limiti', 'stabilizzazione', now())`,
+    [c.caseId, ids.ws, ids.org, c.useCase, ids.template, `XD-${SUFFIX}-${c.caseId.slice(0, 4).toUpperCase()}`],
+  );
+  await q(`INSERT INTO uc_case_members (case_id, user_id, role) VALUES ($1, $2, 'ls_lead')`, [c.caseId, ids.lead]);
+  // Il primo «In rodaggio», a ottobre: le esecuzioni di dicembre contano tutte.
+  await q(
+    `INSERT INTO uc_events (workspace_id, case_id, actor_type, event_type, target_type, target_id, from_state, to_state, payload, created_at)
+     VALUES ($1, $2, 'sistema', 'caso.stato_cambiato', 'caso', $2, 'collaudo', 'stabilizzazione', '{}'::jsonb, '2026-10-01T10:00:00Z')`,
+    [ids.ws, c.caseId],
+  );
+  await q(`INSERT INTO uc_contacts (id, workspace_id, display_name, email) VALUES ($1, $2, $3, $4)`, [c.contact, ids.ws, `Referente ${key}`, c.email]);
+  // R*: la richiesta al referente, completata, con la 5.1 inviata il 15/10 («Sì», 12 minuti per fattura).
+  await q(
+    `INSERT INTO use_case_referent_requests (id, workspace_id, use_case_id, contact_id, requester_name, status, created_at, expires_at, completed_at)
+     VALUES ($1, $2, $3, $4, 'Il team di prova', 'completata', now() - interval '90 days', now() - interval '60 days', now() - interval '80 days')`,
+    [c.star, ids.ws, c.useCase, c.contact],
+  );
+  await q(`INSERT INTO use_case_referent_checks (request_id, workspace_id, use_case_id, confirm, benefits, submitted_at) VALUES ($1, $2, $3, 'si', true, '2026-10-15T10:00:00Z')`, [c.star, ids.ws, c.useCase]);
+  await q(
+    `INSERT INTO use_case_referent_check_benefits (request_id, component_key, workspace_id, position, kind, label, team_volume_year, team_minutes, answer)
+     VALUES ($1, 'registrare', $2, 1, 'ore', 'Registrare le fatture', 12000, 12, 'si')`,
+    [c.star, ids.ws],
+  );
+  if (c.live && c.need) {
+    await q(`INSERT INTO use_case_needs (id, workspace_id, type, title, status) VALUES ($1, $2, 'requisito', 'Da dove arrivano le fatture', 'chiesta')`, [c.need, ids.ws]);
+    await q(`INSERT INTO use_case_need_links (need_id, use_case_id) VALUES ($1, $2)`, [c.need, c.useCase]);
+    await q(
+      `INSERT INTO use_case_referent_requests (id, workspace_id, use_case_id, contact_id, requester_name, status, created_at, expires_at, sent_at, last_email_at)
+       VALUES ($1, $2, $3, $4, 'Giulia Team', 'inviata', now() - interval '12 days', now() + interval '10 days', now() - interval '10 days', now() - interval '10 days')`,
+      [c.live, ids.ws, c.useCase, c.contact],
+    );
+    await q(`INSERT INTO use_case_referent_request_items (request_id, need_id, workspace_id, position, question, added_at) VALUES ($1, $2, $3, 1, 'Da dove arrivano le fatture', now() - interval '12 days')`, [
+      c.live,
+      c.need,
+      ids.ws,
+    ]);
+  }
+  // Le esecuzioni di dicembre: tutte controllate da una persona.
+  await q(
+    `INSERT INTO use_case_agent_runs (workspace_id, use_case_id, outcome, duration_ms, occurred_at, step, human_outcome, human_outcome_at)
+     SELECT $1::uuid, $2::uuid, 'fatto', 1000, '2026-12-14T10:00:00+01:00'::timestamptz + (g * interval '1 hour'), '2_approva_una_persona', 'accettata', '2026-12-15T10:00:00+01:00'
+     FROM generate_series(1, $3::int) AS g`,
+    [ids.ws, c.useCase, o.checked ?? 20],
+  );
+  cases[key] = c;
+  return c;
+}
+
+const as = (userId: string, role: string): Ctx => ({ workspaceId: ids.ws, actor: { userId, role, isLateralSpace: false, kind: "persona" }, channel: "pagina" }) as Ctx;
+const answer = (c: Case, requestId: string) => misura.saveMeasureAnswer(exec, { workspaceId: ids.ws, useCaseId: c.useCase, requestId }, { ...ME, risposta: "si", minutiAdesso: 4 }, NOW_DEC);
+const newsItem = async (requestId: string) =>
+  (await q(`SELECT it.kind, it.state, it.drop_reason, it.new_questions, e.status, e.cancel_reason FROM use_case_referent_email_items it JOIN use_case_referent_emails e ON e.id = it.email_id
+     WHERE it.request_id = $1 AND it.kind = 'nuove'`, [requestId]))[0];
+
+before(async () => {
+  if (!enabled) return;
+  const stub = (source: string) => `data:text/javascript,${encodeURIComponent(source)}`;
+  const stubs: Record<string, string> = {
+    "next/cache": stub("export function revalidatePath() {}\nexport function revalidateTag() {}\nexport function unstable_cache(fn) { return fn; }\nexport function unstable_noStore() {}"),
+    "next/server": stub("export function after(task) { (globalThis.__misuraLimitiAfter ??= []).push(task); }"),
+  };
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (Object.hasOwn(stubs, specifier)) return { url: stubs[specifier], shortCircuit: true };
+      return nextResolve(specifier, context);
+    },
+  });
+  ENV.USE_CASE_HUB_WORKSPACES = ids.ws;
+  process.env.USE_CASE_HUB_WORKSPACES = ids.ws;
+  process.env.UC_LS_EMAIL_DOMAINS = "ls.test";
+  process.env.NEXT_PUBLIC_APP_URL = BASE;
+  process.env.UC_LOCAL_STORAGE_DIR = storageDir;
+  delete process.env.USE_CASE_REFERENTS;
+  delete process.env.VERCEL_ENV;
+  delete process.env.UC_SECRET;
+
+  const { neon } = await import("@neondatabase/serverless");
+  const sql = neon(url!);
+  q = (text, params = []) => sql.query(text, params) as Promise<Row[]>;
+  await (await import("../ensure-schema.ts")).ensureDbSchema();
+  exec = (await import("../uc-executor.ts")).ucExecutorForUrl(url!);
+  misura = await import("./use-case-misura.ts");
+  referents = await import("./use-case-referents.ts");
+  dispatch = await import("./use-case-referent-dispatch.ts");
+  assert.equal(await misura.measureStoreReady(exec), true, "la 0046 c'è");
+
+  await q(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'Organizzazione limiti', $2)`, [ids.org, `org-limiti-${suffix}`]);
+  await q(`INSERT INTO workspaces (id, organization_id, name) VALUES ($1, $2, $3)`, [ids.ws, ids.org, COMPANY]);
+  await q(`INSERT INTO workspace_scoring_models (workspace_id, config) VALUES ($1, $2::jsonb)`, [ids.ws, JSON.stringify({ valueParams: { hourlyCostEur: 40 } })]);
+  for (const [id, email, name, role] of [
+    [ids.lead, EMAIL.lead, "Luca Responsabile", "contributor"],
+    [ids.reviewer, EMAIL.reviewer, "Rita Revisora", "transformation_lead"],
+  ]) {
+    await q(`INSERT INTO users (id, email, name, email_verified) VALUES ($1, $2, $3, now())`, [id, email, name]);
+    await q(`INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES ($1::uuid, $2::uuid, $3::member_role)`, [ids.ws, id, role]);
+  }
+  await q(
+    `INSERT INTO uc_templates (id, key, version, name, archetype, definition, definition_hash)
+     VALUES ($1::uuid, $2, '1.0.0', 'Template di prova limiti', 'prova', '{"confidential": false}'::jsonb, $3)`,
+    [ids.template, `prova.limiti_${suffix}`, randomBytes(32).toString("hex")],
+  );
+  await q(`INSERT INTO uc_subprocessor_acks (workspace_id, list_version, statement_text, declared_by_user_id, declared_by_role) VALUES ($1::uuid, '2026-10', 'Autorizzazione di prova', $2::uuid, 'transformation_lead')`, [
+    ids.ws,
+    ids.reviewer,
+  ]);
+  // (B2-2) La misura entra nella richiesta viva: risposta prima che parta la novità; con una domanda aggiunta dopo.
+  await addCase("novita", { live: true });
+  await addCase("mista", { live: true });
+
+  // Il cron di dicembre: prepara e chiede (le misure entrano nelle richieste vive, le novità sono in coda).
+  await misura.runMeasureCron(exec, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"] });
+});
+
+after(async () => {
+  for (const key of ENV_KEYS) {
+    const value = envBefore[key];
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  rmSync(storageDir, { recursive: true, force: true });
+  if (!enabled) return;
+  await q(`DELETE FROM workspaces WHERE id = $1`, [ids.ws]);
+  await q(`DELETE FROM uc_templates WHERE id = $1`, [ids.template]);
+  await q(`DELETE FROM organizations WHERE id = $1`, [ids.org]);
+  await q(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [[ids.lead, ids.reviewer]]);
+});
+
+test("(B2-2) la misura entrata in una richiesta viva e risposta prima che parta la novità: la voce «nuove» si toglie, nessuna e-mail", opts, async () => {
+  const c = cases.novita;
+  assert.deepEqual(await newsItem(c.live!), { kind: "nuove", state: "in_coda", drop_reason: null, new_questions: 1, status: "in_coda", cancel_reason: null }, "la novità della misura in coda");
+  const answered = await answer(c, c.live!);
+  assert.ok(answered.ok, JSON.stringify(answered));
+  assert.equal((await q(`SELECT status FROM use_case_referent_requests WHERE id = $1`, [c.live]))[0].status, "inviata", "la domanda è ancora aperta");
+  const mailer = fakeMailer();
+  await dispatch.dispatchReferentEmails({ requestId: c.live, env: ENV, mailer, sendIntervalMs: 0, now: NOW_DEC });
+  assert.deepEqual(mailer.outbox.map((m) => m.text), [], "mai «Giulia Team ha aggiunto una domanda»");
+  // L'e-mail aveva solo questa voce: si annulla, e la voce con lei.
+  assert.deepEqual(await newsItem(c.live!), { kind: "nuove", state: "tolta", drop_reason: "nessuna_voce", new_questions: 1, status: "annullata", cancel_reason: "nessuna_voce" });
+});
+
+test("(B2-2) una domanda aggiunta dopo la misura, e la misura già risposta: la novità è la domanda sola", opts, async () => {
+  const c = cases.mista;
+  const need = randomUUID();
+  await q(`INSERT INTO use_case_needs (id, workspace_id, type, title, status) VALUES ($1, $2, 'requisito', 'Quante fatture arrivano al giorno', 'da_chiedere')`, [need, ids.ws]);
+  await q(`INSERT INTO use_case_need_links (need_id, use_case_id) VALUES ($1, $2)`, [need, c.useCase]);
+  const [{ version }] = await q(`SELECT version FROM use_case_referent_requests WHERE id = $1`, [c.live]);
+  const added = await referents.addToReferentRequest(as(ids.reviewer, "transformation_lead"), c.useCase, c.live!, Number(version), { needIds: [need] }, { env: ENV, now: NOW_DEC });
+  assert.ok(added.ok, JSON.stringify(added));
+  assert.equal((await newsItem(c.live!))?.new_questions, 2, "la misura e la domanda nella stessa novità");
+  assert.ok((await answer(c, c.live!)).ok);
+  const mailer = fakeMailer();
+  await dispatch.dispatchReferentEmails({ requestId: c.live, env: ENV, mailer, sendIntervalMs: 0, now: NOW_DEC });
+  assert.equal(mailer.outbox.length, 1);
+  const [m] = mailer.outbox;
+  assert.equal(m.to, c.email);
+  assert.match(m.text, /Giulia Team ha aggiunto una domanda sul caso d'uso «Fatture mista»/);
+  assert.doesNotMatch(m.text, /2 domande|novità|misura/);
+});
