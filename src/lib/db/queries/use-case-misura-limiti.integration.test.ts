@@ -244,6 +244,8 @@ before(async () => {
   await addCase("filo", { live: true });
   // (B2-4) Una richiesta con la sola misura che «Chiedi di nuovo» svuota.
   await addCase("svuotata", { live: false });
+  // (B2-8) Una richiesta con la sola misura: il filo chiuso anche sul server.
+  await addCase("solo-misura", { live: false });
 
   // Il cron di dicembre: prepara e chiede (le misure entrano nelle richieste vive, le novità sono in coda).
   await misura.runMeasureCron(exec, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"] });
@@ -439,4 +441,25 @@ test("(B2-7) «lo avevi confermato il …» solo a chi ha confermato i minuti: i
   // A chi li ha confermati il giorno resta (lo stesso referente: la richiesta viva della prima prova).
   const [own] = await q(`SELECT to_char(minutes_before_on, 'YYYY-MM-DD') AS confirmed_on FROM use_case_value_measures WHERE use_case_id = $1`, [cases.novita.useCase]);
   assert.equal(own.confirmed_on, "2026-10-15");
+});
+
+test("(B2-8) una richiesta della misura non apre il filo: «Ho un dubbio» si rifiuta sul server, anche quando «Chiedi di nuovo» l'ha svuotata", opts, async () => {
+  const only = cases["solo-misura"];
+  const [request] = await q(`SELECT DISTINCT request_id FROM use_case_value_measures WHERE use_case_id = $1 AND month = '2026-12'`, [only.useCase]);
+  const link = await linkFor(only, String(request.request_id));
+  const view = await pub.loadReferentAskView(link, { env: ENV, now: new Date() });
+  assert.equal(view.thread.open, false, "la pagina non ha «Scrivi al team»");
+  const doubt = await thread.postReferentDoubt(link, { anchor: "generale", text: "Che cosa vuol dire controllate?" }, new Date());
+  assert.deepEqual(doubt.ok ? null : doubt.code, "domanda_non_disponibile", "il server lo rifiuta");
+  // La richiesta di «svuotata» (B2-4): senza misure, senza domande, senza conferma. Il filo resta chiuso.
+  const emptied = cases.svuotata;
+  const [old] = await q(
+    `SELECT r.id FROM use_case_referent_requests r WHERE r.use_case_id = $1 AND r.id <> $2 AND NOT EXISTS (SELECT 1 FROM use_case_value_measures m WHERE m.request_id = r.id)`,
+    [emptied.useCase, emptied.star],
+  );
+  const emptiedLink = await linkFor(emptied, String(old.id));
+  assert.equal((await pub.loadReferentAskView(emptiedLink, { env: ENV, now: new Date() })).thread.open, false);
+  const late = await thread.postReferentDoubt(emptiedLink, { anchor: "generale", text: "C'è ancora qualcosa da fare?" }, new Date());
+  assert.deepEqual(late.ok ? null : late.code, "domanda_non_disponibile");
+  assert.equal((await q(`SELECT count(*)::int AS n FROM use_case_referent_messages WHERE request_id = ANY($1::uuid[])`, [[request.request_id, old.id]]))[0].n, 0, "nessun messaggio scritto");
 });

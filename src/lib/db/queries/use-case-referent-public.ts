@@ -475,7 +475,9 @@ export async function loadReferentAskView(link: ReferentLink, o: { env: Env; now
   if (!facts) throw new Error("richiesta_mancante");
   // (Rilascio 8.3b) La misura del mese della richiesta: si dà, o si cambia, finché la richiesta è attiva. Senza la 0046, niente.
   const measures = await referentMeasureViews(executor, link, { active: facts.active && facts.expiresAt.getTime() > o.now.getTime(), valueModel: facts.valueModel });
-  const measureOnly = measures.length > 0 && facts.items.length === 0 && facts.check === null;
+  // (B6b) Una richiesta della misura resta tale anche quando «Chiedi di nuovo» le ha ripreso le misure: nessuna domanda,
+  // nessuna conferma (`measureOnlySql`, la stessa regola del server di «Ho un dubbio»).
+  const measureOnly = facts.items.length === 0 && facts.check === null && (measures.length > 0 || (await measureStoreReady(executor)));
   const items: PublicItemRow[] = facts.items.map((i) => {
     const draft = facts.answers.find((a) => a.needId === i.needId && a.status === "bozza") ?? null;
     const answer = facts.answers.find((a) => a.needId === i.needId && a.status === "inviata") ?? null;
