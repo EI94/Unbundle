@@ -244,9 +244,11 @@ test("(8.3a, revisione) l'agente non legge ancora lo stato: le righe di fermo, r
 });
 
 test("(8.3b) la misura del mese porta al capitolo «Valore» della scheda; la proposta di miglioramento alla coda, nel pannello «Ricette»; mai a «Solo questo use case»", () => {
-  assert.deepEqual([...VALORE_NOTICE_KINDS], ["misura", "miglioramento"]);
+  assert.deepEqual([...VALORE_NOTICE_KINDS], ["misura", "miglioramento", "misura_non_so"]);
   assert.equal(noticeHref(WS, { kind: "misura", useCaseId: UC }), `/dashboard/${WS}/use-cases/${UC}?capitolo=valore`);
   assert.equal(noticeHref(WS, { kind: "miglioramento", useCaseId: UC }), `/dashboard/${WS}/agent-factory?apri=ricette`);
+  // (B6b) «Non so» non porta un valore misurato: la campanella porta a «Misura del mese», nel progetto dell'agente.
+  assert.equal(noticeHref(WS, { kind: "misura_non_so", useCaseId: UC }), `/dashboard/${WS}/use-cases/${UC}/progetto#misura`);
   for (const kind of VALORE_NOTICE_KINDS) {
     assert.ok(CASE_TEAM_BELL_KINDS.includes(kind), `${kind}: per il ruolo nel caso, anche a chi non rivede il portafoglio`);
     // La misura porta gli euro, che «Solo questo use case» non vede; la proposta chiede una revisione di Lateral Space.
@@ -262,5 +264,10 @@ test("(8.3b) la misura del mese porta al capitolo «Valore» della scheda; la pr
   assert.deepEqual([row("miglioramento").title, row("miglioramento").description], [
     "Una proposta di miglioramento",
     "È una pull request da rivedere: la approva una persona di Lateral Space diversa da chi l'ha aperta. È nelle «Ricette» dell'Agent Factory.",
+  ]);
+  // (B6b) Il referente ha risposto «Non so»: il suo testo, mai «il valore misurato è nella scheda».
+  assert.deepEqual([row("misura_non_so").title, row("misura_non_so").description], [
+    "La misura del mese",
+    "Il referente ha risposto «Non so» sulla misura. Lo stato del mese è in «Misura del mese», nel progetto.",
   ]);
 });

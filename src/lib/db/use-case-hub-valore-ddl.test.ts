@@ -215,13 +215,14 @@ test("i CHECK sono il vocabolario: stati, tipi, ambiti, mesi, chiavi; una misura
   assert.ok(IMPROVEMENT_REPO_RE.test("Voltaen/agent-factory-modello") && !IMPROVEMENT_REPO_RE.test("https://github.com/a/b") && !IMPROVEMENT_REPO_RE.test("solo-nome"));
 });
 
-test("la campanella: i due tipi nuovi, al massimo 16 caratteri, dopo quelli della 0045; il ritorno indietro li toglie", () => {
-  assert.deepEqual([...VALORE_NOTICE_KINDS], ["misura", "miglioramento"]);
+test("la campanella: i tre tipi nuovi, al massimo 16 caratteri, dopo quelli della 0045; il ritorno indietro li toglie", () => {
+  // (B6b) `misura_non_so`: la risposta «Non so» ha il suo testo (non porta un valore misurato).
+  assert.deepEqual([...VALORE_NOTICE_KINDS], ["misura", "miglioramento", "misura_non_so"]);
   for (const kind of VALORE_NOTICE_KINDS) assert.ok(kind.length <= 16, kind);
   assert.deepEqual([...USE_CASE_NOTIFICATION_KINDS_0046], [...USE_CASE_NOTIFICATION_KINDS_0045, ...VALORE_NOTICE_KINDS]);
   const widening = VALORE_DDL[VALORE_DDL.length - 1];
   for (const kind of USE_CASE_NOTIFICATION_KINDS_0046) assert.ok(widening.includes(`'${kind}'`), kind);
-  assert.equal(VALORE_ROLLBACK_SWEEP_SQL, "DELETE FROM use_case_notifications WHERE kind IN ('misura', 'miglioramento');");
+  assert.equal(VALORE_ROLLBACK_SWEEP_SQL, "DELETE FROM use_case_notifications WHERE kind IN ('misura', 'miglioramento', 'misura_non_so');");
 });
 
 test("il ritorno indietro: le richieste vive con la sola misura si revocano in un blocco solo, con link, coda e misure", () => {

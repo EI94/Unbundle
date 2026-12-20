@@ -7,7 +7,8 @@
  *   mentre scrive i minuti), la sua risposta e se la può ancora dare o cambiare.
  * - {@link measurePanelView}: «Esercizio» › «Misura del mese» nel progetto dell'agente («Marzo: 1.860 ore in meno, confermate
  *   il 03/04 · Febbraio: aspetta la risposta», con «Chiedi di nuovo» a chi può usare «Chiedi al referente»). Ore e stati;
- *   gli euro solo a chi vede già gli euro dello use case.
+ *   gli euro solo a chi vede già gli euro dello use case. (B6b) Senza referente della misura, la riga che lo dice e, a chi
+ *   può chiedere, la prima richiesta del mese che aspetta (`firstAsk`): il referente si sceglie qui, non più dalla scheda.
  * - {@link cliMeasurePayload}: `GET /api/cli/misura` (`CliMisuraResponse`).
  * - (B2) L'unità della voce («richieste») passa lo stesso filtro delle frasi che il referente vede (`shortTextIsShown`, i
  *   controlli dei titoli): se non passa, «volte». Il singolare («per richiesta») è sicuro solo per i plurali in -e: per gli
@@ -105,6 +106,8 @@ export function referentMeasureView(row: ValueMeasureRow, benefit: BenefitToMeas
 /** Una riga del pannello: un mese, la somma dei suoi benefici. */
 export interface MeasurePanelMonth {
   month: MonthCode;
+  /** (B6b) «marzo»: il mese nelle frasi del selettore. */
+  monthLabel: string;
   /** «Marzo: 1.860 ore in meno, confermate il 03/04» oppure «Febbraio: aspetta la risposta». */
   text: string;
   /** Lo stato del mese: `confermata` se almeno un beneficio conta, se no il più indietro. */
@@ -121,8 +124,13 @@ export interface MeasurePanelView {
   title: string;
   /** Dal mese più recente, al massimo 6. */
   months: MeasurePanelMonth[];
-  /** «Nessun referente per la misura: indicalo dalla scheda.», o null. */
+  /** «Nessun referente per la misura.», o null. */
   noReferent: string | null;
+  /**
+   * (B6b) La prima richiesta, a chi può usare «Chiedi al referente»: lo use case non ha un referente della misura e un mese
+   * aspetta di essere chiesto (righe «proposta» mai chieste). Il pulsante bordato «Indica il referente» apre il selettore.
+   */
+  firstAsk: { month: MonthCode; monthLabel: string } | null;
 }
 
 /** I mesi del pannello, al massimo. */
@@ -175,6 +183,7 @@ export function measurePanelView(rows: readonly ValueMeasureRow[], viewer: { see
         : fillMeasureText(s.status === "senza_risposta" ? P.unanswered : s.status === "non_so" ? P.dontKnow : P.waiting, { Mese });
       return {
         month,
+        monthLabel: monthName(month),
         text,
         status: s.status,
         hours: s.hours === null ? null : roundHours(s.hours),
@@ -183,7 +192,14 @@ export function measurePanelView(rows: readonly ValueMeasureRow[], viewer: { see
         canAskAgain: viewer.canAsk && !s.counted && (s.status === "senza_risposta" || s.status === "non_so"),
       };
     });
-  return { title: P.title, months, noReferent: viewer.hasReferent ? null : MEASURE_TEXT.todo.noReferent };
+  // (B6b) Il mese più recente con righe mai chieste: aspetta un referente (il giro del cron lo chiede appena ce n'è uno).
+  const waiting = viewer.hasReferent || !viewer.canAsk ? null : (monthsOf(rows).find(({ rows: list }) => list.some((r) => r.status === "proposta" && r.requestId === null && r.askedAt === null))?.month ?? null);
+  return {
+    title: P.title,
+    months,
+    noReferent: viewer.hasReferent ? null : P.noReferent,
+    firstAsk: waiting ? { month: waiting, monthLabel: monthName(waiting) } : null,
+  };
 }
 
 // ─── `GET /api/cli/misura` ───────────────────────────────────────────

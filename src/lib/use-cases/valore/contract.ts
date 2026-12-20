@@ -91,8 +91,9 @@ export interface MeasuredValue {
 /**
  * Le voci di «Da fare per te» della 8.3b, con chi le produce:
  * - `valore_misura` (B2, al responsabile del caso): «XX-0049 · La misura di marzo non ha risposta da 2 mesi: chiedila di
- *   nuovo, o a un altro referente.»;
- * - `valore_referente` (B2, al responsabile): «XX-0049 · Nessun referente per la misura: indicalo dalla scheda.»;
+ *   nuovo, o cambia referente.»;
+ * - `valore_referente` (B2, al responsabile): «XX-0049 · Nessun referente per la misura: indicalo in «Misura del mese».» (B6b:
+ *   dopo la realizzazione la scheda non sceglie più il referente; la voce porta a «Misura del mese»);
  * - `valore_costo` (B3, al responsabile): «XX-0049 · Il costo vero è il 40 % sopra la stima da 2 mesi: aggiorna «Benefici
  *   e costi».»;
  * - `valore_migliora` (B5, a chi costruisce il caso): «XX-0049 · 37 fallimenti dello stesso giudice in 2 settimane: lancia

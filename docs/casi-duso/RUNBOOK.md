@@ -1276,7 +1276,7 @@ END $$;
 2. Poi (e di nuovo subito dopo il Promote) la campanella, che il codice di prima non sa scrivere:
 
 ```sql
-DELETE FROM use_case_notifications WHERE kind IN ('misura', 'miglioramento');
+DELETE FROM use_case_notifications WHERE kind IN ('misura', 'miglioramento', 'misura_non_so');
 ```
 
 3. Promote del deploy di prima, un passo su Vercel. Subito dopo, di nuovo il passo 1 e il passo 2. Le tabelle e la colonna restano: il codice di prima non le legge. Le card tornano alle stime; il «Programma» torna a contare come «misurato» solo la realizzazione.

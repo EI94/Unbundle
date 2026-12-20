@@ -13,7 +13,7 @@
 --     cercano le letture): repository, numero, che cosa propone, dove tocca (caso, famiglia, modello), workspace e use case
 --     quando ci sono, stato e date, l'avviso dopo 5 giorni lavorativi. Nessuna colonna sulla persona;
 -- poi program_settings.usd_eur_rate (il cambio da USD a euro che scrive solo Lateral Space), con il vincolo cercato per
--- nome; per ultimo, sotto il lock della 0025, i due tipi nuovi della campanella (misura, miglioramento).
+-- nome; per ultimo, sotto il lock della 0025, i tre tipi nuovi della campanella (misura, miglioramento, misura_non_so).
 -- Solo aggiunte: nessun dato scritto, nessuna colonna cambiata, nessun CHECK più stretto. Il codice di prima ignora tabelle,
 -- colonne e tipi nuovi. Tutto si cancella con lo use case e con il workspace (ON DELETE CASCADE).
 -- Scritta a mano, idempotente. In produzione la applica il self-heal dell'app al primo avvio dopo il deploy (mai da
@@ -113,7 +113,7 @@ SELECT pg_advisory_xact_lock(hashtext('unbundle:use-case-alerts-ddl'));
 
 DO $$
 DECLARE
-  wanted text[] := ARRAY['risposte', 'documenti', 'senza_risposta', 'complete', 'pronto', 'fornitori', 'domanda', 'da_rivedere', 'progetto_appr', 'strumento_nuovo', 'pacchetto_nuovo', 'progetto_ok', 'modifica_chiesta', 'ok_decaduto', 'domanda_agente', 'compito_chiesto', 'compito_passato', 'compito_fermo', 'compiti_pronti', 'pr_da_rivedere', 'compito_proposto', 'banco_consiglio', 'evals_in_calo', 'contesto_nuovo', 'dalla_call', 'allarme', 'agente_fermo', 'agente_acceso', 'gradino_pronto', 'gradino_chiesto', 'gradino_nuovo', 'gradino_modifica', 'prova_finita', 'misura', 'miglioramento']::text[];
+  wanted text[] := ARRAY['risposte', 'documenti', 'senza_risposta', 'complete', 'pronto', 'fornitori', 'domanda', 'da_rivedere', 'progetto_appr', 'strumento_nuovo', 'pacchetto_nuovo', 'progetto_ok', 'modifica_chiesta', 'ok_decaduto', 'domanda_agente', 'compito_chiesto', 'compito_passato', 'compito_fermo', 'compiti_pronti', 'pr_da_rivedere', 'compito_proposto', 'banco_consiglio', 'evals_in_calo', 'contesto_nuovo', 'dalla_call', 'allarme', 'agente_fermo', 'agente_acceso', 'gradino_pronto', 'gradino_chiesto', 'gradino_nuovo', 'gradino_modifica', 'prova_finita', 'misura', 'miglioramento', 'misura_non_so']::text[];
   current_def text;
   current_valid boolean;
   allowed text[];

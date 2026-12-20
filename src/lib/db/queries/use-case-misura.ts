@@ -31,9 +31,13 @@
  *   stima del team. (B6b) Il giorno («lo avevi confermato il …») resta solo quando la misura si chiede a chi ha confermato
  *   quella voce quel giorno (`attachSql`): a un referente nuovo i minuti arrivano senza. **I minuti di adesso:** quelli
  *   dell'ultimo mese che conta della stessa voce; la prima volta nessuno.
- * - **Il referente:** la persona della richiesta al referente più recente (R*, come la scheda), se non è revocata e il
- *   contatto è attivo, con l'email e non cancellato. Senza referente la misura resta `proposta` senza richiesta («Da fare per
- *   te»: `valore_referente`); il giro dopo la chiede appena c'è.
+ * - **Il referente:** la persona della richiesta più recente che porta la conferma della 5.1 (R*, come la scheda) o (B6b)
+ *   una misura, se non è revocata e il contatto è attivo, con l'email e non cancellato. Senza referente la misura resta
+ *   `proposta` senza richiesta («Da fare per te»: `valore_referente`, verso «Misura del mese»); il giro dopo la chiede
+ *   appena c'è. (B6b) Dopo l'avvio della realizzazione la scheda non sceglie più il referente: lo si sceglie in «Misura del
+ *   mese», dallo stesso elenco di «Chiedi al referente» (`use-case-misura-referente.ts`), e la prima richiesta
+ *   (`askMeasure`) o «Chiedi di nuovo» a quella persona la fanno referente della misura per i mesi dopo. Chi chiede ha
+ *   l'e-mail verificata (`measureAskGates`).
  * - **Quando si chiede:** dal cron dei giorni feriali, nella finestra d'invio di Roma, con l'e-mail configurata, le scritture
  *   pubbliche accese, la funzione accesa per il workspace e l'ok ai sub-responsabili; prepararla si può sempre.
  * - **Dentro una richiesta viva:** la misura ci entra, il link vale almeno 14 giorni da adesso (la versione sale) e parte
@@ -93,7 +97,7 @@ import {
   type MonthRunFact,
 } from "../../use-cases/misura/calc.ts";
 import { valueMeasureColumns, valueMeasureFromRow } from "../../use-cases/valore/rows.ts";
-import { MEASURE_LINK_DAYS, MEASURE_LIMITS, NO_ANSWER_TODO_MONTHS } from "../../use-cases/valore/vocab.ts";
+import { MEASURE_ANCHOR, MEASURE_LINK_DAYS, MEASURE_LIMITS, NO_ANSWER_TODO_MONTHS } from "../../use-cases/valore/vocab.ts";
 import type { CliMisuraResponse, MonthCode, RispondiMisuraBody, RispondiMisuraValue, ValueMeasureRow, ValueTodo, ValueTodoInput } from "../../use-cases/valore/contract.ts";
 import { logSafeError } from "../../log/safe-error.ts";
 import { loadSubprocessorAck } from "./uc-subprocessors.ts";
@@ -256,21 +260,30 @@ function rowsOf(rows: readonly UcRow[]): ValueMeasureRow[] {
   return rows.map(valueMeasureFromRow).filter((r): r is ValueMeasureRow => r !== null);
 }
 
-/** Il referente di ogni use case: la persona di R* (l'ultima richiesta al referente), se non è revocata e si può scrivere. */
+/**
+ * Il referente della misura di ogni use case: la persona della richiesta più recente che porta la conferma della 5.1 (R*, come
+ * la scheda) o (B6b) una misura, se non è revocata e si può scrivere. Una richiesta con la conferma conta da quando è nata,
+ * una con una misura da quando l'ultima misura ci è entrata (anche in una richiesta viva nata prima). Dopo l'avvio della
+ * realizzazione la scheda non sceglie più il referente: chi lo sceglie in «Misura del mese» (`askMeasure`, «Chiedi di
+ * nuovo») ne apre una con la misura, e i mesi dopo vanno a quella persona.
+ */
 async function readReferents(executor: UcExecutor, workspaceId: string, useCaseIds: readonly string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (useCaseIds.length === 0) return out;
   const [rows] = await executor.batch([
-    toStatement(ucSql`SELECT r.id, r.use_case_id, r.contact_id, r.status, r.created_at,
+    toStatement(ucSql`SELECT r.id, r.use_case_id, r.contact_id, r.status,
+  greatest(CASE WHEN EXISTS (SELECT 1 FROM use_case_referent_checks k WHERE k.request_id = r.id) THEN r.created_at END,
+    (SELECT max(vm.asked_at) FROM use_case_value_measures vm WHERE vm.request_id = r.id)) AS at,
   (c.id IS NOT NULL AND c.is_active AND c.anonymized_at IS NULL AND c.email IS NOT NULL) AS contact_ok
 FROM use_case_referent_requests r
-JOIN use_case_referent_checks k ON k.request_id = r.id
 LEFT JOIN uc_contacts c ON c.id = r.contact_id AND c.workspace_id = r.workspace_id
-WHERE r.workspace_id = ${cast(workspaceId, "uuid")} AND r.use_case_id = ANY(${cast([...useCaseIds], "uuid[]")})`),
+WHERE r.workspace_id = ${cast(workspaceId, "uuid")} AND r.use_case_id = ANY(${cast([...useCaseIds], "uuid[]")})
+  AND (EXISTS (SELECT 1 FROM use_case_referent_checks k WHERE k.request_id = r.id)
+    OR EXISTS (SELECT 1 FROM use_case_value_measures vm WHERE vm.request_id = r.id AND vm.asked_at IS NOT NULL))`),
   ]);
   const byCase = new Map<string, Array<{ id: string; createdAt: Date; contactId: string; status: string; ok: boolean }>>();
   for (const r of rows) {
-    const createdAt = rowDate(r.created_at);
+    const createdAt = rowDate(r.at);
     if (!createdAt) continue;
     const useCase = String(r.use_case_id).toLowerCase();
     byCase.set(useCase, [...(byCase.get(useCase) ?? []), { id: String(r.id).toLowerCase(), createdAt, contactId: String(r.contact_id).toLowerCase(), status: rowString(r.status) ?? "", ok: rowBool(r.contact_ok) }]);
@@ -281,6 +294,12 @@ WHERE r.workspace_id = ${cast(workspaceId, "uuid")} AND r.use_case_id = ANY(${ca
     if (star && star.status !== "revocata" && star.ok) out.set(useCase, star.contactId);
   }
   return out;
+}
+
+/** (B6b) Il referente della misura di uno use case (il contatto), oppure null: per il selettore di «Misura del mese». */
+export async function readMeasureReferent(executor: UcExecutor, target: MeasureTarget): Promise<string | null> {
+  if (!isUuid(target.workspaceId) || !isUuid(target.useCaseId) || !(await measureStoreReady(executor))) return null;
+  return (await readReferents(executor, target.workspaceId, [target.useCaseId])).get(target.useCaseId.toLowerCase()) ?? null;
 }
 
 // ─── Il cron ─────────────────────────────────────────────────────────
@@ -629,7 +648,7 @@ WHERE r.id = ${req} AND r.workspace_id = ${ws} AND r.status = 'inviata'`),
       toStatement(ucSql`UPDATE use_case_referent_tokens t SET expires_at = r.expires_at
 FROM use_case_referent_requests r
 WHERE t.request_id = r.id AND r.id = ${req} AND r.workspace_id = ${ws} AND t.revoked_at IS NULL AND t.expires_at > now() AND t.expires_at < r.expires_at`),
-      referentEventSql({ workspaceId: target.workspaceId, useCaseId: target.useCaseId, code: "domande_aggiunte", actor }),
+      referentEventSql({ workspaceId: target.workspaceId, useCaseId: target.useCaseId, code: "misura_aggiunta", actor }),
     ];
     if (emailAt) {
       // Le misure rimesse a «proposta» nello stesso batch («Chiedi di nuovo») non si contano ancora: si aggiungono.
@@ -809,10 +828,13 @@ export async function referentMeasureViews(executor: UcExecutor, link: { workspa
   );
 }
 
-/** I destinatari della campanella `misura`: il responsabile del caso e chi rivede il portafoglio, mai la persona del referente. */
-function measureNoticeSql(link: { workspaceId: string; useCaseId: string; requestId: string }): UcStatement {
+/**
+ * I destinatari della campanella `misura`: il responsabile del caso e chi rivede il portafoglio, mai la persona del referente.
+ * (B6b) «Non so» ha il suo tipo, `misura_non_so`, con il suo testo: non porta un valore misurato.
+ */
+function measureNoticeSql(link: { workspaceId: string; useCaseId: string; requestId: string }, kind: "misura" | "misura_non_so"): UcStatement {
   return toStatement(ucSql`INSERT INTO use_case_notifications (workspace_id, use_case_id, recipient_user_id, kind, rome_day)
-SELECT DISTINCT u.workspace_id, u.id, rcp.user_id, 'misura', (now() AT TIME ZONE 'Europe/Rome')::date
+SELECT DISTINCT u.workspace_id, u.id, rcp.user_id, ${cast(kind, "text")}, (now() AT TIME ZONE 'Europe/Rome')::date
 FROM use_cases u
 CROSS JOIN LATERAL (
   (${reviewerRecipientsSql(raw("u.workspace_id"), null)})
@@ -868,7 +890,7 @@ WHERE m.request_id = ${req} AND m.workspace_id = ${ws} AND m.use_case_id = ${cas
   RETURNING m.id
 )
 SELECT uc_require((SELECT count(*) FROM upd) = 1, 'misura_chiusa') AS ok`),
-    measureNoticeSql(link),
+    measureNoticeSql(link, figures.status === "non_so" ? "misura_non_so" : "misura"),
   ];
   // La Storia, solo alla prima risposta (cambiarla non aggiunge righe).
   if (row.status === "proposta") statements.push(referentEventSql({ workspaceId: link.workspaceId, useCaseId: link.useCaseId, code: "risposte", actor: { kind: "referente" } }));
@@ -910,39 +932,101 @@ export async function loadMeasurePanel(executor: UcExecutor, target: MeasureTarg
   return measurePanelView(rows, { seesEuros: viewer.seesEuros, canAsk: viewer.canAsk, hasReferent: referents.has(target.useCaseId.toLowerCase()) }, now);
 }
 
-/** I codici di «Chiedi di nuovo» oltre a quelli del referente (`REFERENT_ERROR_MESSAGES`). */
-export type AskAgainCode = keyof typeof MEASURE_TEXT.refusals | "email_non_configurata" | "risposte_non_attive" | "sub_responsabili_mancanti" | "conflitto" | "richiesta_aperta";
+/** I codici di «Chiedi di nuovo» e della prima richiesta oltre a quelli del referente (`REFERENT_ERROR_MESSAGES`). */
+export type AskAgainCode =
+  | keyof typeof MEASURE_TEXT.refusals
+  | "email_non_configurata"
+  | "risposte_non_attive"
+  | "sub_responsabili_mancanti"
+  | "email_non_verificata"
+  | "conflitto";
+
+/** (B6b) Chi chiede la misura: una persona del team, con l'e-mail verificata (come «Chiedi al referente»). */
+export interface MeasureAsker {
+  userId: string;
+  requesterName: string | null;
+  /** L'e-mail dell'account è verificata: le risposte all'e-mail della richiesta arrivano a questa persona. */
+  emailVerified: boolean;
+}
+
+/** Che cosa si chiede: la prima volta (righe mai chieste) o di nuovo (senza risposta o «Non so»). */
+export type MeasureAskMode = "prima" | "di_nuovo";
 
 /**
- * «Chiedi di nuovo»: una richiesta nuova per un mese senza risposta (o «Non so»), allo stesso referente o a un altro
- * (`contactId`). Lo può fare chi può già usare «Chiedi al referente» su quello use case.
+ * (B6b) Il testo di un rifiuto nella dashboard: quello della misura quando c'è (i testi del referente che parlano della scheda
+ * o di «Cosa serve» qui non valgono), poi quello di «Chiedi al referente».
  */
-export async function askMeasureAgain(
-  executor: UcExecutor,
-  target: MeasureTarget,
-  actor: { userId: string; requesterName: string | null },
-  input: { month: MonthCode; contactId: string | null },
-  now: Date,
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): Promise<Result<{ requestId: string }>> {
+export function measureRefusalMessage(code: string, fallback: string): string {
+  const own = MEASURE_TEXT.refusals as Readonly<Record<string, string>>;
+  return Object.prototype.hasOwnProperty.call(own, code) ? own[code] : (REFERENT_ERROR_MESSAGES[code] ?? fallback);
+}
+
+/** (B6b) Le righe del mese che si chiedono: la prima volta quelle mai chieste, di nuovo quelle senza una risposta che conta. */
+function rowsToAsk(rows: readonly ValueMeasureRow[], mode: MeasureAskMode): ValueMeasureRow[] {
+  if (mode === "prima") return rows.filter((r) => r.status === "proposta" && r.requestId === null && r.askedAt === null);
+  return monthSummary(rows).counted ? [] : rows.filter((r) => r.status === "senza_risposta" || r.status === "non_so");
+}
+
+/**
+ * (B6b) C'è qualcosa da chiedere del mese, la prima volta o di nuovo? `niente_da_chiedere` altrimenti. Lo guarda anche chi
+ * sceglie una persona nuova prima di crearne il referente (`use-case-misura-referente.ts`).
+ */
+export async function measureMonthToAsk(executor: UcExecutor, target: MeasureTarget, month: MonthCode, mode: MeasureAskMode): Promise<MeasureResult<ValueMeasureRow[]>> {
   const R = MEASURE_TEXT.refusals;
   if (!isUuid(target.workspaceId) || !isUuid(target.useCaseId) || !(await measureStoreReady(executor))) return fail("non_disponibile", R.non_disponibile);
-  const rows = await readCaseRows(executor, target, input.month);
-  const summary = monthSummary(rows);
-  const askable = rows.filter((r) => r.status === "senza_risposta" || r.status === "non_so");
-  if (rows.length === 0 || summary.counted || askable.length === 0) return fail("niente_da_chiedere", R.niente_da_chiedere);
-  const gate = await workspaceGate(executor, target.workspaceId, env);
+  const rows = rowsToAsk(await readCaseRows(executor, target, month), mode);
+  return rows.length ? { ok: true, value: rows } : fail("niente_da_chiedere", R.niente_da_chiedere);
+}
+
+/**
+ * (B6b) Le porte di chi chiede la misura, la prima volta e di nuovo, come «Chiedi al referente»: la funzione accesa per il
+ * workspace, l'ok ai sub-responsabili, le e-mail e le risposte dal link accese, e l'e-mail verificata di chi chiede (le
+ * risposte all'e-mail arrivano a questa persona).
+ */
+export async function measureAskGates(
+  executor: UcExecutor,
+  workspaceId: string,
+  actor: Pick<MeasureAsker, "emailVerified">,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<MeasureResult<null>> {
+  const R = MEASURE_TEXT.refusals;
+  const gate = await workspaceGate(executor, workspaceId, env);
   if (gate === "funzione_spenta") return fail("funzione_spenta", R.funzione_spenta);
   if (gate === "sub_responsabili_mancanti") {
-    const [[w]] = await executor.batch([toStatement(ucSql`SELECT w.name FROM workspaces w WHERE w.id = ${cast(target.workspaceId, "uuid")}`)]);
+    const [[w]] = await executor.batch([toStatement(ucSql`SELECT w.name FROM workspaces w WHERE w.id = ${cast(workspaceId, "uuid")}`)]);
     return fail(gate, referentErrorMessage(gate, { Azienda: companyLabel(rowString(w?.name)) }));
   }
   const delivery = deliveryGate(env);
   if (delivery !== "ok") return fail(delivery, REFERENT_ERROR_MESSAGES[delivery] ?? R.non_disponibile);
+  if (actor.emailVerified !== true) return fail("email_non_verificata", measureRefusalMessage("email_non_verificata", R.non_disponibile));
+  return { ok: true, value: null };
+}
+
+/**
+ * La misura del mese chiesta da una persona del team alla persona `contactId` (null: il referente della misura): la prima
+ * volta le righe mai chieste, di nuovo quelle senza una risposta che conta, che tornano «proposta» nello stesso batch. Dentro
+ * la richiesta viva della persona su questo use case, se c'è; se no una richiesta con la sola misura.
+ */
+async function askMeasureTo(
+  executor: UcExecutor,
+  target: MeasureTarget,
+  actor: MeasureAsker,
+  input: { month: MonthCode; contactId: string | null },
+  mode: MeasureAskMode,
+  now: Date,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<Result<{ requestId: string; joined: boolean }>> {
+  const R = MEASURE_TEXT.refusals;
+  const toAsk = await measureMonthToAsk(executor, target, input.month, mode);
+  if (!toAsk.ok) return fail(toAsk.code, toAsk.message);
+  const gates = await measureAskGates(executor, target.workspaceId, actor, env);
+  if (!gates.ok) return fail(gates.code, gates.message);
   let contactId = input.contactId?.toLowerCase() ?? null;
   if (contactId !== null && !isUuid(contactId)) return fail("referente_non_valido", R.referente_non_valido);
   if (contactId === null) contactId = (await readReferents(executor, target.workspaceId, [target.useCaseId])).get(target.useCaseId.toLowerCase()) ?? null;
   if (contactId === null) return fail("nessun_referente", R.nessun_referente);
+  // La persona: un referente attivo del workspace, con l'e-mail, mai chi chiede. Le altre regole di «A chi» (mai Lateral
+  // Space, mai chi costruisce i casi del cliente) le applica chi la sceglie dall'elenco (`resolveReferentChoice`).
   const [[contact]] = await executor.batch([
     toStatement(ucSql`SELECT (c.is_active AND c.anonymized_at IS NULL AND c.email IS NOT NULL) AS ok,
   (SELECT rpu.id FROM users rpu WHERE (c.user_id IS NOT NULL AND rpu.id = c.user_id)
@@ -951,19 +1035,56 @@ FROM uc_contacts c WHERE c.id = ${cast(contactId, "uuid")} AND c.workspace_id = 
   ]);
   if (!contact || !rowBool(contact.ok)) return fail("referente_non_valido", R.referente_non_valido);
   if (rowString(contact.user_id)?.toLowerCase() === actor.userId.toLowerCase()) return fail("referente_sei_tu", R.referente_sei_tu);
-  // Le righe tornano «proposta», senza risposta e senza richiesta: le chiede `askMonth` nello stesso batch.
-  const reset = askable.map((r) =>
-    toStatement(ucSql`WITH upd AS (
+  // Di nuovo: le righe tornano «proposta», senza risposta e senza richiesta, e le chiede `askMonth` nello stesso batch.
+  const reset =
+    mode === "di_nuovo"
+      ? toAsk.value.map((r) =>
+          toStatement(ucSql`WITH upd AS (
   UPDATE use_case_value_measures m SET status = 'proposta', answered_at = NULL, answer_work = NULL, answer_minutes_now = NULL, answer_eur = NULL,
     value_eur = ${cast(r.kind === "ore" ? proposedValueEur(r) : null, "numeric")}, request_id = NULL, asked_at = NULL, updated_at = now()
   WHERE m.id = ${cast(r.id, "uuid")} AND m.workspace_id = ${cast(target.workspaceId, "uuid")} AND m.status = ${cast(r.status, "text")}
   RETURNING m.id
 )
 SELECT uc_require((SELECT count(*) FROM upd) = 1, 'conflitto') AS ok`),
-  );
+        )
+      : [];
   const asked = await askMonth(executor, target, input.month, contactId, { kind: "persona", userId: actor.userId, name: actor.requesterName }, now, reset);
-  if (!asked.ok) return fail(asked.code, REFERENT_ERROR_MESSAGES[asked.code] ?? asked.message);
-  return { ok: true, value: { requestId: asked.value.requestId } };
+  if (!asked.ok) return fail(asked.code, measureRefusalMessage(asked.code, asked.message));
+  return { ok: true, value: asked.value };
+}
+
+/**
+ * (B6b) La prima volta, dopo la realizzazione: il mese che aspetta un referente (le righe «proposta» mai chieste, perché lo use
+ * case non ne aveva uno) va alla persona scelta in «Misura del mese», `contactId`. Da lì quella persona è il referente della
+ * misura (`readReferents`): i mesi dopo vanno a lei. Le stesse porte e gli stessi controlli di «Chiedi di nuovo»; lo può fare
+ * chi può già usare «Chiedi al referente» su quello use case.
+ */
+export async function askMeasure(
+  executor: UcExecutor,
+  target: MeasureTarget,
+  actor: MeasureAsker,
+  input: { month: MonthCode; contactId: string },
+  now: Date,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<Result<{ requestId: string; joined: boolean }>> {
+  return askMeasureTo(executor, target, actor, input, "prima", now, env);
+}
+
+/**
+ * «Chiedi di nuovo»: una richiesta nuova per un mese senza risposta (o «Non so»), allo stesso referente (`contactId` null) o
+ * a un altro (`contactId`, che da lì è il referente della misura). Lo può fare chi può già usare «Chiedi al referente» su
+ * quello use case, con l'e-mail verificata (B6b).
+ */
+export async function askMeasureAgain(
+  executor: UcExecutor,
+  target: MeasureTarget,
+  actor: MeasureAsker,
+  input: { month: MonthCode; contactId: string | null },
+  now: Date,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<Result<{ requestId: string }>> {
+  const asked = await askMeasureTo(executor, target, actor, input, "di_nuovo", now, env);
+  return asked.ok ? { ok: true, value: { requestId: asked.value.requestId } } : asked;
 }
 
 // ─── La CLI ──────────────────────────────────────────────────────────
@@ -996,11 +1117,16 @@ WHERE c.workspace_id = ${ws} AND c.portfolio_use_case_id = ANY(${cast(ids, "uuid
   ]);
   const lead = [...new Set(leadRows.map((r) => String(r.use_case_id).toLowerCase()))];
   if (lead.length === 0) return [];
+  // Gli ultimi mesi di ogni use case (quelli che le voci guardano), mai un taglio globale: tanti mesi di un caso non tolgono
+  // le righe degli altri.
   const [rowList] = await executor.batch([
-    toStatement(ucSql`SELECT ${MEASURE_COLUMNS} FROM use_case_value_measures m
-WHERE m.workspace_id = ${ws} AND m.use_case_id = ANY(${cast(lead, "uuid[]")})
-ORDER BY m.use_case_id, m.month DESC
-LIMIT 2000`),
+    toStatement(ucSql`SELECT ${MEASURE_COLUMNS} FROM (
+  SELECT lm.*, dense_rank() OVER (PARTITION BY lm.use_case_id ORDER BY lm.month DESC) AS month_rank
+  FROM use_case_value_measures lm
+  WHERE lm.workspace_id = ${ws} AND lm.use_case_id = ANY(${cast(lead, "uuid[]")})
+) m
+WHERE m.month_rank <= ${cast(NO_ANSWER_TODO_MONTHS, "int")}
+ORDER BY m.use_case_id, m.month DESC, m.benefit_key`),
   ]);
   const rows = rowsOf(rowList);
   const referents = await readReferents(executor, input.workspaceId, lead);
@@ -1016,12 +1142,13 @@ LIMIT 2000`),
     const hasReferent = referents.has(useCaseId);
     if (!hasReferent) {
       if (!latest.some(measureCounts)) {
+        // (B6b) Il referente della misura si sceglie in «Misura del mese»: dopo l'avvio della realizzazione la scheda non lo fa più.
         todos.push({
           kind: "valore_referente",
           useCaseId,
           text: T.noReferent,
           button: T.noReferentButton,
-          href: `/dashboard/${input.workspaceId}/use-cases/${useCaseId}?capitolo=cosa-serve`,
+          href: `/dashboard/${input.workspaceId}/casi-duso/${c.caseId}/costruzione#${MEASURE_ANCHOR}`,
         });
       }
       continue;
@@ -1034,7 +1161,7 @@ LIMIT 2000`),
       useCaseId,
       text: fillMeasureText(T.noAnswer, { mese: monthName(window[window.length - 1]) }),
       button: T.noAnswerButton,
-      href: `/dashboard/${input.workspaceId}/casi-duso/${c.caseId}/costruzione#misura`,
+      href: `/dashboard/${input.workspaceId}/casi-duso/${c.caseId}/costruzione#${MEASURE_ANCHOR}`,
     });
   }
   return todos;

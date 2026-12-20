@@ -259,7 +259,8 @@ async function readExerciseSection(
 
 /**
  * (8.3b) «Esercizio» › «Misura del mese»: gli euro solo a chi vede già gli euro dello use case (`canSeeFigures`), «Chiedi di
- * nuovo» a chi può usare «Chiedi al referente» (`canEditNeeds`, con la funzione accesa per il workspace). null senza misure o
+ * nuovo» e (B6b) «Indica il referente» della misura a chi può usare «Chiedi al referente» (`canEditNeeds`, con la funzione
+ * accesa per il workspace): dopo l'avvio della realizzazione il referente della misura si sceglie qui. null senza misure o
  * senza la 0046; una lettura che non riesce non fa cadere la pagina.
  */
 async function readMeasureSection(executor: UcExecutor, target: FactoryTarget, viewer: { userId: string; seesEuros: boolean; canAsk: boolean }): Promise<MeasurePanelView | null> {
