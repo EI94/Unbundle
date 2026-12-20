@@ -82,9 +82,10 @@ function grantCoversSql(c: SqlFragment, g: SqlFragment): SqlFragment {
 
 /**
  * (8.0d) `user` è «Solo questo use case» nel workspace: la riga del workspace con il ruolo `esterno_caso` (come testo), e
- * nessuna riga nell'organizzazione (un membro dell'organizzazione non è mai «Solo questo use case»).
+ * nessuna riga nell'organizzazione (un membro dell'organizzazione non è mai «Solo questo use case»). (8.3b) Anche per la
+ * campanella `miglioramento`, che a «Solo questo use case» non si scrive.
  */
-function caseOnlyMemberSql(workspace: SqlFragment, user: SqlFragment): SqlFragment {
+export function caseOnlyMemberSql(workspace: SqlFragment, user: SqlFragment): SqlFragment {
   return ucSql`(EXISTS (SELECT 1 FROM workspace_memberships xb_cw WHERE xb_cw.workspace_id = ${workspace} AND xb_cw.user_id = ${user} AND xb_cw.role::text = 'esterno_caso')
     AND NOT EXISTS (SELECT 1 FROM memberships xb_co JOIN workspaces xb_cow ON xb_cow.organization_id = xb_co.organization_id
       WHERE xb_cow.id = ${workspace} AND xb_co.user_id = ${user}))`;

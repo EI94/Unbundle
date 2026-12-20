@@ -366,6 +366,35 @@ test("una bozza non suona; quando è pronta sì", opts, async () => {
   assert.deepEqual((await bells(ids.ws)).map((b) => b.recipient_user_id), sorted(ids.lead, ids.dev, ids.ext));
 });
 
+test("(B6b) «Solo questo use case» che costruisce il caso: nessuna riga `miglioramento`, né all'apertura né con l'avviso", opts, async () => {
+  const solo = randomUUID();
+  await q(`INSERT INTO users (id, email, name, email_verified) VALUES ($1, $2, 'Prova solo questo use case', now())`, [solo, `solo-${suffix}@esterni.test`]);
+  await q(`INSERT INTO workspace_memberships (workspace_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'esterno_caso'::member_role)`, [ids.ws, solo]);
+  await q(`INSERT INTO uc_case_members (case_id, user_id, role) VALUES ($1, $2, 'osservatore')`, [ids.caseA, solo]);
+  await q(`INSERT INTO use_case_external_builders (workspace_id, user_id, use_case_id, added_by_user_id) VALUES ($1, $2, $3, $4)`, [ids.ws, solo, ids.a, ids.manager]);
+  try {
+    const builders = await import("../../db/queries/use-case-builders.ts");
+    assert.equal(await builders.isExternalBuilderOfCase(exec, { caseId: ids.caseA, userId: solo, lsDomains: LS }), true, "costruisce il caso A adesso");
+    await q(`DELETE FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]);
+    await send("pull_request", prPayload({ number: 24, branch: `migliora/${CODE.a.toLowerCase()}/solo-questo`, labels: ["miglioramento"] }));
+    assert.deepEqual((await bells(ids.ws)).map((b) => b.recipient_user_id), sorted(ids.lead, ids.ext), "chi costruisce A, anche da fuori; mai «Solo questo use case»");
+    // L'avviso dei 5 giorni lavorativi: le stesse persone.
+    await q(`UPDATE factory_improvements SET opened_at = now() - interval '14 days', gh_updated_at = now() - interval '14 days' WHERE workspace_id = $1 AND lower(repo) = lower($2) AND number = 24`, [ids.ws, FAM]);
+    await q(`DELETE FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]);
+    const rows = await import("../valore/rows.ts");
+    const row = rows.improvementFromRow((await q(`SELECT ${rows.improvementColumns("f")} FROM factory_improvements f WHERE f.workspace_id = $1 AND lower(f.repo) = lower($2) AND f.number = 24`, [ids.ws, FAM]))[0])!;
+    assert.equal(await fi.remindImprovement(exec, row, { lsDomains: LS, externalReady: true }, new Date()), 1);
+    assert.deepEqual((await bells(ids.ws)).map((b) => b.recipient_user_id), sorted(ids.lead, ids.ext));
+  } finally {
+    await q(`DELETE FROM factory_improvements WHERE lower(repo) = lower($1) AND number = 24`, [FAM]);
+    await q(`DELETE FROM use_case_notifications WHERE workspace_id = ANY($1::uuid[]) AND kind = 'miglioramento'`, [[ids.ws, ids.ws2]]);
+    await q(`DELETE FROM use_case_external_builders WHERE user_id = $1`, [solo]);
+    await q(`DELETE FROM uc_case_members WHERE user_id = $1`, [solo]);
+    await q(`DELETE FROM workspace_memberships WHERE user_id = $1`, [solo]);
+    await q(`DELETE FROM users WHERE id = $1`, [solo]);
+  }
+});
+
 test("il modello: le proposte e le ricette nuove senza workspace, mai in campanella; una ricetta su una famiglia non c'è", opts, async () => {
   const before = await bellsCount();
   const model = await send("pull_request", prPayload({ number: T0, repo: TEMPLATE, branch: "migliora/modello/standard-giudici" }));
