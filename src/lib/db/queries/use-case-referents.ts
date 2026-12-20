@@ -2452,6 +2452,8 @@ WHERE t.request_id = r.id AND c.id = r.contact_id AND c.workspace_id = r.workspa
     counts.measuresJoined += measured.joined;
     counts.measuresNoReferent += measured.noReferent;
     counts.measuresUnanswered += measured.unanswered;
+    // (B6b) Gli use case che il passo non ha preparato o chiesto (il giro dopo riprova), con il codice nel log.
+    counts.errors += measured.errors;
   });
 
   // 4. Richieste senza più domande aperte: completate (nessuna email). (Rilascio 8.3b) Né misure da rispondere.

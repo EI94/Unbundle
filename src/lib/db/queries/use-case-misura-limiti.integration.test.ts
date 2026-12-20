@@ -87,9 +87,32 @@ interface Case {
 const cases: Record<string, Case> = {};
 let seq = 0;
 
-async function addCase(key: string, o: { live: boolean; checked?: number }): Promise<Case> {
+/** R*: la richiesta al referente, completata, con la 5.1 inviata il 15/10 («Sì», 12 minuti per fattura). */
+async function addStar(c: Case) {
+  await q(
+    `INSERT INTO use_case_referent_requests (id, workspace_id, use_case_id, contact_id, requester_name, status, created_at, expires_at, completed_at)
+     VALUES ($1, $2, $3, $4, 'Il team di prova', 'completata', now() - interval '90 days', now() - interval '60 days', now() - interval '80 days')`,
+    [c.star, ids.ws, c.useCase, c.contact],
+  );
+  await q(`INSERT INTO use_case_referent_checks (request_id, workspace_id, use_case_id, confirm, benefits, submitted_at) VALUES ($1, $2, $3, 'si', true, '2026-10-15T10:00:00Z')`, [c.star, ids.ws, c.useCase]);
+  await q(
+    `INSERT INTO use_case_referent_check_benefits (request_id, component_key, workspace_id, position, kind, label, team_volume_year, team_minutes, answer)
+     VALUES ($1, 'registrare', $2, 1, 'ore', 'Registrare le fatture', 12000, 12, 'si')`,
+    [c.star, ids.ws],
+  );
+}
+
+async function addCase(key: string, o: { live: boolean; checked?: number; id?: string; referent?: boolean; runs?: "contano" | "rifiutate" }): Promise<Case> {
   seq++;
-  const c: Case = { useCase: randomUUID(), caseId: randomUUID(), contact: randomUUID(), email: `referente.${key}.${suffix}@cliente.test`, star: randomUUID(), live: o.live ? randomUUID() : null, need: o.live ? randomUUID() : null };
+  const c: Case = {
+    useCase: o.id ?? randomUUID(),
+    caseId: randomUUID(),
+    contact: randomUUID(),
+    email: `referente.${key}.${suffix}@cliente.test`,
+    star: randomUUID(),
+    live: o.live ? randomUUID() : null,
+    need: o.live ? randomUUID() : null,
+  };
   const code = `XL-${String(1000 + seq * 7 + Math.floor(Math.random() * 7)).padStart(4, "0")}`;
   await q(`INSERT INTO use_cases (id, workspace_id, title, code, value_model) VALUES ($1, $2, $3, $4, $5::jsonb)`, [c.useCase, ids.ws, `Fatture ${key}`, code, JSON.stringify(MODEL)]);
   await q(
@@ -105,18 +128,7 @@ async function addCase(key: string, o: { live: boolean; checked?: number }): Pro
     [ids.ws, c.caseId],
   );
   await q(`INSERT INTO uc_contacts (id, workspace_id, display_name, email) VALUES ($1, $2, $3, $4)`, [c.contact, ids.ws, `Referente ${key}`, c.email]);
-  // R*: la richiesta al referente, completata, con la 5.1 inviata il 15/10 («Sì», 12 minuti per fattura).
-  await q(
-    `INSERT INTO use_case_referent_requests (id, workspace_id, use_case_id, contact_id, requester_name, status, created_at, expires_at, completed_at)
-     VALUES ($1, $2, $3, $4, 'Il team di prova', 'completata', now() - interval '90 days', now() - interval '60 days', now() - interval '80 days')`,
-    [c.star, ids.ws, c.useCase, c.contact],
-  );
-  await q(`INSERT INTO use_case_referent_checks (request_id, workspace_id, use_case_id, confirm, benefits, submitted_at) VALUES ($1, $2, $3, 'si', true, '2026-10-15T10:00:00Z')`, [c.star, ids.ws, c.useCase]);
-  await q(
-    `INSERT INTO use_case_referent_check_benefits (request_id, component_key, workspace_id, position, kind, label, team_volume_year, team_minutes, answer)
-     VALUES ($1, 'registrare', $2, 1, 'ore', 'Registrare le fatture', 12000, 12, 'si')`,
-    [c.star, ids.ws],
-  );
+  if (o.referent !== false) await addStar(c);
   if (c.live && c.need) {
     await q(`INSERT INTO use_case_needs (id, workspace_id, type, title, status) VALUES ($1, $2, 'requisito', 'Da dove arrivano le fatture', 'chiesta')`, [c.need, ids.ws]);
     await q(`INSERT INTO use_case_need_links (need_id, use_case_id) VALUES ($1, $2)`, [c.need, c.useCase]);
@@ -131,12 +143,12 @@ async function addCase(key: string, o: { live: boolean; checked?: number }): Pro
       ids.ws,
     ]);
   }
-  // Le esecuzioni di dicembre: tutte controllate da una persona.
+  // Le esecuzioni di dicembre: tutte controllate da una persona (o tutte rifiutate: lavoro che non conta).
   await q(
     `INSERT INTO use_case_agent_runs (workspace_id, use_case_id, outcome, duration_ms, occurred_at, step, human_outcome, human_outcome_at)
-     SELECT $1::uuid, $2::uuid, 'fatto', 1000, '2026-12-14T10:00:00+01:00'::timestamptz + (g * interval '1 hour'), '2_approva_una_persona', 'accettata', '2026-12-15T10:00:00+01:00'
+     SELECT $1::uuid, $2::uuid, 'fatto', 1000, '2026-12-14T10:00:00+01:00'::timestamptz + (g * interval '1 hour'), '2_approva_una_persona', $4::text, '2026-12-15T10:00:00+01:00'
      FROM generate_series(1, $3::int) AS g`,
-    [ids.ws, c.useCase, o.checked ?? 20],
+    [ids.ws, c.useCase, o.checked ?? 20, o.runs === "rifiutate" ? "rifiutata" : "accettata"],
   );
   cases[key] = c;
   return c;
@@ -340,4 +352,44 @@ test("(B2-4) «Cosa serve»: una richiesta della misura svuotata da «Chiedi di 
   const shown = panel!.requests.map((r) => r.id.toLowerCase());
   assert.ok(!shown.includes(old), "la richiesta svuotata non torna tra le richieste");
   assert.deepEqual(shown, [c.star], "resta la richiesta al referente");
+});
+
+test("(B2-5) il cron va per pagine: i casi senza righe o senza referente non tengono fermi gli altri; un guasto si conta e non ferma il giro", opts, async () => {
+  // Gli id in ordine (le pagine vanno per id): prima due use case il cui lavoro non conta (nessuna riga, restano da preparare),
+  // poi due senza referente (righe che nessuno chiede), poi uno che non si scrive, uno da chiedere, uno che non si chiede.
+  const id = (n: number) => `00000000-0000-4000-8${suffix.slice(0, 3)}-${suffix}${String(n).padStart(6, "0")}`;
+  const zero1 = await addCase("pagine-zero-1", { live: false, id: id(1), runs: "rifiutate" });
+  const zero2 = await addCase("pagine-zero-2", { live: false, id: id(2), runs: "rifiutate" });
+  const alone1 = await addCase("pagine-senza-1", { live: false, id: id(3), referent: false });
+  const alone2 = await addCase("pagine-senza-2", { live: false, id: id(4), referent: false });
+  const broken = await addCase("pagine-guasta", { live: false, id: id(5) });
+  const good = await addCase("pagine-buona", { live: false, id: id(6) });
+  const unasked = await addCase("pagine-non-chiesta", { live: false, id: id(7) });
+  // I guasti, a comando: la scrittura della misura di uno, la richiesta di un altro.
+  const fault = () => Object.assign(new Error("guasto di prova"), { code: "XX000" });
+  let faults = true;
+  const faulty: typeof exec = {
+    async batch(statements) {
+      for (const s of faults ? statements : []) {
+        if (s.text.startsWith("INSERT INTO use_case_value_measures") && s.params.includes(broken.useCase)) throw fault();
+        if (s.text.includes("INSERT INTO use_case_referent_requests") && s.params.includes(unasked.useCase)) throw fault();
+      }
+      return exec.batch(statements);
+    },
+  };
+  const rowsOf = async (c: Case) => q(`SELECT status, request_id IS NOT NULL AS asked FROM use_case_value_measures WHERE use_case_id = $1`, [c.useCase]);
+  const counts = await misura.runMeasureCron(faulty, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"], pageSize: 2 });
+  assert.deepEqual((await rowsOf(zero1)).length + (await rowsOf(zero2)).length, 0, "il lavoro che non conta non dà righe");
+  assert.deepEqual([...(await rowsOf(alone1)), ...(await rowsOf(alone2))], [{ status: "proposta", asked: false }, { status: "proposta", asked: false }], "senza referente: preparate, non chieste");
+  assert.deepEqual(await rowsOf(broken), [], "la scrittura non è riuscita");
+  assert.deepEqual(await rowsOf(good), [{ status: "proposta", asked: true }], "dopo le pagine che non danno niente, preparata e chiesta");
+  assert.deepEqual(await rowsOf(unasked), [{ status: "proposta", asked: false }], "preparata; la richiesta non è riuscita");
+  assert.equal(counts.errors, 2, JSON.stringify(counts));
+  assert.ok(counts.noReferent >= 2, JSON.stringify(counts));
+  // Il giro dopo riprende quello che non è riuscito.
+  faults = false;
+  const again = await misura.runMeasureCron(faulty, { now: NOW_DEC, env: ENV, lsDomains: ["ls.test"], pageSize: 2 });
+  assert.equal(again.errors, 0, JSON.stringify(again));
+  assert.deepEqual(await rowsOf(broken), [{ status: "proposta", asked: true }]);
+  assert.deepEqual(await rowsOf(unasked), [{ status: "proposta", asked: true }]);
 });

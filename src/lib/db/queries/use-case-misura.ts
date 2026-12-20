@@ -92,6 +92,7 @@ import {
 import { valueMeasureColumns, valueMeasureFromRow } from "../../use-cases/valore/rows.ts";
 import { MEASURE_LINK_DAYS, MEASURE_LIMITS, NO_ANSWER_TODO_MONTHS } from "../../use-cases/valore/vocab.ts";
 import type { CliMisuraResponse, MonthCode, RispondiMisuraBody, RispondiMisuraValue, ValueMeasureRow, ValueTodo, ValueTodoInput } from "../../use-cases/valore/contract.ts";
+import { logSafeError } from "../../log/safe-error.ts";
 import { loadSubprocessorAck } from "./uc-subprocessors.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
 import { valoreStoreReady } from "./use-case-valore-ready.ts";
@@ -114,18 +115,29 @@ export interface MeasureCronCounts {
   noReferent: number;
   /** Le misure passate a `senza_risposta` (richiesta scaduta o revocata). */
   unanswered: number;
+  /** (B6b) Gli use case che il passo non è riuscito a preparare o a chiedere (il giro dopo riprova): vanno in `errors` del cron. */
+  errors: number;
 }
 
 /** (B2) Un rifiuto con il campo (`dati_non_validi`): si usa anche come `Result` (il campo è in più). */
 export type MeasureResult<T> = { ok: true; value: T } | { ok: false; code: string; message: string; field?: string };
 
-const ZERO_COUNTS: MeasureCronCounts = Object.freeze({ prepared: 0, requests: 0, joined: 0, noReferent: 0, unanswered: 0 });
+const ZERO_COUNTS: MeasureCronCounts = Object.freeze({ prepared: 0, requests: 0, joined: 0, noReferent: 0, unanswered: 0, errors: 0 });
 
 /** I dossier con l'agente al lavoro: da «In rodaggio» in poi, mai sospesi o chiusi. */
 export const MEASURED_CASE_STATUSES = Object.freeze(["stabilizzazione", "in_esercizio", "misura_roi"] as const);
 
-/** Use case letti per giro del cron, al massimo (i restanti al giro dopo: la preparazione è idempotente). */
+/** Use case letti per pagina del cron: le pagine vanno in ordine di use case, fino in fondo. */
 const CRON_BATCH = 200;
+/** Le pagine di un passo del cron, al massimo: gli use case oltre aspettano il giro dopo (preparare e chiedere si ripetono). */
+const CRON_PAGES = 50;
+/** L'inizio delle pagine: prima di ogni use case. */
+const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+
+/** (B6b) Un caso che il passo del cron non riesce a preparare o a chiedere: nel log solo il codice, mai id o testi. */
+function logMeasureFailure(event: "misura_non_preparata" | "misura_non_chiesta", error: unknown): void {
+  logSafeError("use-case.misura", event, error);
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
@@ -397,36 +409,51 @@ export function preparedRows(i: {
   });
 }
 
-/** Prepara le misure del mese per gli use case con l'agente al lavoro; le righe che ci sono già restano come sono. */
-async function prepareMonth(executor: UcExecutor, month: MonthCode, now: Date): Promise<number> {
+/**
+ * Prepara le misure del mese per gli use case con l'agente al lavoro; le righe che ci sono già restano come sono. Va per
+ * pagine, in ordine di use case (`after`), fino in fondo: uno use case che non dà righe (lavoro che non conta, nessun
+ * beneficio da misurare) resta da preparare, ma non tiene fermi quelli dopo. Uno che non si scrive (un vincolo, una corsa) si
+ * conta in `errors`, con il codice nel log, e non ferma gli altri: il giro dopo riprova.
+ */
+async function prepareMonth(executor: UcExecutor, month: MonthCode, now: Date, counts: MeasureCronCounts, pageSize: number): Promise<void> {
   const start = cast(monthStart(month).toISOString(), "timestamptz");
   const end = cast(monthStart(nextMonth(month)).toISOString(), "timestamptz");
-  const [candidateRows] = await executor.batch([
-    toStatement(ucSql`SELECT u.id AS use_case_id, u.workspace_id, u.value_model, s.benefits, sm.config
+  let after = NIL_UUID;
+  for (let page = 0; page < CRON_PAGES; page++) {
+    const [candidateRows] = await executor.batch([
+      toStatement(ucSql`SELECT u.id AS use_case_id, u.workspace_id, u.value_model, s.benefits, sm.config
 FROM uc_cases c
 JOIN use_cases u ON u.id = c.portfolio_use_case_id AND u.workspace_id = c.workspace_id
 LEFT JOIN use_case_agent_settings s ON s.use_case_id = u.id AND s.workspace_id = u.workspace_id
 LEFT JOIN workspace_scoring_models sm ON sm.workspace_id = u.workspace_id
-WHERE c.status = ANY(${cast([...MEASURED_CASE_STATUSES], "text[]")})
+WHERE c.status = ANY(${cast([...MEASURED_CASE_STATUSES], "text[]")}) AND u.id > ${cast(after, "uuid")}
   AND EXISTS (SELECT 1 FROM use_case_agent_runs ar WHERE ar.use_case_id = u.id AND ar.occurred_at >= ${start} AND ar.occurred_at < ${end})
   AND NOT EXISTS (SELECT 1 FROM use_case_value_measures vm WHERE vm.use_case_id = u.id AND vm.month = ${cast(month, "text")})
 ORDER BY u.id
-LIMIT ${cast(CRON_BATCH, "int")}`),
-  ]);
-  const candidates: Candidate[] = candidateRows.map((r) => ({
-    workspaceId: String(r.workspace_id).toLowerCase(),
-    useCaseId: String(r.use_case_id).toLowerCase(),
-    valueModel: rowJson(r.value_model),
-    benefits: Array.isArray(rowJson(r.benefits)) ? (rowJson<unknown[]>(r.benefits) ?? []).filter((x): x is string => typeof x === "string") : null,
-    config: rowJson(r.config),
-  }));
-  if (candidates.length === 0) return 0;
-  const ids = candidates.map((c) => c.useCaseId);
+LIMIT ${cast(pageSize, "int")}`),
+    ]);
+    if (candidateRows.length === 0) return;
+    after = String(candidateRows[candidateRows.length - 1].use_case_id).toLowerCase();
+    const candidates: Candidate[] = candidateRows.map((r) => ({
+      workspaceId: String(r.workspace_id).toLowerCase(),
+      useCaseId: String(r.use_case_id).toLowerCase(),
+      valueModel: rowJson(r.value_model),
+      benefits: Array.isArray(rowJson(r.benefits)) ? (rowJson<unknown[]>(r.benefits) ?? []).filter((x): x is string => typeof x === "string") : null,
+      config: rowJson(r.config),
+    }));
+    await preparePage(executor, month, now, { start, end }, candidates, counts);
+    if (candidateRows.length < pageSize) return;
+  }
+}
+
+/** Una pagina di {@link prepareMonth}: il lavoro del mese, i minuti, le righe di ogni use case. */
+async function preparePage(executor: UcExecutor, month: MonthCode, now: Date, range: { start: SqlFragment; end: SqlFragment }, candidates: readonly Candidate[], counts: MeasureCronCounts): Promise<void> {
+  const ids = [...new Set(candidates.map((c) => c.useCaseId))];
   const [[runRows], confirmed, minutesNow] = await Promise.all([
     executor.batch([
       toStatement(ucSql`SELECT ar.use_case_id, ar.outcome, ar.human_outcome, ar.step, sum(coalesce(ar.units, 1))::bigint AS units
 FROM use_case_agent_runs ar
-WHERE ar.use_case_id = ANY(${cast(ids, "uuid[]")}) AND ar.occurred_at >= ${start} AND ar.occurred_at < ${end}
+WHERE ar.use_case_id = ANY(${cast(ids, "uuid[]")}) AND ar.occurred_at >= ${range.start} AND ar.occurred_at < ${range.end}
 GROUP BY ar.use_case_id, ar.outcome, ar.human_outcome, ar.step`),
     ]),
     readConfirmedMinutes(executor, ids),
@@ -439,7 +466,6 @@ GROUP BY ar.use_case_id, ar.outcome, ar.human_outcome, ar.step`),
     const id = String(r.use_case_id).toLowerCase();
     runsByCase.set(id, [...(runsByCase.get(id) ?? []), fact]);
   }
-  let prepared = 0;
   for (const c of candidates) {
     const work = monthWork(runsByCase.get(c.useCaseId) ?? []);
     if (work.alone + work.checked <= 0) continue;
@@ -463,12 +489,13 @@ RETURNING id`),
     );
     try {
       const done = await executor.batch(statements);
-      prepared += done.reduce((n, list) => n + list.length, 0);
-    } catch {
+      counts.prepared += done.reduce((n, list) => n + list.length, 0);
+    } catch (error) {
       // Un caso che non si scrive (un vincolo, una corsa) non ferma gli altri: il giro dopo riprova.
+      counts.errors++;
+      logMeasureFailure("misura_non_preparata", error);
     }
   }
-  return prepared;
 }
 
 /** I giorni (Roma) in cui la persona ha già un promemoria partito o in coda: un'e-mail al giorno. */
@@ -625,37 +652,56 @@ function deliveryGate(env: Readonly<Record<string, string | undefined>>): "ok" |
   return "ok";
 }
 
-/** Le misure del mese preparato ancora da chiedere: ai referenti, nella finestra d'invio. */
-async function askPrepared(executor: UcExecutor, month: MonthCode, env: Readonly<Record<string, string | undefined>>, now: Date, counts: MeasureCronCounts): Promise<void> {
-  const [rows] = await executor.batch([
-    toStatement(ucSql`SELECT DISTINCT m.workspace_id, m.use_case_id FROM use_case_value_measures m
-WHERE m.month = ${cast(month, "text")} AND m.status = 'proposta' AND m.request_id IS NULL AND m.asked_at IS NULL
-LIMIT ${cast(CRON_BATCH, "int")}`),
-  ]);
-  const byWorkspace = new Map<string, string[]>();
-  for (const r of rows) {
-    const ws = String(r.workspace_id).toLowerCase();
-    byWorkspace.set(ws, [...(byWorkspace.get(ws) ?? []), String(r.use_case_id).toLowerCase()]);
-  }
-  for (const [workspaceId, useCaseIds] of byWorkspace) {
-    if ((await workspaceGate(executor, workspaceId, env)) !== "ok") continue;
-    const referents = await readReferents(executor, workspaceId, useCaseIds);
-    for (const useCaseId of useCaseIds) {
-      const contactId = referents.get(useCaseId);
-      if (!contactId) {
-        counts.noReferent++;
-        continue;
-      }
-      try {
-        const asked = await askMonth(executor, { workspaceId, useCaseId }, month, contactId, { kind: "sistema" }, now);
-        if (asked.ok) {
-          if (asked.value.joined) counts.joined++;
-          else counts.requests++;
+/**
+ * Le misure del mese preparato ancora da chiedere: ai referenti, nella finestra d'invio. Va per pagine, in ordine di use case
+ * (`after`), fino in fondo: quelli che non si possono chiedere (senza referente, la funzione spenta, nessun ok ai
+ * sub-responsabili) restano da chiedere, ma non tengono fermi quelli dopo. Una richiesta che non riesce si conta in `errors`,
+ * con il codice nel log, e non ferma le altre: il giro dopo riprova.
+ */
+async function askPrepared(executor: UcExecutor, month: MonthCode, env: Readonly<Record<string, string | undefined>>, now: Date, counts: MeasureCronCounts, pageSize: number): Promise<void> {
+  const gates = new Map<string, Awaited<ReturnType<typeof workspaceGate>>>();
+  let after = NIL_UUID;
+  for (let page = 0; page < CRON_PAGES; page++) {
+    const [rows] = await executor.batch([
+      toStatement(ucSql`SELECT DISTINCT m.use_case_id, m.workspace_id FROM use_case_value_measures m
+WHERE m.month = ${cast(month, "text")} AND m.status = 'proposta' AND m.request_id IS NULL AND m.asked_at IS NULL AND m.use_case_id > ${cast(after, "uuid")}
+ORDER BY m.use_case_id
+LIMIT ${cast(pageSize, "int")}`),
+    ]);
+    if (rows.length === 0) return;
+    after = String(rows[rows.length - 1].use_case_id).toLowerCase();
+    const byWorkspace = new Map<string, string[]>();
+    for (const r of rows) {
+      const ws = String(r.workspace_id).toLowerCase();
+      byWorkspace.set(ws, [...(byWorkspace.get(ws) ?? []), String(r.use_case_id).toLowerCase()]);
+    }
+    for (const [workspaceId, useCaseIds] of byWorkspace) {
+      if (!gates.has(workspaceId)) gates.set(workspaceId, await workspaceGate(executor, workspaceId, env));
+      if (gates.get(workspaceId) !== "ok") continue;
+      const referents = await readReferents(executor, workspaceId, useCaseIds);
+      for (const useCaseId of useCaseIds) {
+        const contactId = referents.get(useCaseId);
+        if (!contactId) {
+          counts.noReferent++;
+          continue;
         }
-      } catch {
-        // Una corsa con un'altra richiesta (l'indice della 0024) o un guasto: il giro dopo riprova.
+        try {
+          const asked = await askMonth(executor, { workspaceId, useCaseId }, month, contactId, { kind: "sistema" }, now);
+          if (asked.ok) {
+            if (asked.value.joined) counts.joined++;
+            else counts.requests++;
+          } else {
+            // Una corsa con un'altra richiesta (l'indice della 0024) o con un'altra scrittura: il giro dopo riprova.
+            counts.errors++;
+            logMeasureFailure("misura_non_chiesta", { name: asked.code });
+          }
+        } catch (error) {
+          counts.errors++;
+          logMeasureFailure("misura_non_chiesta", error);
+        }
       }
     }
+    if (rows.length < pageSize) return;
   }
 }
 
@@ -664,16 +710,20 @@ LIMIT ${cast(CRON_BATCH, "int")}`),
  * d'invio di Roma, prepara le misure del mese prima per ogni use case con l'agente al lavoro (dossier da «In rodaggio» in
  * poi, e almeno un'esecuzione nel mese) e le richieste; segna `senza_risposta` le misure delle richieste chiuse senza risposta.
  */
-export async function runMeasureCron(executor: UcExecutor, o: { now: Date; env: Readonly<Record<string, string | undefined>>; lsDomains: readonly string[] }): Promise<MeasureCronCounts> {
+export async function runMeasureCron(
+  executor: UcExecutor,
+  o: { now: Date; env: Readonly<Record<string, string | undefined>>; lsDomains: readonly string[]; /** Solo per le prove: gli use case per pagina. */ pageSize?: number },
+): Promise<MeasureCronCounts> {
   void o.lsDomains;
   const counts: MeasureCronCounts = { ...ZERO_COUNTS };
   if (!(await measureStoreReady(executor)) || !(await esercizioStoreReady(executor))) return counts;
+  const pageSize = Math.max(1, Math.min(CRON_BATCH, Math.trunc(o.pageSize ?? CRON_BATCH) || CRON_BATCH));
   const [swept] = await executor.batch([unansweredSweepSql(o.now)]);
   counts.unanswered += swept.length;
   const month = monthToPrepare(o.now);
   if (!month) return counts;
-  counts.prepared += await prepareMonth(executor, month, o.now);
-  if (inRomeSendWindow(o.now) && deliveryGate(o.env) === "ok") await askPrepared(executor, month, o.env, o.now, counts);
+  await prepareMonth(executor, month, o.now, counts, pageSize);
+  if (inRomeSendWindow(o.now) && deliveryGate(o.env) === "ok") await askPrepared(executor, month, o.env, o.now, counts, pageSize);
   return counts;
 }
 
