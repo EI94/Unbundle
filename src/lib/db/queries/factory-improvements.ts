@@ -16,8 +16,9 @@
  *   stessa istruzione della riga, quando una proposta di un caso o di una famiglia diventa aperta e non in bozza (aperta,
  *   pronta da una bozza, riaperta), a chi costruisce i casi toccati adesso (il caso; per una famiglia i casi registrati sul
  *   repository in quel workspace), anche da fuori Lateral Space (il predicato di `use-case-builders.ts`), mai a «Solo questo
- *   use case». Una riga per persona: sul primo dei suoi casi toccati, per codice. Solo i casi impostati e non chiusi, come la pagina. Mai al modello:
- *   le sue proposte stanno solo nella coda, e GitHub chiede la revisione da sé. Nessuna e-mail: la specifica non ne chiede.
+ *   use case». Una riga per persona: sul primo dei suoi casi toccati, per codice. Solo i casi impostati e non chiusi, come la
+ *   pagina. Mai al modello: le sue proposte stanno solo nella coda, e GitHub chiede la revisione da sé. Nessuna e-mail: la
+ *   specifica non ne chiede.
  * - **L'avviso dei 5 giorni lavorativi** ({@link runImprovementReminders}, dal cron di ogni giorno dell'esercizio): la stessa
  *   campanella, una volta per proposta (`reminded_at`, preso con un UPDATE che vale una volta sola anche con due giri insieme).
  * - **La coda** ({@link loadFactoryImprovements}) e **la voce di «Da fare per te»** ({@link improvementTodos}): le cuciture
