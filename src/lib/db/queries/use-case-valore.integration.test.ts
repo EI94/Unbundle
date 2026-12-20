@@ -286,17 +286,17 @@ test("«Da fare per te» `valore_costo`: al responsabile del caso, con il testo 
   // `builderOf` come lo dà la pagina: il responsabile del caso costruisce il caso.
   const input = (userId: string, list = cases) => ({ workspaceId: ids.ws, userId, cases: list, builderOf: new Set(list.map((c) => c.useCaseId)), lsDomains: LS_DOMAINS, now: NOW });
   const todos = await valore.costTodos(exec, input(ids.lead));
-  // (B6b) Il link porta a «Valutazione del team», dove si aggiorna «Benefici e costi».
+  // (B6b) Il link porta al progetto nella pagina «Costruzione» del dossier: la stima è il suo «Costo al mese».
   const expected = {
     kind: "valore_costo",
     useCaseId: byCode.get("XX-0012"),
-    text: "Il costo vero è il 40 % sopra la stima da 2 mesi: aggiorna «Benefici e costi».",
-    button: "Aggiorna la stima",
-    href: `/dashboard/${ids.ws}/use-cases/${byCode.get("XX-0012")}?capitolo=valutazione`,
+    text: "Il costo vero è il 40 % sopra la stima da 2 mesi: rivedi il costo al mese nel progetto.",
+    button: "Rivedi il progetto",
+    href: `/dashboard/${ids.ws}/casi-duso/${cases.find((c) => c.code === "XX-0012")!.caseId}/costruzione#progetto-titolo`,
   };
   assert.deepEqual(todos, [expected]);
   assert.equal(todos[0].text, fx.FIXTURE_VALUE_TODOS.find((t) => t.kind === "valore_costo")!.text, "il testo dei dati finti");
-  assert.ok(fx.FIXTURE_VALUE_TODOS.find((t) => t.kind === "valore_costo")!.href.endsWith("?capitolo=valutazione"), "il link dei dati finti");
+  assert.ok(fx.FIXTURE_VALUE_TODOS.find((t) => t.kind === "valore_costo")!.href.endsWith("/costruzione#progetto-titolo"), "il link dei dati finti");
   // (B6b) «Sopra la stima» come «Costa più del previsto»: la stima al mese del progetto approvato (50 €), anche quando
   // «Benefici e costi» ha un costo all'anno (1.200 €, cioè 100 € al mese, con cui 70 € non passerebbero i 120 €).
   const withRunCost = { v: 1, primary: "costi", components: [{ key: "costi", lever: "costi", label: "Meno licenze", kind: "euro", eurYear: 9_000, confidence: "ipotesi" }], costs: { devDays: 0, internalHours: 0, runCostEurYear: 1_200 } };

@@ -204,7 +204,6 @@ test("le voci `valore_*`: chieste sui casi della pagina; solo quelle dei suoi ca
   assert.equal(line.VALUE_TODO_PRODUCERS[2], (await import("./factory-improvements.ts")).improvementTodos);
   const real = (todos: Awaited<ReturnType<Line["loadFactoryOverview"]>>["todos"]) =>
     todos.filter((t) => (kinds as readonly string[]).includes(t.kind)).map((t) => ({ kind: t.kind, code: t.code, caseId: t.caseId, button: t.button ?? null, text: t.text, path: t.path ?? null, count: t.count ?? null }));
-  const scheda = (code: string, chapter: string) => `/dashboard/${ids.ws}/use-cases/${useCase.get(code)}?capitolo=${chapter}`;
   // Il responsabile di tutti i casi, sui dati finti: B2 non trova un referente (le misure finte non hanno richieste) per gli
   // use case con l'ultimo mese senza una risposta che conta, XX-0013 (proposta) e XX-0014 (proposta, febbraio senza
   // risposta); XX-0049 e XX-0012 hanno marzo confermato. B3: XX-0012 costa 76,09 USD al mese (70 € al cambio 0,92) contro
@@ -220,13 +219,13 @@ test("le voci `valore_*`: chieste sui casi della pagina; solo quelle dei suoi ca
       kind: "valore_costo",
       code: "XX-0012",
       caseId: dossier.get("XX-0012"),
-      button: "Aggiorna la stima",
+      button: "Rivedi il progetto",
       text: fixtureTodo("valore_costo").text,
-      path: scheda("XX-0012", "valutazione"),
+      path: `/dashboard/${ids.ws}/casi-duso/${dossier.get("XX-0012")}/costruzione#progetto-titolo`,
       count: null,
     },
   ]);
-  assert.equal(fixtureTodo("valore_costo").text, "Il costo vero è il 40 % sopra la stima da 2 mesi: aggiorna «Benefici e costi».");
+  assert.equal(fixtureTodo("valore_costo").text, "Il costo vero è il 40 % sopra la stima da 2 mesi: rivedi il costo al mese nel progetto.");
   // Chi costruisce tre casi senza esserne responsabile: niente dai produttori veri, e mai le voci degli altri casi
   // (XX-0012 e XX-0013 non sono nella sua pagina).
   const builderPlain = await line.loadFactoryOverview(exec, { workspaceId: ids.ws, userId: ids.builder, seeAll: false, canSeeNeeds: true, lsDomains: LS, now: NOW });

@@ -88,7 +88,7 @@ test("«Da fare per te» con le voci della 8.3b: il verbo breve del produttore, 
     [
       ["valore_misura", "Chiedi di nuovo la misura", "Chiedi di nuovo la misura", "XX-0014"],
       ["valore_referente", "Indica il referente", "Indica il referente", "XX-0013"],
-      ["valore_costo", "Aggiorna la stima", "Aggiorna la stima", "XX-0012"],
+      ["valore_costo", "Rivedi il progetto", "Rivedi il progetto", "XX-0012"],
       ["valore_migliora", "Lancia «migliora»", "Lancia «migliora»", "XX-0014"],
     ],
   );

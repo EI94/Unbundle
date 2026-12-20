@@ -132,3 +132,19 @@ test("i testi della misura del mese sono quelli della specifica: «caso d'uso» 
   for (const text of [...Object.values(MEASURE_TEXT.panel), ...Object.values(MEASURE_TEXT.todo)]) assert.doesNotMatch(text, /caso d'uso/, text);
   assert.equal(fillMeasureText("{mese} {altro}", { mese: "marzo" }), "marzo {altro}", "un segnaposto senza valore resta com'è");
 });
+
+test("(B6b) la voce `valore_costo` porta al progetto in «Costruzione»: l'ancora è l'id del titolo del progetto, la stima il suo «Costo al mese»", async () => {
+  const { PROJECT_ANCHOR } = await import("./vocab.ts");
+  const { CONSTRUCTION_TEXT } = await import("../../uc/views/construction.ts");
+  const { FIXTURE_VALUE_TODOS } = await import("./fixtures.ts");
+  const { COST_TODO_BUTTON } = await import("../../db/queries/use-case-valore.ts");
+  const { costTodoText } = await import("./misurato.ts");
+  assert.equal(PROJECT_ANCHOR, CONSTRUCTION_TEXT.projectHeadingId);
+  // Il verbo è quello del pulsante del dossier su un progetto approvato («Rivedi il progetto»).
+  assert.equal(COST_TODO_BUTTON, CONSTRUCTION_TEXT.primary.rivedi);
+  const todo = FIXTURE_VALUE_TODOS.find((t) => t.kind === "valore_costo")!;
+  assert.match(todo.href, new RegExp(`/casi-duso/[0-9a-f-]{36}/costruzione#${PROJECT_ANCHOR}$`));
+  assert.equal(todo.button, COST_TODO_BUTTON);
+  assert.equal(costTodoText({ pct: 40, months: 2 }), "Il costo vero è il 40 % sopra la stima da 2 mesi: rivedi il costo al mese nel progetto.");
+  assert.doesNotMatch(costTodoText({ pct: 40, months: 2 }), /Benefici e costi/);
+});

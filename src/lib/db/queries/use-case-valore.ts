@@ -26,7 +26,7 @@ import type { IsoDate } from "../../use-cases/types.ts";
 import type { MeasuredValue, MonthCode, ValueTodo, ValueTodoInput } from "../../use-cases/valore/contract.ts";
 import { costOverEstimate, costTodoText, effectiveUsdEurRate, measuredYear, usdToEur, wholeMonthsBefore } from "../../use-cases/valore/misurato.ts";
 import { valueMeasureColumns, valueMeasureFromRow } from "../../use-cases/valore/rows.ts";
-import { CONFIRMED_MEASURE_STATUSES, MEASURED_MONTHS_WINDOW, USD_EUR_RATE_LIMITS } from "../../use-cases/valore/vocab.ts";
+import { CONFIRMED_MEASURE_STATUSES, MEASURED_MONTHS_WINDOW, PROJECT_ANCHOR, USD_EUR_RATE_LIMITS } from "../../use-cases/valore/vocab.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
 import { valoreStoreReady } from "./use-case-valore-ready.ts";
 
@@ -220,15 +220,16 @@ export async function readProgramExercise(executor: UcExecutor, workspaceId: str
 // ─── «Da fare per te»: il costo sopra la stima ───────────────────────
 
 /** Il verbo breve della voce `valore_costo`. */
-export const COST_TODO_BUTTON = "Aggiorna la stima";
+export const COST_TODO_BUTTON = "Rivedi il progetto";
 
 /**
  * Cucitura con B4: la voce `valore_costo` di «Da fare per te», al responsabile del caso (`ls_lead` nel dossier dello use
- * case): «Il costo vero è il 40 % sopra la stima da 2 mesi: aggiorna «Benefici e costi».» quando gli ultimi mesi interi, due
- * o più di fila, costano oltre la soglia di «Costa più del previsto» (`costOverEstimate`). (B6b) La stima è quella di
- * «Costa più del previsto»: la stima al mese del progetto approvato (`projectMonthlyEstimateSql`), mai un'altra cifra; il
- * link porta a «Valutazione del team». Solo i casi di `input.cases` che chi guarda costruisce (`builderOf`). Risponde `[]`
- * con la 0046 o la 0045 non pronte.
+ * case): «Il costo vero è il 40 % sopra la stima da 2 mesi: rivedi il costo al mese nel progetto.» quando gli ultimi mesi
+ * interi, due o più di fila, costano oltre la soglia di «Costa più del previsto» (`costOverEstimate`). (B6b) La stima è
+ * quella di «Costa più del previsto»: la stima al mese del progetto approvato (`projectMonthlyEstimateSql`), mai un'altra
+ * cifra. Il link porta al progetto nella pagina «Costruzione» del dossier (`PROJECT_ANCHOR`): «Rivedi il progetto» apre una
+ * versione nuova con il suo «Costo al mese», e approvata è la stima nuova («Benefici e costi» non la cambia). Solo i casi di
+ * `input.cases` che chi guarda costruisce (`builderOf`). Risponde `[]` con la 0046 o la 0045 non pronte.
  */
 export async function costTodos(executor: UcExecutor, input: ValueTodoInput): Promise<ValueTodo[]> {
   // (B6b) Il responsabile del caso (`ls_lead`) costruisce il caso: chi non costruisce nessun caso della pagina non ne è
@@ -258,13 +259,14 @@ WHERE c.workspace_id = ${ws} AND c.portfolio_use_case_id = ANY(${cast(ids, "uuid
       today,
     });
     if (!over) continue;
-    const original = input.cases.find((c) => c.useCaseId.toLowerCase() === useCaseId)?.useCaseId ?? useCaseId;
+    const c = input.cases.find((x) => x.useCaseId.toLowerCase() === useCaseId);
+    if (!c || !UUID.test(c.caseId)) continue;
     out.push({
       kind: "valore_costo",
-      useCaseId: original,
+      useCaseId: c.useCaseId,
       text: costTodoText(over),
       button: COST_TODO_BUTTON,
-      href: `/dashboard/${input.workspaceId}/use-cases/${original}?capitolo=valutazione`,
+      href: `/dashboard/${input.workspaceId}/casi-duso/${c.caseId}/costruzione#${PROJECT_ANCHOR}`,
     });
   }
   return out;

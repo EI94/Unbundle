@@ -97,7 +97,7 @@ test("il mantenimento finto è il più alto tra la stima e il costo misurato; il
   assert.equal(pct, 40);
   const todo = FIXTURE_VALUE_TODOS.find((t) => t.kind === "valore_costo")!;
   assert.equal(todo.useCaseId, xx0012);
-  assert.equal(todo.text, `Il costo vero è il ${pct} % sopra la stima da ${monthly.length} mesi: aggiorna «Benefici e costi».`);
+  assert.equal(todo.text, `Il costo vero è il ${pct} % sopra la stima da ${monthly.length} mesi: rivedi il costo al mese nel progetto.`);
 });
 
 test("le ricette e la coda finte vengono dai casi: «2 use case hanno … v1, c'è la v2»; le proposte: 6 in 90 giorni, 4 unite", () => {

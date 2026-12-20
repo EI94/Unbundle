@@ -120,6 +120,11 @@ export const FAILURES_WINDOWS = [7, 30, 90] as const;
 export const RECIPES_PANEL = "ricette";
 /** L'ancora di «Misura del mese» dentro «Esercizio», nel progetto dell'agente (`…/costruzione#misura`): la mette B2. */
 export const MEASURE_ANCHOR = "misura";
+/**
+ * (B6b) L'ancora del progetto nella pagina «Costruzione» del dossier (`…/costruzione#progetto-titolo`): lo stesso id di
+ * `CONSTRUCTION_TEXT.projectHeadingId`. Ci porta la voce `valore_costo`: la stima al mese sta nel progetto approvato.
+ */
+export const PROJECT_ANCHOR = "progetto-titolo";
 
 // ─── Il cambio da USD a euro (B3) ────────────────────────────────────
 

@@ -179,5 +179,5 @@ export function costOverEstimate(i: { estimateMonthlyEur: number | null; runCost
 
 /** Il testo della voce `valore_costo`, senza il codice del caso (la pagina lo scrive in grigio). */
 export function costTodoText(over: { pct: number; months: number }): string {
-  return `Il costo vero è il ${over.pct} % sopra la stima da ${over.months} mesi: aggiorna «Benefici e costi».`;
+  return `Il costo vero è il ${over.pct} % sopra la stima da ${over.months} mesi: rivedi il costo al mese nel progetto.`;
 }
