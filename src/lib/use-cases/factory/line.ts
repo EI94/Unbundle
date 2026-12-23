@@ -52,9 +52,15 @@ import type { Step } from "../esercizio/vocab.ts";
  * Unbundle: i cinque profili c'erano già (`PROFILES`, `FACTORY_FRAMEWORKS`), e Cowork lavora al più al gradino 2 con l'MCP
  * dell'agente della 8.3a (`/api/agente/mcp`). «unbundle aggiorna» elenca la riga nuova di CODEOWNERS (il
  * `plugin/.mcp.json` di ogni caso, il connettore di un caso Cowork) che una persona di Lateral Space aggiunge a mano.
- * Le skill `migliora` e `ricetta` e `unbundle misura` (8.3b) arrivano con una versione dopo questa.
+ * (Valore e ricette) La 1.14.0, il modello della 8.3b: le skill `/agent-factory:migliora` (una proposta dai fallimenti di
+ * un caso, sui rami `migliora/…` con l'etichetta «miglioramento», che B5 classifica) e `/agent-factory:ricetta` (una
+ * ricetta nuova da un caso, sul ramo `ricetta/<chiave>`), `unbundle context <ID> --fallimenti`
+ * (`GET /api/cli/esercizio?fallimenti=`) e `unbundle misura` (`GET /api/cli/misura`); il hook che in Claude Code ferma i
+ * push verso main, i rami nuovi della CLI con `--no-track`, `doctor` R9 «nessun dato vero» solo nel repository modello.
+ * Sul main del modello dal 20/12/2026 (PR #20, con la 1.13.1). Nessun campo nuovo verso Unbundle (le rotte sono della
+ * 8.3b) e nessuna riga nuova di CODEOWNERS; da una 1.12.x resta quella della 1.13.0.
  */
-export const AGENT_FACTORY_TEMPLATE_VERSION = "1.13.0";
+export const AGENT_FACTORY_TEMPLATE_VERSION = "1.14.0";
 
 /** (8.0c) Il repository modello dell'Agent Factory: non è mai il repository di un cliente, per nessuno. */
 export const AGENT_FACTORY_TEMPLATE_REPO = "Voltaen/agent-factory-modello";

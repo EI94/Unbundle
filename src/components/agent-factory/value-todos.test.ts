@@ -72,7 +72,7 @@ function model(todos: FactoryTodo[] = FIXTURE_VALUE_TODOS.map(valueTodo), manage
   return factoryScreenModel({
     workspaceId: WS,
     manager,
-    overview: { cases: CASES, families: [{ repo: FIXTURE_FAMILY_REPO, templateVersion: "1.13.0", commonVersion: null, cases: CASES }], todos, queue: [] },
+    overview: { cases: CASES, families: [{ repo: FIXTURE_FAMILY_REPO, templateVersion: "1.14.0", commonVersion: null, cases: CASES }], todos, queue: [] },
     ciTodos: [],
     palette: null,
     station: null,

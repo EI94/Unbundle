@@ -71,7 +71,7 @@ const CASES: FactoryCaseRow[] = FIXTURE_CASES.map((c) => ({
 }));
 
 function overview(): Pick<FactoryOverview, "cases" | "families" | "todos" | "queue"> {
-  return { cases: CASES, families: [{ repo: FIXTURE_FAMILY_REPO, templateVersion: "1.13.0", commonVersion: null, cases: CASES }], todos: [], queue: [] };
+  return { cases: CASES, families: [{ repo: FIXTURE_FAMILY_REPO, templateVersion: "1.14.0", commonVersion: null, cases: CASES }], todos: [], queue: [] };
 }
 
 function model(o: { manager?: boolean; recipes?: FactoryRecipesView | null; improvements?: FactoryImprovementsView | null } = {}): FactoryScreenModel {

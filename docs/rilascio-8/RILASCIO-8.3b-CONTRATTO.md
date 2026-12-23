@@ -152,6 +152,9 @@ rivedere», il KPI «Valore misurato in esercizio», la metrica nelle fotografie
   risposta della 8.3a, uguale.
 - La campanella `miglioramento`: all'apertura (non in bozza) e una volta dopo 5 giorni lavorativi, a chi costruisce i casi
   toccati (per una famiglia: i casi del repository). Le proposte al modello solo nella coda, solo a Lateral Space.
+- (S5, la verifica della 1.14.0) Un limite noto: una proposta del caso in bozza conta come aperta, quindi nasconde
+  `valore_migliora` (`recentJudgeFailuresSql`); una bozza dimenticata lo nasconde finché non si chiude o non diventa pronta.
+  La correzione è un cambio di Unbundle, dopo.
 - **Prove attese** (§5.2): PR `migliora/…` del modello e di una famiglia, la ricetta, il fork, la firma, gli eventi ripetuti e
   vecchi; la coda per chi guarda; la percentuale; l'avviso una volta; `fallimenti` (solo conteggi, solo chi costruisce).
 
@@ -179,7 +182,9 @@ $E env UC_TEST_PG_PORT=55479 UC_TEST_PG_DB=hub_<id> node --no-warnings scripts/u
 - **`/agent-factory:migliora`** (plugin): legge `GET /api/cli/esercizio?caso=&fallimenti=30` (`unbundle context <ID>
   --fallimenti`), il repository e le tracce se chi la lancia le vede; apre la PR sul ramo `migliora/<codice del caso, in
   minuscolo>/<breve>`, `migliora/famiglia/<breve>` o `migliora/modello/<breve>`, con l'etichetta «miglioramento». Mai unita da
-  sola; al modello passa `doctor` («nessun dato vero»). La sessione si conta come le altre.
+  sola. (1.14.0) Prima della PR `doctor`, le prove e le evals del caso; sul modello `npm run check`, con `doctor` R9 «nessun
+  dato vero» (solo nel repository modello, mai in una famiglia), e la skill guarda «nessun dato vero» anche sul titolo, sul
+  corpo, sul messaggio e sul nome del ramo. La sessione si conta come le altre.
 - **`/agent-factory:ricetta <ID>`** (plugin): legge il progetto (`GET /api/cli/setup?caso=`, che dice già `progetto.ricetta`)
   e il codice del caso; apre la PR sul repository modello, ramo `ricetta/<chiave>`, etichetta «ricetta», senza dati del
   cliente. Nessuna scrittura in Unbundle.
@@ -188,6 +193,7 @@ $E env UC_TEST_PG_PORT=55479 UC_TEST_PG_DB=hub_<id> node --no-warnings scripts/u
 - `agent.yaml`: `misure.benefici` c'è già dalla 8.3a (le impostazioni di main, `use_case_agent_settings.benefits`).
 - `AGENT_FACTORY_TEMPLATE_VERSION` sale nello stesso rilascio del modello che porta questi comandi, mai prima. (B6) La 8.3b serve
   già la 1.13.0, i profili (sul main del modello dal 13/12/2026): non porta questi comandi, che arrivano con una versione dopo.
+  (24/12/2026) Arrivano con la 1.14.0 (sul main del modello dal 20/12/2026, PR #20): Unbundle la serve dal rilascio del 24/12.
 
 ## 6. Le scelte prese qui (dove la specifica lasciava aperto)
 
