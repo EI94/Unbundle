@@ -62,7 +62,7 @@ const OPEN_ITEM_CALLS: Record<string, string> = {
   "src/lib/use-cases/admin/repo-unregister.ts": "(8.0c) le pull request aperte di un repository tolto dai casi: lo script dell'operatore le chiude",
   // (8.3b) Qui `state = 'aperta'` è lo stato di una proposta di miglioramento (factory_improvements), una pull request.
   "src/lib/db/queries/factory-improvements.ts": "(8.3b) le proposte aperte: la campanella quando una diventa aperta e pronta, la coda, l'avviso dei 5 giorni",
-  "src/lib/db/queries/use-case-failures.ts": "(8.3b) «migliora» tace con una proposta del caso aperta, e conta i giudizi dopo l'ultima chiusa o unita",
+  "src/lib/db/queries/use-case-failures.ts": "(8.3b) «migliora» tace con una proposta del caso aperta, e conta i giudizi dopo l'ultima chiusa o unita (S5: una bozza non conta)",
 };
 
 test("openItemsCountSql: ogni file che lo usa ha la sua decisione (conta la conferma)", () => {

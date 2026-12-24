@@ -16,7 +16,7 @@ const { registerHooks } = nodeModule as unknown as {
 // - la campanella `miglioramento` una volta per persona, solo a chi costruisce i casi toccati (anche da fuori), mai al
 //   cliente né per il modello; mai titolo, corpo o autore della PR nel database;
 // - la coda per chi guarda e «Proposte degli ultimi 90 giorni»; l'avviso dei 5 giorni lavorativi una volta sola, anche dal
-//   cron; la voce `valore_migliora` di «Da fare per te» solo a chi costruisce il caso.
+//   cron; la voce `valore_migliora` di «Da fare per te» solo a chi costruisce il caso (S5: una bozza non la nasconde).
 //
 // - Con scripts/use-case-test/run-db-tests.mjs (HUB_TEST_ISOLATED=true, database hub_<id> su 127.0.0.1).
 //   Dati sintetici, creati e cancellati qui. Il segreto del webhook è uno di prova, generato qui.
@@ -655,6 +655,30 @@ test("«Da fare per te»: 37 fallimenti dello stesso giudice in 2 settimane a ch
   assert.deepEqual(await todos(ids.ext, [ids.a]), await todos(ids.lead, [ids.a]), "anche da fuori");
   assert.deepEqual(await todos(ids.dev, [ids.b]), [], "B: 19, sotto la soglia");
   assert.deepEqual(await todos(ids.client, []), [], "il cliente non costruisce");
+
+  // (S5, dopo la 1.14.0) Una proposta del caso in bozza non conta, come per la campanella e la coda: aperta non nasconde la
+  // voce (anche dimenticata), chiusa non azzera i fallimenti. Pronta sì: è una proposta.
+  // Numeri che nessun'altra prova usa (il #31 è una proposta unita della percentuale).
+  const [DRAFT_PR, READY_PR] = [7101, 7102];
+  const shown = await todos(ids.lead, [ids.a]);
+  assert.equal(shown.length, 1);
+  const draftBranch = `migliora/${CODE.a.toLowerCase()}/bozza-dimenticata`;
+  await send("pull_request", prPayload({ number: DRAFT_PR, branch: draftBranch, draft: true }));
+  assert.deepEqual([(await rowIn(ids.ws, FAM, DRAFT_PR))?.draft, (await rowIn(ids.ws, FAM, DRAFT_PR))?.scope], [true, "caso"]);
+  assert.deepEqual(await todos(ids.lead, [ids.a]), shown, "una bozza aperta: la voce resta");
+  await send("pull_request", prPayload({ number: DRAFT_PR, branch: draftBranch, action: "ready_for_review" }));
+  assert.deepEqual(await todos(ids.lead, [ids.a]), [], "pronta: è una proposta aperta, la voce sparisce");
+  await send("pull_request", prPayload({ number: DRAFT_PR, branch: draftBranch, draft: true, action: "converted_to_draft" }));
+  assert.deepEqual(await todos(ids.lead, [ids.a]), shown, "di nuovo in bozza: la voce torna");
+  await send("pull_request", prPayload({ number: DRAFT_PR, branch: draftBranch, draft: true, state: "closed", action: "closed" }));
+  assert.equal((await rowIn(ids.ws, FAM, DRAFT_PR))?.state, "chiusa");
+  assert.deepEqual(await todos(ids.lead, [ids.a]), shown, "chiusa in bozza: i fallimenti di prima contano ancora");
+  // Una proposta pronta sì, aperta e poi chiusa: da lì contano solo i fallimenti di dopo.
+  const readyBranch = `migliora/${CODE.a.toLowerCase()}/pronta`;
+  await send("pull_request", prPayload({ number: READY_PR, branch: readyBranch }));
+  assert.deepEqual(await todos(ids.lead, [ids.a]), [], "pronta e aperta: la voce sparisce");
+  await send("pull_request", prPayload({ number: READY_PR, branch: readyBranch, state: "closed", action: "closed" }));
+  assert.deepEqual(await todos(ids.lead, [ids.a]), [], "chiusa pronta: i fallimenti di prima non contano più");
 });
 
 test("la 0046 non pronta: le PR che sembrano proposte dicono «riprova» (503), le altre passano come prima", opts, async () => {

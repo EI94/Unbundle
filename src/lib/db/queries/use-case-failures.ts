@@ -9,7 +9,7 @@
  *   (nemmeno la domanda di un giudice), mai una persona. Con la 0045 non pronta: null.
  * - {@link recentJudgeFailuresSql}: i giudizi bocciati per caso e giudice degli ultimi 14 giorni, per il suggerimento. Con la
  *   0046: solo dopo l'ultima proposta del caso chiusa o unita, e niente mentre una proposta del caso è aperta (chi ha già
- *   lanciato `/agent-factory:migliora` non riceve di nuovo la stessa voce).
+ *   lanciato `/agent-factory:migliora` non riceve di nuovo la stessa voce). Una bozza non conta (S5).
  *
  * Nessuna lettura qui raggruppa, conta o ordina per persona (art. 15.4).
  * Modulo senza import dell'app (`@/…`, `server-only`).
@@ -44,15 +44,20 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 /**
  * I giudizi bocciati per caso e giudice negli ultimi {@link MIGLIORA_SUGGESTION_DAYS} giorni fino a `now` (righe `use_case_id`,
  * `judge`, `failed`). `withProposals` (la 0046 pronta): dopo l'ultima proposta del caso chiusa o unita, e nessuna riga per un
- * caso con una proposta aperta (anche in bozza).
+ * caso con una proposta aperta.
+ *
+ * (S5, dopo la 1.14.0) Una proposta in bozza non conta, né aperta né chiusa: come per la campanella, la coda e l'avviso dei 5
+ * giorni lavorativi, non è ancora una proposta. Prima una bozza dimenticata nascondeva il suggerimento finché non si chiudeva
+ * o non diventava pronta. La skill `migliora` apre le sue proposte pronte, non in bozza: dopo il suo giro la voce sparisce come
+ * prima.
  */
 export function recentJudgeFailuresSql(workspaceId: string, useCaseIds: readonly string[], now: Date, withProposals: boolean): UcStatement {
   const at = cast(now.toISOString(), "timestamptz");
   const proposals = withProposals
     ? ucSql`
-  AND NOT EXISTS (SELECT 1 FROM factory_improvements f WHERE f.workspace_id = j.workspace_id AND f.use_case_id = j.use_case_id AND f.kind = 'miglioramento' AND f.state = 'aperta')
+  AND NOT EXISTS (SELECT 1 FROM factory_improvements f WHERE f.workspace_id = j.workspace_id AND f.use_case_id = j.use_case_id AND f.kind = 'miglioramento' AND f.state = 'aperta' AND NOT f.draft)
   AND j.created_at > coalesce((SELECT max(coalesce(f.merged_at, f.closed_at)) FROM factory_improvements f
-    WHERE f.workspace_id = j.workspace_id AND f.use_case_id = j.use_case_id AND f.kind = 'miglioramento' AND f.state <> 'aperta'), '-infinity'::timestamptz)`
+    WHERE f.workspace_id = j.workspace_id AND f.use_case_id = j.use_case_id AND f.kind = 'miglioramento' AND f.state <> 'aperta' AND NOT f.draft), '-infinity'::timestamptz)`
     : raw("");
   return toStatement(ucSql`SELECT j.use_case_id, j.judge, count(*)::int AS failed FROM use_case_judgments j
 WHERE j.workspace_id = ${cast(workspaceId, "uuid")} AND j.use_case_id = ANY (${cast([...useCaseIds], "uuid[]")}) AND NOT j.passed

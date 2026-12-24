@@ -152,9 +152,9 @@ rivedere», il KPI «Valore misurato in esercizio», la metrica nelle fotografie
   risposta della 8.3a, uguale.
 - La campanella `miglioramento`: all'apertura (non in bozza) e una volta dopo 5 giorni lavorativi, a chi costruisce i casi
   toccati (per una famiglia: i casi del repository). Le proposte al modello solo nella coda, solo a Lateral Space.
-- (S5, la verifica della 1.14.0) Un limite noto: una proposta del caso in bozza conta come aperta, quindi nasconde
-  `valore_migliora` (`recentJudgeFailuresSql`); una bozza dimenticata lo nasconde finché non si chiude o non diventa pronta.
-  La correzione è un cambio di Unbundle, dopo.
+- (S5, la verifica della 1.14.0) Un limite noto: una proposta del caso in bozza contava come aperta, quindi nascondeva
+  `valore_migliora` (`recentJudgeFailuresSql`); una bozza dimenticata lo nascondeva finché non si chiudeva o non diventava
+  pronta. Corretto dopo la 1.14.0 (RUNBOOK §10.33): una bozza non conta, né aperta né chiusa.
 - **Prove attese** (§5.2): PR `migliora/…` del modello e di una famiglia, la ricetta, il fork, la firma, gli eventi ripetuti e
   vecchi; la coda per chi guarda; la percentuale; l'avviso una volta; `fallimenti` (solo conteggi, solo chi costruisce).
 
