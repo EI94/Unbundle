@@ -27,7 +27,7 @@ import type { UcExecutor } from "@/lib/db/uc-executor";
 import { tasksTablesReady } from "@/lib/db/queries/use-case-tasks-notices";
 import { githubStoreReady } from "@/lib/db/queries/use-case-github";
 import { openProposalsCountSql, proposalsStoreReady } from "@/lib/db/queries/use-case-task-proposals";
-import { cast, raw, toStatement, ucSql } from "@/lib/uc/sql/statement";
+import { cast, raw, toStatement, ucSql, type SqlFragment } from "@/lib/uc/sql/statement";
 import { CASE_STATUSES, type CaseStatus } from "@/lib/uc/vocab";
 import { fail, ok, type Result } from "@/lib/uc/types";
 import { exerciseNextStep, factoryQueue, nextStepOf, stationOf, type LineCase, type LineExercise, type Station } from "@/lib/use-cases/factory/line";
@@ -40,6 +40,8 @@ import { caseOnlyAddTodoText, caseOnlyRemoveTodoText } from "@/lib/use-cases/fac
 import { CLI_TOKEN_PROVIDER } from "@/lib/use-cases/cli/codes";
 import { ciKeysStoreReady } from "@/lib/db/queries/use-case-ci-keys";
 import { CI_VERSION_WINDOW_DAYS } from "@/lib/use-cases/ci/api";
+import { fromMainFieldSql } from "@/lib/use-cases/ci/from-main";
+import { esercizioStoreReady } from "@/lib/db/queries/use-case-esercizio-ready";
 import { measureTodos } from "@/lib/db/queries/use-case-misura";
 import { costTodos } from "@/lib/db/queries/use-case-valore";
 import { improvementTodos } from "@/lib/db/queries/factory-improvements";
@@ -462,11 +464,30 @@ const CI_VERSION_FROM_MAIN_SQL = ucSql`EXISTS (SELECT 1 FROM use_case_eval_runs 
     AND e.created_at > now() - make_interval(days => ${cast(CI_VERSION_WINDOW_DAYS, "int")}))`;
 
 /**
+ * (Dopo la 1.14.0) Lo stesso per le impostazioni di main (`saveAgentSettings`, che scrive anche la versione): vero se la CI le
+ * ha mandate da main del repository (il repository del segno «da main», quello del token di GitHub), con la versione del
+ * modello, negli ultimi `CI_VERSION_WINDOW_DAYS` giorni. Senza il segno il repository è null: niente. Solo con la 0045 pronta.
+ */
+const CI_SETTINGS_VERSION_FROM_MAIN_SQL = ucSql`EXISTS (SELECT 1 FROM use_case_agent_settings st
+  WHERE st.workspace_id = use_case_factory_repos.workspace_id AND lower(${raw(fromMainFieldSql("st.step_thresholds", "repository"))}) = lower(use_case_factory_repos.repo)
+    AND st.source = 'ci' AND st.template_version IS NOT NULL
+    AND st.updated_at > now() - make_interval(days => ${cast(CI_VERSION_WINDOW_DAYS, "int")}))`;
+
+/** «La versione la dice main»: le evals di main (con la 0042) o le impostazioni di main (con la 0045), quelle che ci sono. */
+function ciVersionFromMainSql(evals: boolean, settings: boolean): SqlFragment {
+  if (evals && settings) return ucSql`(${CI_VERSION_FROM_MAIN_SQL} OR ${CI_SETTINGS_VERSION_FROM_MAIN_SQL})`;
+  if (evals) return CI_VERSION_FROM_MAIN_SQL;
+  if (settings) return CI_SETTINGS_VERSION_FROM_MAIN_SQL;
+  return raw("false");
+}
+
+/**
  * La versione del modello (e del comune) di un repository della fabbrica, come la dice `unbundle start`. Il
  * repository dev'essere registrato per lo use case del token: un caso dice la versione solo del suo repository.
  * (8.2b) Se la CI manda le evals di main del repository (negli ultimi `CI_VERSION_WINDOW_DAYS` giorni), la versione
  * del modello la dice main (`recordEvalRun` dalla CI): quella detta dal computer di una persona, magari da un ramo, non
- * la cambia; la versione del comune sì (la CI non la manda).
+ * la cambia; la versione del comune sì (la CI non la manda). (Dopo la 1.14.0) Lo stesso se la CI manda le impostazioni di
+ * main (`saveAgentSettings`).
  */
 export async function reportRepoVersion(
   executor: UcExecutor,
@@ -476,7 +497,8 @@ export async function reportRepoVersion(
   const common = typeof input.commonVersion === "string" && SEMVER.test(input.commonVersion) ? input.commonVersion : null;
   if (!template) return fail("dati_non_validi", "versioneModello: come 1.3.0.");
   if (!(await tasksTablesReady(executor))) return fail("non_disponibile", "Non ancora disponibile: riprova tra qualche minuto.");
-  const fromMain = (await ciKeysStoreReady(executor)) ? CI_VERSION_FROM_MAIN_SQL : raw("false");
+  const [evalsKnown, settingsKnown] = await Promise.all([ciKeysStoreReady(executor), esercizioStoreReady(executor)]);
+  const fromMain = ciVersionFromMainSql(evalsKnown, settingsKnown);
   const ws = cast(input.workspaceId, "uuid");
   const [rows] = await executor.batch([
     toStatement(ucSql`INSERT INTO use_case_factory_repos (workspace_id, repo, kind, template_version, common_version, reported_at)

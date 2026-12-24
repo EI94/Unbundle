@@ -59,7 +59,7 @@ export function fromMainSql(column: string): string {
 }
 
 /** Un campo del segno come testo, sul campo JSON `column` (nomi scritti qui, mai valori). */
-export function fromMainFieldSql(column: string, field: "repositoryId" | "keyId" | "commit"): string {
+export function fromMainFieldSql(column: string, field: "repositoryId" | "repository" | "keyId" | "commit"): string {
   if (!COLUMN.test(column)) throw new Error("fromMainFieldSql: colonna non valida");
   return `(${column} -> '${FROM_MAIN_KEY}' ->> '${field}')`;
 }

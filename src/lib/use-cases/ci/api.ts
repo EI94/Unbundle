@@ -16,7 +16,8 @@
  * - **Chi scrive** (`CiRunSource`, `checkCiRunSource`): la chiave e l'esecuzione su GitHub, mai una persona; solo `main`.
  * - **Il link all'esecuzione su GitHub** (`ciLinkVisible`): a chi costruisce il caso o è di Lateral Space; il cliente vede
  *   «dalla CI» senza link (là si vede chi ha unito, §2.7).
- * - **La versione del modello del repository** la dicono le evals di main della CI (`CI_VERSION_WINDOW_DAYS`).
+ * - **La versione del modello del repository** la dicono le evals e (dopo la 1.14.0) le impostazioni di main della CI
+ *   (`CI_VERSION_WINDOW_DAYS`).
  *
  * Modulo puro: import relativi `.ts`.
  */
@@ -35,9 +36,9 @@ export const CI_ROUTE_LIMITS = Object.freeze({
 });
 
 /**
- * Per quanti giorni le evals di main arrivate dalla CI fanno la versione del modello del repository: in questa finestra
- * la versione che dice `unbundle start` dal computer di una persona (anche da un ramo) non la cambia. Una CI ferma da
- * più di un mese non tiene la versione bloccata: torna a dirla `unbundle start`.
+ * Per quanti giorni le evals e le impostazioni di main arrivate dalla CI fanno la versione del modello del repository: in
+ * questa finestra la versione che dice `unbundle start` dal computer di una persona (anche da un ramo) non la cambia. Una CI
+ * ferma da più di un mese non tiene la versione bloccata: torna a dirla `unbundle start`.
  */
 export const CI_VERSION_WINDOW_DAYS = 30;
 

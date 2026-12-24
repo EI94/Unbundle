@@ -313,8 +313,17 @@ test("la versione del modello del repository: la dice main per un mese dall'ulti
   assert.equal(CI_VERSION_WINDOW_DAYS, 30);
   const line = readFileSync(new URL("../../db/queries/use-case-factory-line.ts", import.meta.url), "utf8");
   const report = line.slice(line.indexOf("export async function reportRepoVersion("));
-  // La fonte delle evals si legge solo con la 0042 pronta; la versione del comune la dice sempre `unbundle start`.
-  assert.match(report, /const fromMain = \(await ciKeysStoreReady\(executor\)\) \? CI_VERSION_FROM_MAIN_SQL : raw\("false"\);/);
+  // La fonte delle evals si legge solo con la 0042 pronta, le impostazioni solo con la 0045; la versione del comune la dice
+  // sempre `unbundle start`.
+  assert.match(report, /const \[evalsKnown, settingsKnown\] = await Promise\.all\(\[ciKeysStoreReady\(executor\), esercizioStoreReady\(executor\)\]\);\n  const fromMain = ciVersionFromMainSql\(evalsKnown, settingsKnown\);/);
   assert.match(report, /template_version = CASE WHEN \$\{fromMain\} THEN use_case_factory_repos\.template_version ELSE EXCLUDED\.template_version END/);
   assert.match(report, /common_version = coalesce\(EXCLUDED\.common_version, use_case_factory_repos\.common_version\)/);
+  const choose = line.slice(line.indexOf("function ciVersionFromMainSql("), line.indexOf("export async function reportRepoVersion("));
+  assert.match(choose, /if \(evals && settings\) return ucSql`\(\$\{CI_VERSION_FROM_MAIN_SQL\} OR \$\{CI_SETTINGS_VERSION_FROM_MAIN_SQL\}\)`;/);
+  assert.match(choose, /if \(evals\) return CI_VERSION_FROM_MAIN_SQL;\n  if \(settings\) return CI_SETTINGS_VERSION_FROM_MAIN_SQL;\n  return raw\("false"\);/);
+  // (Dopo la 1.14.0) Le impostazioni di main contano solo con il segno (il repository del token di GitHub) e la versione.
+  const settings = line.slice(line.indexOf("const CI_SETTINGS_VERSION_FROM_MAIN_SQL"), line.indexOf("function ciVersionFromMainSql("));
+  assert.match(settings, /lower\(\$\{raw\(fromMainFieldSql\("st\.step_thresholds", "repository"\)\)\}\) = lower\(use_case_factory_repos\.repo\)/);
+  assert.match(settings, /AND st\.source = 'ci' AND st\.template_version IS NOT NULL/);
+  assert.match(settings, /st\.updated_at > now\(\) - make_interval\(days => \$\{cast\(CI_VERSION_WINDOW_DAYS, "int"\)\}\)/);
 });

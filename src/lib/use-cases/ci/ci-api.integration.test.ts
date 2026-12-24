@@ -18,6 +18,8 @@ const { registerHooks } = nodeModule as unknown as {
 // - le difese: la chiave nell'indirizzo revocata (anche con il metodo sbagliato), Origin, JSON, corpo, limiti per chiave;
 // - la riga dell'esecuzione: fonte `ci`, la chiave, il link; nessuna persona; la risposta della CLI; la versione del
 //   modello del repository presa da main (e `unbundle start` di una persona non la cambia); `fonte` e `ci` nella CLI;
+// - (dopo la 1.14.0) la versione del modello del repository anche dalle impostazioni di main (`/api/ci/impostazioni`, con il
+//   token di GitHub): a ogni unione, anche senza evals da misurare;
 // - gli avvisi delle evals di main dalla CI a tutto il team che costruisce, chi viene da fuori compreso (con l'ok ai
 //   sub-responsabili), con la fonte e il commit nella coda dell'e-mail;
 // - l'idempotenza (lo stesso invio «ripetuto», anche da un job rilanciato; un altro corpo 409) e due invii insieme dello
@@ -56,6 +58,7 @@ let ciCasi: { GET: Handler; POST: Handler };
 let ciEvals: { GET: Handler; POST: Handler };
 let cliEvals: { GET: Handler; POST: Handler };
 let cliRepository: { POST: Handler };
+let ciImpostazioni: { GET: Handler; POST: Handler };
 let origins: typeof import("../../db/queries/use-case-eval-origins.ts");
 /** GitHub finto per il token OIDC (oidc-test-kit.ts): chiavi generate qui, nessuna rete. */
 let github: FakeGithubOidc | null = null;
@@ -237,6 +240,7 @@ before(async () => {
   ciEvals = (await import("../../../app/api/ci/evals/route.ts")) as unknown as typeof ciEvals;
   cliEvals = (await import("../../../app/api/cli/evals/route.ts")) as unknown as typeof cliEvals;
   cliRepository = (await import("../../../app/api/cli/repository/route.ts")) as unknown as typeof cliRepository;
+  ciImpostazioni = (await import("../../../app/api/ci/impostazioni/route.ts")) as unknown as typeof ciImpostazioni;
   assert.equal(await store.ciKeysStoreReady(exec), true, "la 0042 c'è");
 
   await q(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'Organizzazione di prova API CI', $2)`, [ids.org, `org-ci-api-${suffix}`]);
@@ -646,6 +650,79 @@ test("(solo da main) le evals senza il token di GitHub: accettate, non verificat
   }
   // Mai il token nei log: solo il motivo.
   assert.ok(tokensSent.every((t) => logged.every((line) => !line.includes(t))), "mai il token nei log");
+  afterQueue().splice(0);
+});
+
+test("(dopo la 1.14.0) la versione del modello anche dalle impostazioni di main: a ogni unione, senza evals; `unbundle start` non la cambia per un mese; senza il token o senza versione niente", opts, async () => {
+  await clearKeys();
+  const { key } = await issue();
+  const gh = github!;
+  const settings = (over: Row = {}) => ({ caso: "XX-0001", commit: SHA, versioneModello: "1.14.0", ...over });
+  const fromMain = () => ({ "x-unbundle-oidc": gh.token({ repository: REPO, sha: SHA }) });
+  const sendSettings = (body: Row, headers: Record<string, string> = fromMain()) =>
+    call(ciImpostazioni.POST, "ci/impostazioni", { method: "POST", key, body, headers: { "idempotency-key": `gh-${newRun()}-XX-0001-impostazioni`, ...headers } });
+  const report = (version: string) =>
+    call(cliRepository.POST, "cli/repository", { method: "POST", key: tokens.lead!, body: { caso: "XX-0001", azione: "versione", repository: REPO, versioneModello: version, versioneComune: "1.2.0" } });
+  const version = async () => (await factoryRepo())?.template_version;
+  // Le evals di main delle prove di prima fuori dalla finestra: qui la versione la tengono solo le impostazioni.
+  await q(`UPDATE use_case_eval_runs SET created_at = created_at - interval '31 days' WHERE workspace_id = $1 AND source = 'ci'`, [ids.ws]);
+  try {
+    // Come oggi senza la CI collegata: la versione la dice `unbundle start`.
+    assert.equal((await report("1.4.1")).status, 200);
+    assert.equal(await version(), "1.4.1");
+    // Senza il token di GitHub (un ramo qualunque con la chiave): 403 e la versione non cambia.
+    const bare = await sendSettings(settings(), {});
+    assert.deepEqual([bare.status, codeOf(bare)], [403, "solo_da_main"], bare.text);
+    assert.equal(await version(), "1.4.1");
+    // Il push su main dopo l'unione dell'aggiornamento del modello: le impostazioni portano la versione, il comune resta.
+    const sent = await sendSettings(settings());
+    assert.deepEqual([sent.status, sent.json], [200, { ricevute: true }], sent.text);
+    const row = await factoryRepo();
+    assert.deepEqual([row?.template_version, row?.common_version], ["1.14.0", "1.2.0"]);
+    assert.ok(Date.now() - Date.parse(String(row?.reported_at)) < 120_000, String(row?.reported_at));
+    // La coda della fabbrica legge la riga nuova.
+    const factory = await line.loadFactoryOverview(exec, { workspaceId: ids.ws, userId: ids.lead, seeAll: false, canSeeNeeds: true, lsDomains: LS });
+    assert.equal(factory.families.find((f) => f.repo?.toLowerCase() === REPO.toLowerCase())?.templateVersion, "1.14.0");
+    // `unbundle start` da un ramo (un aggiornamento non ancora unito) non la cambia finché main la manda; il comune sì.
+    const fromBranch = await call(cliRepository.POST, "cli/repository", { method: "POST", key: tokens.lead!, body: { caso: "XX-0001", azione: "versione", repository: REPO, versioneModello: "1.15.0", versioneComune: "1.3.0" } });
+    assert.equal(fromBranch.status, 200, fromBranch.text);
+    assert.deepEqual([(await factoryRepo())?.template_version, (await factoryRepo())?.common_version], ["1.14.0", "1.3.0"]);
+    // Le impostazioni di main sono l'ultima parola: anche una versione più vecchia.
+    assert.equal((await sendSettings(settings({ versioneModello: "1.13.0" }))).status, 200);
+    assert.equal(await version(), "1.13.0");
+    // Impostazioni senza versione (un repository senza .agent-factory/modello.json): la riga non cambia, e main non la tiene
+    // più: la dice di nuovo `unbundle start`.
+    assert.equal((await sendSettings(settings({ versioneModello: null }))).status, 200);
+    assert.equal(await version(), "1.13.0");
+    assert.equal((await report("1.15.0")).status, 200);
+    assert.equal(await version(), "1.15.0");
+    // Una CI ferma da più di un mese non tiene la versione bloccata.
+    assert.equal((await sendSettings(settings())).status, 200);
+    assert.equal(await version(), "1.14.0");
+    await q(`UPDATE use_case_agent_settings SET updated_at = updated_at - interval '31 days' WHERE workspace_id = $1`, [ids.ws]);
+    assert.equal((await report("1.15.0")).status, 200);
+    assert.equal(await version(), "1.15.0");
+    // Le impostazioni scritte senza il segno (prima della 8.3a, o a mano) non tengono la versione.
+    assert.equal((await sendSettings(settings())).status, 200);
+    assert.equal(await version(), "1.14.0");
+    await q(`UPDATE use_case_agent_settings SET step_thresholds = step_thresholds - '_da_main' WHERE workspace_id = $1`, [ids.ws]);
+    assert.equal((await report("1.15.0")).status, 200);
+    assert.equal(await version(), "1.15.0");
+    // Un repository che il caso non ha registrato: niente (qui un altro repository con la sua chiave non trova il caso).
+    const otherBefore = (await factoryRepo(OTHER_REPO))?.template_version ?? null;
+    const other = await issue(ids.ws, OTHER_REPO);
+    const elsewhere = await call(ciImpostazioni.POST, "ci/impostazioni", {
+      method: "POST",
+      key: other.key,
+      body: settings(),
+      headers: { "idempotency-key": `gh-${newRun()}-XX-0001-impostazioni`, "x-unbundle-oidc": gh.token({ repository: OTHER_REPO, sha: SHA }) },
+    });
+    assert.equal(elsewhere.status, 404, elsewhere.text);
+    assert.equal((await factoryRepo(OTHER_REPO))?.template_version ?? null, otherBefore);
+  } finally {
+    await q(`UPDATE use_case_eval_runs SET created_at = created_at + interval '31 days' WHERE workspace_id = $1 AND source = 'ci'`, [ids.ws]);
+    await q(`DELETE FROM use_case_agent_settings WHERE workspace_id = $1`, [ids.ws]);
+  }
   afterQueue().splice(0);
 });
 

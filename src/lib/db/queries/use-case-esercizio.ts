@@ -49,6 +49,7 @@ import { FROM_MAIN_KEY, fromMainSql, type FromMainStamp } from "../../use-cases/
 import { loadBuilderScope, NO_EXTERNAL_BUILDERS, type BuilderScope } from "./use-case-builders.ts";
 import { EXERCISE_AUDIENCE, exerciseEmailSql, exerciseNoticeSql, type ExerciseTarget } from "./use-case-esercizio-notify.ts";
 import { esercizioStoreReady } from "./use-case-esercizio-ready.ts";
+import { tasksTablesReady } from "./use-case-tasks-notices.ts";
 import { g3Statements } from "./use-case-esercizio-gates.ts";
 import { projectMonthlyEstimateSql } from "./use-case-valore.ts";
 
@@ -772,12 +773,20 @@ WHERE s.workspace_id = ${ws} AND s.use_case_id = ANY(${cast([...useCaseIds], "uu
  * (`stamp`, sotto `_da_main` di `step_thresholds`). Chi legge le impostazioni legge solo le righe con il segno: quelle di
  * prima di questo rilascio restano nella tabella e non valgono (le soglie del catalogo, finché main non le rimanda).
  * L'ultimo invio vale.
+ *
+ * (La versione del repository, dopo la 1.14.0) Con la versione del modello, nella stessa transazione, anche la riga del
+ * repository nella fabbrica (`use_case_factory_repos`, la 0032), come fanno le evals di main (`repoVersionFromCiSql`): la CI
+ * manda le impostazioni di ogni caso aperto a ogni unione in main, quindi la coda «Repository da aggiornare» si corregge da
+ * sola dopo l'unione di un aggiornamento del modello. Il repository è quello del segno (del token di GitHub), come è
+ * registrato per il caso. Da lì `reportRepoVersion` (`unbundle start`) non la cambia per `CI_VERSION_WINDOW_DAYS` giorni; la
+ * versione del comune la dice sempre `unbundle start` (la CI non la manda). Senza versione, o senza la 0032, niente.
  */
 export async function saveAgentSettings(executor: UcExecutor, target: ExerciseTarget, s: AgentSettings, stamp: FromMainStamp): Promise<Result<{ salvate: true }>> {
   if (!(await esercizioStoreReady(executor))) return refuse("non_disponibile");
   const judges = s.judges.map((j) => ({ key: j.key, question: j.question, threshold: j.threshold, critical: j.critical, wholeOutput: j.wholeOutput }));
   const thresholds = { ...Object.fromEntries(Object.entries(s.stepThresholds).map(([k, t]) => [k, { ...t }])), [FROM_MAIN_KEY]: stamp };
   const source = "ci";
+  const repoVersion = s.templateVersion && (await tasksTablesReady(executor)) ? [repoVersionFromSettingsSql(target, s.templateVersion, stamp.repository)] : [];
   await executor.batch([
     toStatement(ucSql`INSERT INTO use_case_agent_settings (use_case_id, workspace_id, commit_sha, template_version, source, recipe, profile, fallback_step, target_step, limits,
   step_thresholds, alert_thresholds, judges, benefits, trace_base, updated_at)
@@ -789,8 +798,24 @@ ON CONFLICT (use_case_id) DO UPDATE SET commit_sha = EXCLUDED.commit_sha, templa
   recipe = EXCLUDED.recipe, profile = EXCLUDED.profile, fallback_step = EXCLUDED.fallback_step, target_step = EXCLUDED.target_step, limits = EXCLUDED.limits,
   step_thresholds = EXCLUDED.step_thresholds, alert_thresholds = EXCLUDED.alert_thresholds, judges = EXCLUDED.judges, benefits = EXCLUDED.benefits,
   trace_base = EXCLUDED.trace_base, updated_at = now()`),
+    ...repoVersion,
   ]);
   return ok({ salvate: true });
+}
+
+/**
+ * La versione del modello del repository `repo` (quello del segno) per la fabbrica, dalle impostazioni di main: la riga della
+ * famiglia, per il repository come è registrato per il caso (lo stesso nome della riga che scrivono le evals di main e
+ * `unbundle start`). Un repository che il caso non ha registrato: niente.
+ */
+function repoVersionFromSettingsSql(target: ExerciseTarget, templateVersion: string, repo: string): UcStatement {
+  return toStatement(ucSql`INSERT INTO use_case_factory_repos (workspace_id, repo, kind, template_version, reported_at)
+SELECT r.workspace_id, r.repo, 'famiglia', ${cast(templateVersion, "text")}, now()
+FROM use_case_repos r
+WHERE r.workspace_id = ${cast(target.workspaceId, "uuid")} AND r.use_case_id = ${cast(target.useCaseId, "uuid")} AND lower(r.repo) = lower(${cast(repo, "text")})
+ORDER BY r.created_at, r.id
+LIMIT 1
+ON CONFLICT (workspace_id, repo) DO UPDATE SET template_version = EXCLUDED.template_version, reported_at = now(), updated_at = now()`);
 }
 
 // ─── La ricetta del progetto ─────────────────────────────────────────

@@ -307,7 +307,8 @@ RETURNING id`);
  * dell'esecuzione, solo se è nata adesso (una ripresa non riscrive niente), per il repository della chiave come è
  * registrato per il caso. La riga della famiglia e la coda della fabbrica guardano main, non il computer di qualcuno
  * (`reportRepoVersion` non la cambia per `CI_VERSION_WINDOW_DAYS` giorni). Senza versione, o senza le tabelle della
- * 0032, niente.
+ * 0032, niente. (Dopo la 1.14.0) La dicono anche le impostazioni di main (`saveAgentSettings`), che la CI manda a ogni
+ * unione anche senza evals da misurare.
  */
 async function repoVersionFromCiSql(executor: UcExecutor, target: FactoryTarget, id: string, input: EvalRunInput, ci: CiRunSource): Promise<UcStatement[]> {
   if (!input.templateVersion || input.branch !== EVALS_MAIN_BRANCH || !(await tasksTablesReady(executor))) return [];
